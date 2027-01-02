@@ -46,6 +46,7 @@ export const REFUSED = [
       "warp_marker_beat",
       "slice_rule",
       "lfo_shape",
+      "lfo_start",
       "lfo_rate",
       "lfo_seed",
       "lfo_dial",

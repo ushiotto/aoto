@@ -4,6 +4,7 @@ import type { View } from "../types";
 import { drives, heardAt, nameOf } from "./driven";
 import { scaleOf, type LaneTarget } from "./laneScale";
 import { lineHostsOf } from "./lineHost";
+import { byNote } from "./lfoStart";
 import { percentEdit } from "./percent";
 import { reachOf, swungAt, travelOf, type Pull, type Travel } from "./lfoWave";
 import type { Moment } from "./playhead";
@@ -39,7 +40,8 @@ export function swingsOf(view: Seen, heard = heardAt(view, view.playhead.beats))
 /** `LFO 1、2 が ±15 % 揺らしています`。 */
 export function swingText({ pulls }: Swing): string {
   const sum = pulls.reduce((all, { depth }) => all + Math.abs(depth), 0);
-  return `LFO ${pulls.map(({ number }) => number).join("、")} が ±${percentEdit(sum)} % 揺らしています`;
+  const names = pulls.map(({ number, lfo }) => `${number}${byNote(lfo) ? " (ノートごと)" : ""}`);
+  return `LFO ${names.join("、")} が ±${percentEdit(sum)} % 揺らしています`;
 }
 
 /** つまみの上に描くもの: 帯の下と上、いまの値の印 (分からなければ null)。端から端までに対する割合。 */

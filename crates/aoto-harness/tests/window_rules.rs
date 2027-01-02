@@ -10,6 +10,7 @@
 //! - `padChains.ts` — パッドの音の入るチェーンと、名指しできるチェーン (`logic/padExits.ts`)。
 //! - `cutClips.ts` — 音より短いオーディオクリップ (`logic/clipWave.ts`)。
 //! - `fileTempos.ts` — MIDI ファイルのテンポの変化を曲に置くと、どうなるか (`logic/midiTempos.ts`)。
+//! - `noteTargets.ts` — ノート 1 つずつの頭から始まる LFO が動かせる値 (`logic/lfoStart.ts`)。
 //! - `positions.ts` — 曲の位置の読み書き (`logic/transport.ts`)。
 //! - `sendLevels.ts` — センドの量の範囲 (`logic/chain.ts`、`logic/routing.ts`)。
 //!
@@ -27,6 +28,8 @@ mod cuts;
 mod exits;
 #[path = "window_rules/file_tempos.rs"]
 mod file_tempos;
+#[path = "window_rules/note_targets.rs"]
+mod note_targets;
 #[path = "window_rules/positions.rs"]
 mod positions;
 #[path = "window_rules/racks.rs"]
@@ -142,6 +145,7 @@ fn the_window_reads_the_answers_of_the_model() {
         cuts::table(),
         exits::table(),
         file_tempos::table(),
+        note_targets::table(),
         positions::table(),
         sends::table(),
     ];

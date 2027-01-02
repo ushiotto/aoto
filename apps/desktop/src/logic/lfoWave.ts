@@ -56,8 +56,9 @@ function drawn(seed: number, cycle: number): number {
 /** LFO の居どころを決めるもの: 曲の拍と、再生を始めてから鳴らした秒。 */
 type Now = Pick<Moment, "beats" | "played">;
 
-/** `now` での、形の値 (-1 から 1)。秒の速さで、鳴らした長さが分からなければ null。 */
-export function levelAt({ shape, rate, phase: offset, seed }: Lfo, now: Now): number | null {
+/** `now` での、形の値 (-1 から 1)。1 つに決まらなければ null: 秒の速さで、鳴らした長さが分からないか、ノートごとに違うとき。 */
+export function levelAt({ shape, rate, start, phase: offset, seed }: Lfo, now: Now): number | null {
+  if (start === "note") return null;
   if ("hz" in rate && now.played === null) return null;
   const gone = "beats" in rate ? now.beats / rate.beats : (now.played ?? 0) * rate.hz;
   const turns = gone + (offset % 1);

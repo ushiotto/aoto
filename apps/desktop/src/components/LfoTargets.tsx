@@ -2,6 +2,7 @@ import type { Action } from "../logic/action";
 import type { LfoMap } from "../hooks/useLfoMap";
 import { LFO_NAMES, addTarget, addTargetRefusal, clearTarget, partMark, partName, type LfoAt } from "../logic/lfo";
 import { chipsOf, targetGroups } from "../logic/lfoTargets";
+import { byNote, noneByNote } from "../logic/lfoStart";
 import type { LineHost } from "../logic/lineHost";
 import type { Lfo, Project } from "../types";
 import { LfoDial } from "./LfoDial";
@@ -21,7 +22,7 @@ interface Props {
 /** LFO 1 つが動かす先: 札 (量のつまみと、外すボタン) と、一覧から足す欄。 */
 export function LfoTargets({ project, track, lfo, label, map, run, reveal }: Props) {
   const at: LfoAt = { track: track.id, lfo: lfo.id };
-  const full = addTargetRefusal(lfo);
+  const full = addTargetRefusal(lfo) ?? (byNote(lfo) ? noneByNote(project, track) : null);
   const groups = targetGroups(project, track, lfo);
   return (
     <>

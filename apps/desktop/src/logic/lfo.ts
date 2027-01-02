@@ -134,10 +134,10 @@ export const addLfoRefusal = (track: LineHost): string | null =>
 export const addTargetRefusal = (lfo: Lfo): string | null =>
   lfo.targets.length >= LIMITS.lfo_targets ? `先は、LFO 1 つに ${LIMITS.lfo_targets} 個まで` : null;
 
-/** 曲のループが 1 周より短いとき、そのこと。形が途中で頭に戻る。 */
-export function loopNote({ rate }: Lfo, { loop }: Pick<TransportSettings, "loop">): string | null {
+/** 曲のループが 1 周より短いとき、そのこと。形が途中で頭に戻る (ノートごとの LFO は、折り返しによらない)。 */
+export function loopNote({ rate, start }: Lfo, { loop }: Pick<TransportSettings, "loop">): string | null {
   const length = loop.end - loop.start;
-  return loop.enabled && "beats" in rate && length < rate.beats
+  return start !== "note" && loop.enabled && "beats" in rate && length < rate.beats
     ? "曲のループが 1 周より短いので、形の途中で折り返す"
     : null;
 }
