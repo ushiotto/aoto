@@ -62,8 +62,10 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
-use aoto_core::{Beats, Generation, Grid, SampleRate};
+use aoto_core::{Beats, Generation, SampleRate};
 use rtrb::{Consumer, Producer, RingBuffer};
+
+use crate::boundary::Call;
 
 use crate::chain::db_to_gain;
 use crate::to_sample;
@@ -439,7 +441,7 @@ struct Errand {
     turn: u64,
     document: Generation,
     /// 曲のどの境界を待つか。
-    wait: Option<Grid>,
+    wait: Option<Call>,
     reel: Reel,
 }
 
@@ -517,7 +519,7 @@ impl Booth {
         self.play_on(document, None, reel)
     }
 
-    /// [`play`](Self::play) と同じだが、`wait` があれば、曲のその格子の、次の境界から鳴らす。前の音は、待たずに下げきって終わる。
+    /// [`play`](Self::play) と同じだが、`wait` があれば、曲のその格子の、次の境界から (早めに頼まれていれば、その分だけ前から) 鳴らす。前の音は、待たずに下げきって終わる。
     /// 鳴らせるだけたまる前に来た境界は、見送る: 遅れて、拍から外れて鳴ることはない。曲が止まっているあいだは、待つ。
     ///
     /// # Errors
@@ -525,7 +527,7 @@ impl Booth {
     pub fn play_on(
         &mut self,
         document: Generation,
-        wait: Option<Grid>,
+        wait: Option<Call>,
         reel: Reel,
     ) -> Result<(), Refused> {
         self.reclaim();
@@ -640,7 +642,7 @@ struct Voice {
     turn: u64,
     document: Generation,
     /// まだ来ていない、曲の境界。来るまでは、1 フレームも読まない。
-    wait: Option<Grid>,
+    wait: Option<Call>,
     reel: Reel,
     /// 門の開き。[`Pace::full`] で全部。
     gate: u32,
@@ -785,7 +787,7 @@ pub struct Stage {
 impl Stage {
     /// 声が、曲のどの境界を待っているか。ブロックを鳴らす前に呼び、そのブロックの中で境界が来たら、次の [`mix`](Self::mix) の前に
     /// [`reach`](Self::reach) を呼ぶ。鳴らせるだけたまるまでは `None`: 境界が来ても、鳴らせない。
-    pub fn awaits(&mut self, document: Generation) -> Option<Grid> {
+    pub fn awaits(&mut self, document: Generation) -> Option<Call> {
         if self.voice.is_none() {
             self.voice = self.take(document);
         }

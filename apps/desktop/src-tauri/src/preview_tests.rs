@@ -142,7 +142,7 @@ fn a_preview_that_waits_starts_on_the_beat_of_the_song() {
         let (mut feeder, reel, _dial) = booth.reel(Level::new(0.0).expect("a level"), false);
         feeder.pour(&vec![[0.5; 2]; 4_000]);
         booth
-            .play_on(Generation::FIRST, Some(Grid::Quarter), reel)
+            .play_on(Generation::FIRST, Some(Grid::Quarter.into()), reel)
             .expect("played");
         let (mut dry, mut wet) = (Vec::new(), Vec::new());
         while wet.len() < 60_000 * 2 {

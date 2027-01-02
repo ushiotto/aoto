@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use aoto_app::{Listener, Play, Pulse, Vigil};
 use aoto_core::{BarBeatTick, Generation, Grid, LaunchQuantize, Meter, SampleRate};
+use aoto_engine::boundary::Call;
 use aoto_engine::preview::{Booth, Dial, Feeder, Level, Phase, Reel, Shift, LENT};
 use aoto_ipc::{
     AudioRefusal, AudioRefusalReason, Preview, PreviewChange, PreviewMeter, PreviewSettings,
@@ -111,7 +112,7 @@ impl Now {
         let Some(reel) = self.held.take() else {
             return;
         };
-        let played = booth.map(|booth| booth.play_on(self.document, grid, reel));
+        let played = booth.map(|booth| booth.play_on(self.document, grid.map(Call::from), reel));
         if !matches!(played, Some(Ok(()))) {
             // 流れが、もう別のもの。開き直した流れで、鳴らし直しはしない。
             self.end(PreviewState::Ended);

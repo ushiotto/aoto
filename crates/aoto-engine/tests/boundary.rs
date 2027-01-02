@@ -126,7 +126,7 @@ fn play(
             match ask {
                 Ask::Nothing => {}
                 Ask::Listen(quantize) => {
-                    waiting = Some(quantize.grid());
+                    waiting = Some(quantize.grid().into());
                     engine.listen_for(waiting);
                 }
                 Ask::Launch(quantize) => {
@@ -226,8 +226,8 @@ fn a_song_that_stands_still_has_no_boundary() {
     };
     let mut engine = Engine::playing(SR, Play::Song);
     let mut render = |plan: &RenderPlan, frames: usize| {
-        engine.listen_for(engine.reached().is_none().then_some(Grid::Bar));
-        let before = engine.boundary_ahead(plan, Grid::Bar);
+        engine.listen_for(engine.reached().is_none().then_some(Grid::Bar.into()));
+        let before = engine.boundary_ahead(plan, Grid::Bar.into());
         engine.render(plan, &mut vec![0.0; frames * 2]);
         (before, engine.reached())
     };
@@ -252,7 +252,7 @@ fn a_boundary_nobody_wants_any_more_is_not_told() {
     let (session, ..) = song(&[]);
     let plan = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
     let mut engine = Engine::playing(SR, Play::Song);
-    engine.listen_for(Some(Grid::Quarter));
+    engine.listen_for(Some(Grid::Quarter.into()));
     engine.render(&plan, &mut vec![0.0; 200]);
     engine.listen_for(None);
     engine.render(&plan, &mut vec![0.0; 4 * BEAT * 2]);
