@@ -267,6 +267,7 @@
 | オーディオクリップを、曲のテンポに合わせて伸び縮みさせる・させない | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-warp` |
 | オーディオクリップの、もとのテンポを決める (BPM か、区間の小節の数で) | — | オーディオクリップの「ワープ」の段の欄へ Tab で移り、書いて Enter | `aoto --live clip-set-warp-tempo / aoto --live clip-set-warp-bars` |
 | オーディオクリップの音から聞こえたテンポ (か、ファイルの名前のテンポ) を使う | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-warp-tempo / aoto --live clip-set-start / aoto --live clip-set-length` |
+| メモリに入らない長いオーディオクリップの、テンポを聞く (ファイルを読む仕事になる) | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-tempo <TRACK> <SCENE>` |
 | オーディオクリップの、もとのテンポを半分にする | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-scale-warp` |
 | オーディオクリップの、もとのテンポを 2 倍にする | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-scale-warp` |
 | ワープのマーカーを足す | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live warp-marker-add` |

@@ -69,7 +69,7 @@ pub(crate) enum ReadFor {
 /// 読むもの。
 enum Wanted {
     Found {
-        home: SoundHome,
+        home: Box<SoundHome>,
         path: PathBuf,
         seen: SoundSeen,
         wanted: ReadFor,
@@ -190,7 +190,7 @@ impl App {
             ReadFor::Tempo => JobKind::Tempo,
         };
         let wanted = Wanted::Found {
-            home,
+            home: Box::new(home),
             path: path.to_owned(),
             seen: seen.clone(),
             wanted,
