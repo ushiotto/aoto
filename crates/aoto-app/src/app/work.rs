@@ -28,7 +28,11 @@ impl App {
     pub(crate) fn may_begin(&self, expected: aoto_ipc::Expected) -> Result<(), Error> {
         self.document.expect(expected)?;
         match self.jobs.busy() {
-            Some(running) => Err(Error::JobRunning { job: running.id }),
+            Some(running) => Err(Error::JobRunning {
+                job: running.id,
+                kind: running.commit.kind(),
+                places: running.places(),
+            }),
             None => Ok(()),
         }
     }

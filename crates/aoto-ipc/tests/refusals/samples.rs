@@ -10,8 +10,8 @@ use aoto_core::{
     TrackRole, ValueError, WarpError,
 };
 use aoto_ipc::{
-    AppReason, AudioRefusalReason, DiskRefusal, KeyFault, KeyFixed, KeyHolder, PresetPlace,
-    SampleStatus, StopReason,
+    AppReason, AudioRefusalReason, DiskRefusal, JobKind, KeyFault, KeyFixed, KeyHolder,
+    PresetPlace, SampleStatus, StopReason,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
@@ -855,6 +855,18 @@ pub fn of_the_app() -> Vec<AppReason> {
     all.extend([
         AppReason::SaveRunning { path: path() },
         AppReason::SavesStuck { count: 4 },
+        AppReason::JobRunning {
+            kind: JobKind::Import,
+            places: Vec::new(),
+        },
+        AppReason::JobRunning {
+            kind: JobKind::Import,
+            places: vec![path()],
+        },
+        AppReason::JobRunning {
+            kind: JobKind::Import,
+            places: vec![path(), path()],
+        },
         AppReason::PlaceNotAnswering { path: path() },
         AppReason::SavedWithoutNewSounds { path: path() },
     ]);

@@ -489,7 +489,7 @@ fn a_refused_request_leaves_the_question_and_a_cut_gives_way_to_nothing() {
     let id = run(&mut app, &cut).started.expect("a job");
     for request in [asking(path), import(workspace.at("voice.wav"))] {
         let error = app.execute(&request).map(drop).expect_err("busy");
-        assert!(matches!(error, Error::JobRunning { job } if job == id));
+        assert!(matches!(error, Error::JobRunning { job, .. } if job == id));
     }
 }
 
