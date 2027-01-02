@@ -2,7 +2,7 @@
 import { act, fireEvent } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { DOC, external } from "./appHarness";
-import { handleOf, settled, turnsSent } from "./chainHarness";
+import { down, handleOf, move, settled, turnsSent, up } from "./chainHarness";
 import { eqDevice } from "./deviceFixtures";
 import { playhead, slotState } from "./fixtures";
 import { tellMoving } from "./movingScreens";
@@ -53,4 +53,22 @@ test("the wheel turns the Q from the value that is heard", async () => {
   fireEvent.wheel(handle, { deltaY: -100 });
   await settled();
   expect(turnsSent().map(({ values }) => values)).toEqual(["eq_bell1_q=2.24"]);
+});
+
+test("a handle in the hand stays with the hand, and a key says the new value", async () => {
+  const handle = await opened();
+  await told(5000, 2);
+  act(() => {
+    handle.focus();
+  });
+  down(handle, 100, 50);
+  move(handle, 110, 50);
+  const held = handle.style.left;
+  await told(9000, 2, false);
+  expect(handle.style.left).toBe(held);
+  up(handle, 110, 50);
+  // 手が持った値は、知らせから消える。
+  await tellMoving({ document: DOC, list: 1, values: [null, null] });
+  const said = handle.getAttribute("aria-valuenow");
+  expect(said).not.toBe("5000");
 });

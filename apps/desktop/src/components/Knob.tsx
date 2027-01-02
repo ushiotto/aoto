@@ -6,7 +6,7 @@ import type { Turning } from "../hooks/useTurn";
 import type { KnobParam } from "../logic/chain";
 import { keyParams } from "../logic/keyFocus";
 import { mappable, type ScreenTarget } from "../logic/mapTargets";
-import { exact, fillOf, markOn, showParam, spokenRange } from "../logic/paramValue";
+import { exact, fillOf, markOn, showParam, showRunning, spokenRange } from "../logic/paramValue";
 import { SwingMark } from "./SwingMark";
 
 /** つまみ 1 つが見せるもの。 */
@@ -42,7 +42,8 @@ export function Knob({ ref, param, caption, value, label, map, drift = "", turni
     edit(now.shown);
   };
   const target = useKeyTarget({ edit: type });
-  const shown = showParam(param, now.shown);
+  const running = now.stored === null ? null : showRunning(param, now.shown);
+  const number = running?.text ?? showParam(param, value).text;
   const said = showParam(param, now.said).full;
   const stored =
     now.stored === null
@@ -83,7 +84,9 @@ export function Knob({ ref, param, caption, value, label, map, drift = "", turni
         {caption}
         {driven.macro !== undefined && <span className="macro-mark">{driven.macro}</span>}
       </span>
-      <span className={driven.classOf("dial-value")}>{drift === "" ? shown.text : `≠ ${shown.text}`}</span>
+      <span className={driven.classOf("dial-value")} {...(running && { style: { minWidth: `${running.width}ch` } })}>
+        {drift === "" ? number : `≠ ${number}`}
+      </span>
     </div>
   );
 }

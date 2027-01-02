@@ -1,6 +1,7 @@
 // 線が動かしているつまみ: 鳴っている値を見せ、しまってある値に印を置く。
 import { act, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import { fillOf } from "../logic/paramValue";
 import { answering, DOC, renderApp, serve } from "./appHarness";
 import { chainApp } from "./chainHarness";
 import { playhead, slotState, view } from "./fixtures";
@@ -32,7 +33,8 @@ test("a knob shows the value that is heard, and marks the stored one", async () 
   const stored = number();
   expect(box()).toBeNull();
   await told(1, 5);
-  expect([number(), box() === null]).toEqual(["5 dB", false]);
+  expect([number(), box() === null]).toEqual(["5.0 dB", false]);
+  expect(knob().querySelector<HTMLElement>(".dial-fill")?.style.width).toBe(fillOf("drive_db", 5));
   expect(knob().title).toContain(`□ は、しまってある値 (${stored})`);
   // 手が持った: しまってある値が、鳴っている値。
   await told(1, null, false);
@@ -46,7 +48,7 @@ test("the heard value is said once when the focus comes, and not again while it 
     knob().focus();
   });
   await told(1, 6, false);
-  expect(number()).toBe("6 dB");
+  expect(number()).toBe("6.0 dB");
   expect(knob().getAttribute("aria-valuenow")).toBe("5");
   act(() => {
     knob().blur();

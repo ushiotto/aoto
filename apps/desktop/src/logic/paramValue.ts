@@ -122,6 +122,9 @@ export function nudged(param: Gauged, now: number, direction: Direction, fine: b
   return next === current ? null : next;
 }
 
+/** つまみの端から端までの、幅を測る位置。 */
+const PLACES_ALONG = Array.from({ length: 65 }, (_, at) => at / 64);
+
 /** 画面に出す値。 */
 export interface Shown {
   /** 欄に出す文字 (`440 Hz`)。桁が多くて丸めたときは、頭に ≈ が付く。 */
@@ -143,6 +146,35 @@ export function showParam(param: Gauged, value: number): Shown {
   const short = rounded(param, real, true);
   return { text: short === real ? withUnit(real) : `≈${withUnit(short)}`, full: withUnit(real) };
 }
+
+/** 位置 `at` のつまみの、線が動かしているあいだの文字。 */
+const runningText = (param: Gauged, value: number): string => {
+  if (param === "share" || value === range(param).off) return showParam(param, value).text;
+  const short = rounded(param, value, false);
+  const digits = isInUnits(param) ? 1 : shareOf(param).digits[0];
+  const text = isInteger(param) || isLogarithmic(param) ? String(short) : short.toFixed(digits);
+  const unit = UNITS[gaugeOf(param).unit];
+  return unit === "" ? text : `${text} ${unit}`;
+};
+
+/** パラメータごとの、いちばん長い文字の長さ。値によらないので、1 度だけ測る。 */
+const widths = new Map<Gauged, number>();
+function widthOf(param: Gauged): number {
+  const known = widths.get(param);
+  if (known !== undefined) return known;
+  const width = Math.max(...PLACES_ALONG.map((at) => runningText(param, valueAt(param, at, false)).length));
+  widths.set(param, width);
+  return width;
+}
+
+/**
+ * 線が動かしているつまみに出す文字と、その幅 (文字の数)。いつも丸めてあるので、≈ は付けない。桁をそろえ、幅は、つまみのどこにあっても
+ * 同じ: 曲が進むあいだ、数が跳ばない。
+ */
+export const showRunning = (param: Gauged, value: number): { text: string; width: number } => ({
+  text: runningText(param, value),
+  width: widthOf(param),
+});
 
 /**
  * 打ち込まれた値。単位は書いても書かなくてもよい (`1200`、`1.2k`、`-6 dB`、`off`)。数として読めなければ null。

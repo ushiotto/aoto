@@ -121,6 +121,7 @@
 
 .dial-value {
   position: relative;
+  text-align: right;
   font-weight: 700;
   white-space: nowrap;
 }
@@ -184,6 +185,7 @@
 .macro .dial-value.driven,
 .macro .dial-value.by-hand {
   align-self: flex-start;
+  text-align: left;
   padding: 0 3px;
   line-height: 14px;
   outline-width: 1px;

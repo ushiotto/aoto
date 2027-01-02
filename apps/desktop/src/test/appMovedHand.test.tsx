@@ -3,7 +3,7 @@ import { act, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import type { Playhead } from "../types";
 import { answering, DOC, renderApp, serve } from "./appHarness";
-import { chainApp, down, move, settled, up } from "./chainHarness";
+import { chainApp, down, hold, move, settled, up } from "./chainHarness";
 import { sentAll } from "./clipHarness";
 import { playhead, slotState, view } from "./fixtures";
 import { lfoAlong } from "./lfoFixtures";
@@ -28,6 +28,11 @@ async function opened(more: Partial<Playhead> = {}) {
   await openStrip();
   await tellMoving({ document: DOC, list: 1, targets: [{ track: 10, target: DRIVE }], values: [12] });
 }
+/** 線に返す依頼だけを断る。 */
+const keepingTheHand: typeof chainApp = (request, current) =>
+  JSON.stringify(request).includes("envelope_resume")
+    ? { kind: "rejected", message: "no way back" }
+    : chainApp(request, current);
 beforeEach(() => {
   vi.clearAllMocks();
 });
@@ -97,4 +102,45 @@ test("the field one types in begins with the value that is heard", async () => {
   await opened();
   fireEvent.doubleClick(knob());
   expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Bass 2 Drive Drive の新しい値" }).value).toBe("12");
+});
+
+test("the box is gone from the press on, though the line still reports", async () => {
+  await opened();
+  expect(knob().querySelector(".stored-mark")).not.toBeNull();
+  down(knob(), 10);
+  expect(knob().querySelector(".stored-mark")).toBeNull();
+  up(knob(), 10);
+});
+
+test("the next key and the next drag go on from a value that waits for its answer", async () => {
+  await opened();
+  act(() => {
+    knob().focus();
+  });
+  const release = hold();
+  key("ArrowRight");
+  key("ArrowRight");
+  await release();
+  expect(drives().at(-1)).toBe(14);
+
+  const again = hold();
+  key("ArrowRight");
+  down(knob(), 10);
+  move(knob(), 12);
+  await again();
+  expect(drives().at(-1)).toBeGreaterThan(13);
+  up(knob(), 12);
+});
+
+test("when the knob cannot be given back, the stored value is there, and the reason is said", async () => {
+  await opened();
+  answering(keepingTheHand);
+  down(knob(), 10);
+  move(knob(), 40);
+  await settled();
+  key("Escape");
+  await settled();
+  expect(drives().at(-1)).toBe(0);
+  expect(sent().filter(({ type }) => type === "envelope_resume")).toHaveLength(1);
+  expect(document.querySelector(".status")?.textContent).toContain("実行できませんでした");
 });
