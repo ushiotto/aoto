@@ -1161,6 +1161,7 @@
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipDials › ParamDial › Knob | slider | `<track> <clip> Loop Fade` | ⌥ クリック | `clip_set_sound` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipBar › FollowControls | button | `ループ` | クリック | `clip_set_loop_enabled` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › WarpTempo › HeardTempo | button | `137.1 BPM を使う` | クリック | `batch` |
+| Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › ClipWarp › WarpBar › WarpTempo › LongTempo | button | `テンポを聞く` | クリック | `clip_tempo` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › SoundPicker › SearchInput | textbox | `音声ファイルを名前で探す` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › SoundPicker | button | `<asset>.wav 2 s · 48 kHz · ステレオ` | クリック | `clip_set_audio` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › SlotToFill › EmptySlot › SoundPicker | button | `取り込む…` | クリック | `asset_import` |

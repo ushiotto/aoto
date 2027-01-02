@@ -570,3 +570,16 @@ fn a_streamed_sound_that_is_gone_or_changed_is_not_heard() {
         assert_eq!(why, Some(named));
     }
 }
+
+/// 終えると決まったあとは、長く読む仕事を始めない。
+#[test]
+fn a_streamed_clip_is_not_heard_once_the_app_is_quitting() {
+    let (mut desk, reads) = long_desk("clip-tempo-quit");
+    desk.run(&Request::Quit {
+        discard: true,
+        expected: ANY,
+    });
+    let refused = desk.app.execute(&ask(1, 1));
+    assert!(matches!(refused, Err(aoto_app::Error::Quitting)));
+    assert!(reads.try_recv().is_err());
+}
