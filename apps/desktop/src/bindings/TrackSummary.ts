@@ -15,7 +15,11 @@ import type { TrackSend } from "./TrackSend";
 /**
  * [`Track`] の、クリップを要約にしたもの。
  */
-export type TrackSummary = { id: TrackId, name: string, role: TrackRole, output: TrackId | null, sends: Array<TrackSend>, devices: Array<Device>, racks?: Array<Rack>, pads?: Array<Pad>, strip: Strip, 
+export type TrackSummary = { id: TrackId, name: string, role: TrackRole, output: TrackId | null, sends: Array<TrackSend>, devices: Array<Device>, racks?: Array<Rack>, 
+/**
+ * ドラムのパッドがあるときだけ。
+ */
+pads?: TrackList<Pad>, strip: Strip, 
 /**
  * シーンの順。空のスロットは `null`。
  */

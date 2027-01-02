@@ -113,6 +113,21 @@ test("slots that did not come are unknown, not empty, and the songs beside them 
   expect(world.counts).toEqual({ read: 1, filled: 1 });
 });
 
+test("pads that did not come are unknown, and a track that has none has no list to wait for", async () => {
+  const world = songWorld();
+  world.hear(world.change({ pads: { 1: [40, 41] } }));
+  expect(world.pads()).toEqual({ 1: [40, 41] });
+  world.change({ pads: { 1: [41] } });
+  world.hear(world.change({}));
+  expect(world.pads()).toEqual({ 1: null });
+  expect(world.songs()).toEqual({ 1: [0, 4], 2: [8] });
+  await world.answer();
+  expect(world.pads()).toEqual({ 1: [41] });
+  world.hear(world.change({ pads: {} }));
+  expect(world.pads()).toEqual({});
+  expect(world.counts).toEqual({ read: 1, filled: 1 });
+});
+
 test("the same number in another document is another song", () => {
   const world = songWorld();
   const first = world.change({ songs: { 1: [0] } });

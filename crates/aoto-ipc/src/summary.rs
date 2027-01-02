@@ -131,9 +131,10 @@ pub struct TrackSummary {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Rack>>", optional))]
     pub racks: Vec<Rack>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Pad>>", optional))]
-    pub pads: Vec<Pad>,
+    /// ドラムのパッドがあるときだけ。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(optional))]
+    pub pads: Option<TrackList<Pad>>,
     pub strip: Strip,
     /// シーンの順。空のスロットは `null`。
     pub clips: TrackList<Option<ClipSummary>>,
@@ -179,6 +180,8 @@ pub(crate) enum List {
     Slots,
     /// 曲の配置 ([`Track::song`])。
     Song,
+    /// ドラムのパッド ([`Track::pads`])。
+    Pads,
 }
 
 /// どのトラックの、どの並びか。
@@ -397,7 +400,8 @@ impl TrackSummary {
             sends: routes.clone(),
             devices: devices.clone(),
             racks: racks.clone(),
-            pads: pads.clone(),
+            pads: (!pads.is_empty())
+                .then(|| TrackList::of((*id, List::Pads), changes, sends, pads.iter().cloned())),
             strip: *strip,
             clips: TrackList::of((*id, List::Slots), changes, sends, {
                 let of = |own: &Clip| ClipSummary::of(own, changes.of(own.id));

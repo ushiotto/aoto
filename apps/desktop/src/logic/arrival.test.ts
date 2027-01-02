@@ -2,7 +2,8 @@ import { expect, test } from "vitest";
 import { tick } from "../test/closeHarness";
 import { clip, note, project, track, view } from "../test/fixtures";
 import { present } from "../test/present";
-import { createSentLists, summarize, windowed } from "../test/summary";
+import { createSentLists } from "../test/sentLists";
+import { summarize, windowed } from "../test/summary";
 import { createOpenedLines, lineOf } from "../test/linesSent";
 import type { View } from "../types";
 import { createArrival } from "./arrival";
@@ -113,11 +114,8 @@ test("an open clip and an open line are both whole, whichever of them was read a
   expect(wholeIn(arrival.seen(songs.send(state("8"))))).toEqual([50, 1, 1]);
   // 並びを持っていない表示が届くと、曲を読み直す。その答えにも、両方が入る。
   const changed = songs.send(state("10"));
-  const [lead = LEAD] = changed.project.tracks;
-  arrival.seen({
-    ...changed,
-    project: { ...changed.project, tracks: [{ ...lead, clips: { at: 99 }, song: { at: 99 } }] },
-  });
+  for (const lead of changed.project.tracks) Object.assign(lead, { clips: { at: 99 }, song: { at: 99 } });
+  arrival.seen(changed);
   await tick();
   expect(drawn.at(-1)?.sequence).toBe("11");
   expect(drawn.map((own) => wholeIn(own)).at(-1)).toEqual([50, 1, 1]);

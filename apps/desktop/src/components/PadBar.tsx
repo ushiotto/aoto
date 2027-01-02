@@ -2,14 +2,14 @@ import { useKeyNames } from "../hooks/useKeys";
 import type { Pads } from "../hooks/usePads";
 import type { Action } from "../logic/action";
 import { layersOn, padName, strengthText } from "../logic/padGrid";
-import { clearPads, padsOf } from "../logic/pads";
+import { clearPads, knownPads, type Kit } from "../logic/pads";
 import { noteName } from "../logic/rollMath";
-import type { Track, View } from "../types";
+import type { View } from "../types";
 import { OpButton } from "./OpButton";
 
 interface Props {
   view: View;
-  track: Track;
+  track: Kit;
   pads: Pads;
   run: (action: Action) => void;
 }
@@ -42,7 +42,7 @@ export function PadBar({ view, track, pads, run }: Props) {
         </OpButton>
         <OpButton
           operation="pads_clear"
-          disabled={padsOf(track).length === 0}
+          disabled={knownPads(track).length === 0}
           title="このトラックのパッドを、すべて消す (Undo で戻る)"
           onClick={() => {
             run(clearPads(track));

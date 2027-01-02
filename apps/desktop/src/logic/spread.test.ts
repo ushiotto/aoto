@@ -41,7 +41,7 @@ it.each(pads)("$files files from note $from, with $taken taken", (one) => {
   const own = drumTrack(one.taken.map((note) => padOn(100 + note, note, null)));
   const under = { over: null, pad: { track: own.id, note: one.from, pad: null } };
   const spots = spotsAt(project({ tracks: [own] }), one.files, under);
-  expect([landed(spots, "notes"), freeNotes(own, one.from).length]).toEqual([one.lands, one.free]);
+  expect([landed(spots, "notes"), freeNotes(own, one.from)?.length]).toEqual([one.lands, one.free]);
 });
 
 it("a track that is no longer there, or no longer drums, takes nothing", () => {

@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 /// 上げることはない。
 const FIRST_VIEW: usize = 21_800_000;
 /// 小さい編集 1 つの答えの、大きさの上限。
-const ONE_EDIT: usize = 3_100_000;
+const ONE_EDIT: usize = 1_830_000;
 
 const SCENES: usize = 64;
 const GROUPS: usize = 8;
@@ -266,7 +266,8 @@ impl Lists {
         } = track;
         self.count("tracks.sends", sends);
         self.count("tracks.devices", devices);
-        self.count("tracks.pads", pads);
+        let pads = pads.as_ref().and_then(|own| own.list.as_deref());
+        self.count("tracks.pads", pads.unwrap_or_default());
         self.count("tracks.lines", lines);
         self.racks(racks);
         self.lfos(lfos);
