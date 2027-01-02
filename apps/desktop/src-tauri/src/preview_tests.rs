@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use aoto_core::{Generation, Runtime, Session};
+use aoto_core::{Generation, Grid, Runtime, Session};
 use aoto_engine::exchange::{exchange, Capacity, Sender};
 use aoto_engine::meters::Reading;
 use aoto_engine::plan::RenderPlan;
@@ -128,6 +128,38 @@ fn a_preview_is_added_to_the_song_and_leaves_no_trace() {
     assert_eq!(dial.look().phase, Phase::Over);
     assert_eq!(mixed.meters(), plain.meters(), "曲のメーターに入らない");
     assert_eq!(bits(&mixed.call(1_000)), bits(&plain.call(1_000)));
+}
+
+/// 曲の拍を待つ試し聞きは、コールバックをどう切っても、境界のフレームから足される。それまでは、曲と 1 ビットも違わない。
+#[test]
+fn a_preview_that_waits_starts_on_the_beat_of_the_song() {
+    let pair = ChannelPair::all(2).next().expect("a pair");
+    let mut starts = Vec::new();
+    for size in [64, 512, MAX_BLOCK_FRAMES + 700] {
+        let [mut plain, mut mixed] = [(); 2].map(|()| Deck::new(2, pair));
+        assert_eq!(bits(&mixed.call(1_000)), bits(&plain.call(1_000)));
+        let booth = mixed.returned.booth().expect("a booth");
+        let (mut feeder, reel, _dial) = booth.reel(Level::new(0.0).expect("a level"), false);
+        feeder.pour(&vec![[0.5; 2]; 4_000]);
+        booth
+            .play_on(Generation::FIRST, Some(Grid::Quarter), reel)
+            .expect("played");
+        let (mut dry, mut wet) = (Vec::new(), Vec::new());
+        while wet.len() < 60_000 * 2 {
+            dry.extend(plain.call(size));
+            wet.extend(mixed.call(size));
+        }
+        let first = (dry.iter().zip(&wet)).position(|(dry, wet)| dry.to_bits() != wet.to_bits());
+        starts.push(1_000 + first.expect("heard") / 2);
+        assert_eq!(mixed.meters(), plain.meters(), "曲のメーターに入らない");
+    }
+    let beat = starts[0];
+    assert_eq!(starts, [beat; 3]);
+    // 曲のテンポ 1 つでの、拍の頭。
+    let bpm = Session::demo().project().tempo_at_start();
+    let long = f64::from(RATE) * 60.0 / bpm;
+    let off = beat as f64 - (beat as f64 / long).round() * long;
+    assert!(off.abs() <= 1.0, "{beat}: {off}");
 }
 
 /// 1 チャンネルのデバイスでは、試し聞きも、曲と同じく左右の平均になる。左右のそれぞれが 0 dBFS に収まる音は、平均しても超えない。

@@ -52,12 +52,17 @@
 //! 読む側で掛けてから列に入れる形にはしない: 列には 2 秒ぶん入っているので、大きさを変えても、聞こえるのがそれだけ遅れる。直すには
 //! 列の中のフレームごとに掛けた値を覚えて割り戻すことになり、判断した値と鳴る値が、また 2 つになる。
 //!
+//! # 曲の境界を待つ
+//!
+//! 頼みに格子が付いていれば ([`Booth::play_on`])、声は、鳴らせるだけたまってから、次の境界を待つ ([`Stage::awaits`])。境界がどのフレームに
+//! 来るかを知っているのはエンジンで ([`crate::boundary`])、コールバックが両方をつなぐ。待っているあいだに止めれば、1 フレームも鳴らない。
+//!
 //! 黙っているあいだは、大きさは移らずに、すぐ替わる: 移っていくところが、聞こえない。
 
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
-use aoto_core::{Generation, SampleRate};
+use aoto_core::{Generation, Grid, SampleRate};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::chain::db_to_gain;
@@ -421,6 +426,8 @@ pub enum Refused {
 struct Errand {
     turn: u64,
     document: Generation,
+    /// 曲のどの境界を待つか。
+    wait: Option<Grid>,
     reel: Reel,
 }
 
@@ -457,6 +464,7 @@ pub fn preview(rate: SampleRate) -> (Booth, Stage) {
         back,
         allowed,
         voice: None,
+        from: None,
         pace: Pace::new(rate),
     };
     (booth, stage)
@@ -491,6 +499,20 @@ impl Booth {
     /// # Errors
     /// 鳴らし始められなければ、そのわけ。何も変えない。
     pub fn play(&mut self, document: Generation, reel: Reel) -> Result<(), Refused> {
+        self.play_on(document, None, reel)
+    }
+
+    /// [`play`](Self::play) と同じだが、`wait` があれば、曲のその格子の、次の境界から鳴らす。前の音は、待たずに下げきって終わる。
+    /// 鳴らせるだけたまる前に来た境界は、見送る: 遅れて、拍から外れて鳴ることはない。曲が止まっているあいだは、待つ。
+    ///
+    /// # Errors
+    /// [`play`](Self::play) と同じ。
+    pub fn play_on(
+        &mut self,
+        document: Generation,
+        wait: Option<Grid>,
+        reel: Reel,
+    ) -> Result<(), Refused> {
         self.reclaim();
         if reel.rate != self.rate {
             return Err(Refused::Rate);
@@ -504,6 +526,7 @@ impl Booth {
         let errand = Errand {
             turn: self.turn,
             document,
+            wait,
             reel,
         };
         // 戻っていないものが `LENT` より少ないので、必ず入る。
@@ -601,6 +624,8 @@ impl Gain {
 struct Voice {
     turn: u64,
     document: Generation,
+    /// まだ来ていない、曲の境界。来るまでは、1 フレームも読まない。
+    wait: Option<Grid>,
     reel: Reel,
     /// 門の開き。[`Pace::full`] で全部。
     gate: u32,
@@ -623,6 +648,7 @@ impl Voice {
         Self {
             turn: errand.turn,
             document: errand.document,
+            wait: errand.wait,
             reel: errand.reel,
             gate: 0,
             phase: Phase::Waiting,
@@ -658,6 +684,13 @@ impl Voice {
         // 終わりの印を先に見る: 印が見えたら、数えた残りが、残りのすべて。
         let supply = self.reel.supply();
         let mut have = self.reel.frames.slots();
+        if supply != Supply::Open && have == 0 {
+            // 鳴らすものがないと分かっているなら、終わりを言うのに、境界を待たない。
+            self.wait = None;
+        }
+        if self.wait.is_some() && !self.leaving {
+            return None;
+        }
         for (at, frame) in out.iter_mut().enumerate() {
             self.phase = self.phase_with(supply, have, pace);
             match self.phase {
@@ -729,18 +762,41 @@ pub struct Stage {
     back: Producer<Reel>,
     allowed: Arc<AtomicU64>,
     voice: Option<Voice>,
+    /// 待っていた声が、次の [`mix`](Self::mix) の、何フレームめから鳴るか。
+    from: Option<usize>,
     pace: Pace,
 }
 
 impl Stage {
+    /// 声が、曲のどの境界を待っているか。ブロックを鳴らす前に呼び、そのブロックの中で境界が来たら、次の [`mix`](Self::mix) の前に
+    /// [`reach`](Self::reach) を呼ぶ。鳴らせるだけたまるまでは `None`: 境界が来ても、鳴らせない。
+    pub fn awaits(&mut self, document: Generation) -> Option<Grid> {
+        if self.voice.is_none() {
+            self.voice = self.take(document);
+        }
+        let voice = self.voice.as_ref()?;
+        let reel = &voice.reel;
+        // 終わりの印を先に見る ([`Voice::sound`] と同じ)。
+        let ready = reel.supply() != Supply::Open || reel.frames.slots() >= self.pace.ready;
+        voice.wait.filter(|_| ready)
+    }
+
+    /// 待っていた境界が、次の [`mix`](Self::mix) の `from` フレームめに来た。
+    pub const fn reach(&mut self, from: usize) {
+        self.from = Some(from);
+    }
+
     /// 鳴っている音を、`out` (左右の順の interleaved) に足す。`document` は、いま鳴らしている計画の文書。
     /// 鳴らすものがなければ、`out` に触らない。出力は、ブロックの切り方によらない。
     pub fn mix(&mut self, document: Generation, out: &mut [f32]) {
         let mut rest = out.as_chunks_mut::<2>().0;
-        if let Some(voice) = &mut self.voice {
-            // 1 度だめになったら、番号や文書が戻っても、鳴らし続けない。
-            voice.leaving |=
-                voice.turn != self.allowed.load(Ordering::Acquire) || voice.document != document;
+        self.dismiss(document);
+        if let Some((voice, from)) = self.voice.as_mut().zip(self.from.take()) {
+            voice.wait = None;
+            // 待っているあいだにだめになった音は、境界が来ても、鳴らない: 頭で終わり、次の頼みを見る。
+            if !voice.leaving {
+                rest = rest.get_mut(from..).unwrap_or_default();
+            }
         }
         let mut taken = 0;
         loop {
@@ -760,6 +816,14 @@ impl Stage {
             if !self.give_back() {
                 return;
             }
+        }
+    }
+
+    /// 声が、もう鳴ってはいけないなら、そう決める。1 度だめになったら、番号や文書が戻っても、鳴らし続けない。
+    fn dismiss(&mut self, document: Generation) {
+        if let Some(voice) = &mut self.voice {
+            voice.leaving |=
+                voice.turn != self.allowed.load(Ordering::Acquire) || voice.document != document;
         }
     }
 
@@ -797,6 +861,7 @@ mod tests {
         (stage.errands, stage.back) = (asked, back);
         for turn in 1..=LENT + 2 {
             let errand = Errand {
+                wait: None,
                 turn: turn as u64,
                 document: Generation::FIRST,
                 reel: booth.reel(Level::DEFAULT, false).1,

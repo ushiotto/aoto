@@ -2,7 +2,7 @@
 
 #![cfg(test)]
 
-use aoto_core::{Generation, SampleRate};
+use aoto_core::{Generation, Grid, SampleRate};
 use aoto_engine::preview::{
     preview, Booth, Dial, Feeder, Level, Phase, Poured, Refused, Stage, TooLoud, LENT,
 };
@@ -152,6 +152,109 @@ fn a_sound_asked_for_during_the_fall_takes_the_place_of_the_one_before_it() {
         (Phase::Over, 0)
     );
     assert_eq!(last.look().phase, Phase::Playing);
+}
+
+/// 曲の小節を待たせて渡す。
+fn play_on_the_bar(booth: &mut Booth, value: [f32; 2], frames: usize) -> (Feeder, Dial) {
+    let (mut feeder, reel, dial) = booth.reel(level(0.0), true);
+    assert_eq!(feeder.pour(&vec![value; frames]).frames, frames);
+    booth.play_on(DOC, Some(Grid::Bar), reel).expect("played");
+    (feeder, dial)
+}
+
+/// 待っているあいだは、出力に触らず、列も読まない。来たフレームから、いつもと同じに上がる。
+#[test]
+fn a_sound_that_waits_starts_on_the_frame_of_the_boundary() {
+    let (mut booth, mut stage) = stage();
+    let (feeder, dial) = play_on_the_bar(&mut booth, [0.5; 2], READY);
+    let room = feeder.room();
+    for _ in 0..5 {
+        assert_eq!(assert_no_alloc(|| stage.awaits(DOC)), Some(Grid::Bar));
+        assert_eq!(call(&mut stage, DOC, 1_000), [[0.0; 2]; 1_000]);
+        assert_eq!((dial.look().phase, feeder.room()), (Phase::Waiting, room));
+    }
+    assert_no_alloc(|| stage.reach(70));
+    let out = call(&mut stage, DOC, 200);
+    for (at, [left, _]) in out.iter().enumerate() {
+        let wanted = if at < 70 { 0.0 } else { 0.5 * rising(at - 69) };
+        assert!(close(*left, wanted), "{at}: {left}");
+    }
+    assert_eq!(dial.look().frames, 130);
+    assert_eq!(stage.awaits(DOC), None, "待つのは 1 度だけ");
+    assert_eq!(call(&mut stage, DOC, 10), [[0.5; 2]; 10]);
+}
+
+/// 鳴らせるだけたまるまでは、境界を待たない: 来ても、鳴らせない。
+#[test]
+fn a_sound_that_is_not_ready_lets_the_boundary_pass() {
+    let (mut booth, mut stage) = stage();
+    let (mut feeder, dial) = play_on_the_bar(&mut booth, [0.5; 2], READY - 1);
+    assert_eq!(stage.awaits(DOC), None);
+    call(&mut stage, DOC, 100);
+    feeder.pour(&[[0.5; 2]]);
+    assert_eq!(stage.awaits(DOC), Some(Grid::Bar));
+    // 短い音は、終わりまで入れば、たまったのと同じ。
+    let (feeder, short) = play_on_the_bar(&mut booth, [0.5; 2], 3);
+    feeder.finish();
+    call(&mut stage, DOC, 100);
+    assert_eq!((dial.look().phase, dial.look().frames), (Phase::Over, 0));
+    assert_eq!(stage.awaits(DOC), Some(Grid::Bar));
+    assert_eq!(short.look().phase, Phase::Waiting);
+}
+
+/// 止めた・ほかの音を頼んだ・別の文書になった。境界が来たあとでも、鳴り出す前なら、1 フレームも鳴らない。
+#[test]
+fn a_waiting_sound_taken_back_is_never_heard() {
+    for reached in [false, true] {
+        for way in 0..3 {
+            let (mut booth, mut stage) = stage();
+            let (_feeder, dial) = play_on_the_bar(&mut booth, [0.5; 2], READY);
+            assert_eq!(stage.awaits(DOC), Some(Grid::Bar));
+            if reached {
+                stage.reach(10);
+            }
+            let mut document = DOC;
+            let mut next = None;
+            match way {
+                0 => booth.stop(),
+                1 => next = Some(play(&mut booth, [0.0, 0.25], READY)),
+                _ => document = DOC.next(),
+            }
+            let out = call(&mut stage, document, 300);
+            assert!(out.iter().all(|[left, _]| *left == 0.0), "{way}");
+            assert_eq!((dial.look().phase, dial.look().frames), (Phase::Over, 0));
+            // 次の音は、待たせていないので、すぐに。前の音の境界には、よらない。
+            if let Some((_, next)) = next {
+                assert_eq!(next.look().frames, 300);
+            }
+            assert_eq!(stage.awaits(document), None);
+        }
+    }
+}
+
+/// 読めなかった音は、境界を待たずに終わる: 失敗を、1 小節あとに言わない。
+#[test]
+fn a_sound_with_nothing_to_play_ends_without_waiting() {
+    let (mut booth, mut stage) = stage();
+    let (feeder, dial) = play_on_the_bar(&mut booth, [0.5; 2], 0);
+    drop(feeder);
+    call(&mut stage, DOC, 1);
+    assert_eq!(dial.look().phase, Phase::Over);
+}
+
+/// 前の音は、待たずに下げきって終わる。次の音は、それから境界を待つ。
+#[test]
+fn the_sound_before_ends_at_once_while_the_next_one_waits() {
+    let (mut booth, mut stage) = stage();
+    let (_old, old) = play(&mut booth, [0.5; 2], READY * 2);
+    call(&mut stage, DOC, 500);
+    let (_feeder, next) = play_on_the_bar(&mut booth, [0.25; 2], READY);
+    assert_eq!(stage.awaits(DOC), None, "まだ前の音");
+    let out = call(&mut stage, DOC, 1_000);
+    assert!(out[FALL..].iter().all(|frame| *frame == [0.0; 2]));
+    assert_eq!(old.look().phase, Phase::Over);
+    assert_eq!(stage.awaits(DOC), Some(Grid::Bar));
+    assert_eq!(next.look().frames, 0);
 }
 
 #[test]
