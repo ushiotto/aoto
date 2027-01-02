@@ -82,7 +82,7 @@ fn put(setting: Setting) -> Option<Put> {
 }
 
 /// `path` の中身を指す、アセットの追加。
-fn naming(path: &Path) -> Command {
+pub fn naming(path: &Path) -> Command {
     Command::AssetAdd {
         source: Box::new(AssetSource {
             name: "named.wav".to_owned(),
