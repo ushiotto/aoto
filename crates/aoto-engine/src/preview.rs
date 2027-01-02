@@ -928,7 +928,7 @@ mod tests {
         for is_first in [true, false] {
             let (mut booth, mut stage) = preview(SampleRate::clamped(48_000));
             let (mut feeder, reel, _dial) = booth.reel(Level::DEFAULT, false);
-            feeder.pour(&[[0.5; 2]; 4_800]);
+            feeder.pour(&vec![[0.5; 2]; 4_800]);
             let wait = Some(Call::from(aoto_core::Grid::Quarter));
             let played = booth.play_on(Generation::FIRST, wait, reel);
             played.expect("played");
