@@ -134,9 +134,9 @@ pub fn allowed(request: &Request) -> Allowed {
 }
 
 /// 1 つの場面: 依頼と、それを通せる状態のアプリ。
-type Setting = (&'static str, Kind, fn(&mut Scene<Disk>) -> Request);
+pub type Setting = (&'static str, Kind, fn(&mut Scene<Disk>) -> Request);
 
-const SETTINGS: [Setting; 42] = [
+pub const SETTINGS: [Setting; 42] = [
     ("Show", Kind::Import, |_| Request::Show),
     ("Dispatch", Kind::Import, |_| tempo()),
     ("Batch", Kind::Import, |_| Request::Batch {
@@ -547,7 +547,7 @@ struct Seen {
 }
 
 /// 場面のとおりにしたアプリと、錠の中を包むものと、依頼。
-fn set((name, kind, ask): Setting) -> (Scene<Disk>, Locked, Request) {
+pub fn set((name, kind, ask): Setting) -> (Scene<Disk>, Locked, Request) {
     let mut scene = Scene::on(kind, 5_000, Disk);
     let locked = Locked::sparing(&scene.workspace.at("recovery"));
     let at = |name: &str| scene.workspace.at(name);
@@ -562,7 +562,7 @@ fn set((name, kind, ask): Setting) -> (Scene<Disk>, Locked, Request) {
 }
 
 /// アプリ本体と同じに、読むものを錠の外で読んでから、依頼を実行する。返すのは、答えと、錠の中で触ったところ。
-fn ask(
+pub fn ask(
     app: &mut App,
     locked: &Locked,
     request: &Request,
@@ -648,7 +648,7 @@ fn what_touches_the_disk_under_the_lock_is_exactly_what_has_a_reason() {
 }
 
 /// 曲のそばに残った、中身のある書きかけ。
-fn drafts(workspace: &Workspace) -> Vec<PathBuf> {
+pub fn drafts(workspace: &Workspace) -> Vec<PathBuf> {
     let mut folders = vec![workspace.at("songs")];
     let mut found = Vec::new();
     while let Some(folder) = folders.pop() {
