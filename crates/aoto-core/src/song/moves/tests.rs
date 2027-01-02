@@ -159,7 +159,7 @@ fn moves(project: &Project, all: Option<i64>, seeds: &[Seed]) -> Vec<Move> {
             12 | 13 => to.offset = by(from.offset, *a),
             14 | 15 => to.fade_in = by(from.fade_in, *a),
             16 | 17 => {
-                let other = tracks().cycle().skip(3).zip(-3..).find(|(_, at)| at == a);
+                let other = tracks().zip(0..).find(|(_, at)| *at == a.rem_euclid(3));
                 to.track_id = other.expect("a track").0.id;
                 (to.start, to.end) = (by(from.start, *b), by(from.end, *b));
             }
