@@ -63,8 +63,8 @@ impl App {
         asset_folder(&**files, &self.document, &self.recovery)
     }
 
-    /// 文書の行き先が替わっていたら、新しいフォルダを開いて押さえる。替わっていなければ、ディスクに触らない: 開き直して比べるのは、
-    /// 錠の外 ([`Look`])。替わるのは、開く・保存するなど、もうディスクに触った依頼でだけ。
+    /// 文書の行き先が替わっていたら、新しいフォルダを押さえる。アプリ本体が開くのは、錠を放してから ([`Holding`])。替わっていなければ、何もしない:
+    /// 開き直して比べるのは、答え ([`Look`])。
     pub(crate) fn hold_assets(&mut self) {
         let of = self.assets_of();
         let kept = self.keeping.as_ref().map(Keeping::of);
