@@ -6,13 +6,13 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 
-use aoto_core::{AssetSource, Bpm, Command, Identity, Launch, Runtime, SampleRate, Session};
+use aoto_core::{AssetSource, Beats, Bpm, Command, Identity, Launch, Runtime, SampleRate, Session};
 use aoto_engine::{render_blocks, Export};
 use aoto_file::sounds::Listener;
-use aoto_ipc::{OwnSpeed, PreviewTempo, Refusal, TempoEstimate, TempoSource};
+use aoto_ipc::{OwnSpeed, PreviewTempo, Refusal, TempoEstimate, TempoMatch, TempoSource};
 use aoto_pcm::{resident_bytes, Loader, Pcm, Samples, Shelf, SoundKey};
 
-use crate::plays::{Play, Pulse};
+use crate::plays::{Beside, Play, Pulse};
 use crate::{refusal, tempos, Error};
 
 /// 合わせて鳴らす音の、長さの上限 (拍)。音をまるごと書き出してから鳴らすので、置けるクリップの上限より短く切って、待つ時間とメモリを
@@ -31,7 +31,7 @@ const CHANNELS: u16 = 2;
 /// 全部読むまで、渡さずに持っておく。大きすぎると分かったら、もとの速さで渡し始める。
 struct Gather<'a> {
     to: &'a mut dyn Listener,
-    told: &'a mut dyn FnMut(PreviewTempo),
+    told: &'a mut dyn FnMut(PreviewTempo, u64),
     rate: u32,
     frames: Vec<[f32; 2]>,
     passing: bool,
@@ -39,7 +39,7 @@ struct Gather<'a> {
 
 impl Gather<'_> {
     fn at_own_speed(&mut self, why: OwnSpeed) -> bool {
-        (self.told)(PreviewTempo::Own { why });
+        (self.told)(PreviewTempo::Own { why }, 0);
         self.pass()
     }
 
@@ -68,16 +68,16 @@ impl Listener for Gather<'_> {
 }
 
 impl Play {
-    /// [`Play::run`] と同じだが、曲のテンポ `song` で鳴らしたものを、レート `rate` で渡す。`told` には、渡し始める前に 1 度、
-    /// どの速さで鳴らすかを言う。テンポが曲と同じ音は、ファイルの値のまま渡す。
+    /// [`Play::run`] と同じだが、曲の `song` に合わせて鳴らしたものを、レート `rate` で渡す。`told` には、渡し始める前に 1 度、
+    /// どの速さで鳴らすかと、はじめの拍が何フレームめ (`rate` で) に来るかを言う ([`first_beat`])。テンポが曲と同じ音は、ファイルの値のまま渡す。
     ///
     /// # Errors
     ///
     /// [`Play::run`] と同じ。
     pub fn run_in_time(
         self,
-        (song, rate): (Bpm, SampleRate),
-        told: &mut dyn FnMut(PreviewTempo),
+        (song, rate): (Beside, SampleRate),
+        told: &mut dyn FnMut(PreviewTempo, u64),
         listener: &mut dyn Listener,
     ) -> Result<bool, Refusal> {
         let (path, pulse) = (self.path().to_owned(), self.pulse());
@@ -103,7 +103,7 @@ fn in_time(
     mut gather: Gather<'_>,
     path: &Path,
     pulse: &Pulse,
-    song: Bpm,
+    beside: Beside,
     rate: SampleRate,
 ) -> Result<bool, Error> {
     let Some(pcm) = loaded(&gather) else {
@@ -111,18 +111,23 @@ fn in_time(
     };
     let named = path.file_name().map(|name| name.to_string_lossy());
     let named = named.and_then(|name| Bpm::in_file_name(&name));
-    let (from, by) = match named {
-        Some(named) => (named, TempoSource::Name),
-        None => match tempos::estimate(pcm.beat(&(0..pcm.frames()))) {
-            TempoEstimate::Known { bpm, .. } => (bpm, TempoSource::Estimate),
-            TempoEstimate::Unknown { why } => {
-                return Ok(gather.at_own_speed(OwnSpeed::NoTempo { why }));
-            }
-        },
+    // 名前のテンポで鳴らすだけなら、推定は要らない。曲の拍を待つなら、はじめの拍を知るために要る。
+    let found = (named.is_none() || beside.beat.is_some())
+        .then(|| tempos::estimate(pcm.beat(&(0..pcm.frames()))));
+    let (from, by) = match (named, &found) {
+        (Some(named), _) => (named, TempoSource::Name),
+        (None, Some(TempoEstimate::Known { bpm, .. })) => (*bpm, TempoSource::Estimate),
+        (None, Some(TempoEstimate::Unknown { why })) => {
+            return Ok(gather.at_own_speed(OwnSpeed::NoTempo { why: *why }));
+        }
+        (None, None) => return Err(Error::JobBroke),
     };
+    let song = beside.tempo;
+    let first = found.and_then(|found| first_beat(&found, from, gather.rate, beside.bar));
+    let lead = first.map_or(0, |beats| frames_of(beats, song, rate));
     let followed = PreviewTempo::Followed { from, by, song };
     if from == song {
-        (gather.told)(followed);
+        (gather.told)(followed, lead);
         return Ok(gather.pass());
     }
     #[expect(
@@ -153,7 +158,7 @@ fn in_time(
         reason = "正で、上限のある長さ"
     )]
     let frames = (beats * 60.0 / song.get() * f64::from(rate.hz())).ceil() as usize;
-    (gather.told)(followed);
+    (gather.told)(followed, lead);
     if !gather.to.start(rate.hz()) {
         return Ok(false);
     }
@@ -168,6 +173,33 @@ fn in_time(
         }
     };
     Ok(render_blocks(project, &runtime, rate.hz(), frames, export, heard).is_ok())
+}
+
+/// 音の頭から、はじめの拍までの長さ (拍)。頭から鳴らすなら `None`: 拍が分からないか、ゆれているか、鳴らすのに使うテンポ `from` と合わないか、
+/// 1 小節 (`bar`) より後。
+fn first_beat(found: &TempoEstimate, from: Bpm, rate: u32, bar: Beats) -> Option<f64> {
+    let TempoEstimate::Known {
+        bpm,
+        first_frame: Some(first),
+        steady: true,
+        ..
+    } = found
+    else {
+        return None;
+    };
+    #[expect(clippy::cast_precision_loss, reason = "音の長さには上限がある")]
+    let beats = *first as f64 / f64::from(rate) * from.get() / 60.0;
+    (TempoMatch::of(from, *bpm) == TempoMatch::Same && beats <= bar.to_f64()).then_some(beats)
+}
+
+/// テンポ `song` での `beats` 拍の長さ (いちばん近いフレーム)。
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "正で、1 小節までの長さ"
+)]
+fn frames_of(beats: f64, song: Bpm, rate: SampleRate) -> u64 {
+    (beats * 60.0 / song.get() * f64::from(rate.hz())).round() as u64
 }
 
 /// 鳴らせる形にした音。メモリが足りなければ `None`。

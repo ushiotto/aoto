@@ -63,6 +63,16 @@ fn play(path: &Path) -> Play {
     Play::new(&files, path, None)
 }
 
+/// 止まっている、4/4 の曲。
+fn beside(song: f64) -> Beside {
+    Beside {
+        tempo: bpm(song),
+        beat: None,
+        place: Beats::ZERO,
+        bar: Beats::from_f64(4.0).expect("a bar"),
+    }
+}
+
 fn bpm(value: f64) -> Bpm {
     Bpm::new(value).expect("a tempo")
 }
@@ -72,7 +82,11 @@ fn heard(path: &Path, song: f64) -> (Ears, Vec<PreviewTempo>, bool) {
     let (mut ears, mut told) = (Ears::new(), Vec::new());
     let rate = SampleRate::new(RATE).expect("a rate");
     let whole = play(path)
-        .run_in_time((bpm(song), rate), &mut |tempo| told.push(tempo), &mut ears)
+        .run_in_time(
+            (beside(song), rate),
+            &mut |tempo, _| told.push(tempo),
+            &mut ears,
+        )
         .expect("read");
     (ears, told, whole)
 }
@@ -217,7 +231,7 @@ fn a_stop_before_the_first_block_hands_over_nothing() {
     let pulse = play.pulse();
     let mut ears = Ears::new();
     let rate = SampleRate::new(RATE).expect("a rate");
-    let whole = play.run_in_time((bpm(128.0), rate), &mut |_| pulse.cancel(), &mut ears);
+    let whole = play.run_in_time((beside(128.0), rate), &mut |_, _| pulse.cancel(), &mut ears);
     assert!(!whole.expect("read"));
     assert_eq!(ears.frames.len(), 0);
 }
@@ -278,8 +292,69 @@ fn a_listener_that_has_enough_ends_it() {
             ..Ears::new()
         };
         let rate = SampleRate::new(RATE).expect("a rate");
-        let ended = play(&path).run_in_time((bpm(song), rate), &mut |_| {}, &mut ears);
+        let ended = play(&path).run_in_time((beside(song), rate), &mut |_, _| {}, &mut ears);
         assert!(!ended.expect("read"), "{song}");
         assert!(ears.frames.len() < 20_000, "{song}: すぐにやめる");
     }
+}
+
+/// 弱起: 1 拍めの 1 つ前から始まる、150 BPM の太鼓。
+#[expect(clippy::cast_possible_truncation, reason = "1.0 を超えない値")]
+fn upbeat() -> impl Iterator<Item = i16> {
+    let drums = aoto_cases::drums(RATE, 19_200, 9, 3);
+    drums.into_iter().map(|own| (own * 30_000.0) as i16)
+}
+
+/// 言われた、はじめの拍のフレームと、鳴ったもの。
+fn lead(path: &Path, song: Beside) -> (u64, Ears) {
+    let (mut ears, mut leads) = (Ears::new(), Vec::new());
+    let rate = SampleRate::new(RATE).expect("a rate");
+    let whole = play(path).run_in_time((song, rate), &mut |_, lead| leads.push(lead), &mut ears);
+    assert!(whole.expect("read"));
+    assert_eq!(leads.len(), 1, "1 度だけ言う");
+    (leads[0], ears)
+}
+
+fn waiting(song: f64) -> Beside {
+    Beside {
+        beat: Some(aoto_core::LaunchQuantize::Bar),
+        ..beside(song)
+    }
+}
+
+/// 弱起の音では、1 拍めが、言ったフレームで鳴る。名前にテンポがあっても同じ。
+#[test]
+fn the_first_beat_is_told_where_it_is_heard() {
+    let shelf = Shelfful::new("upbeat");
+    for name in ["Loop.wav", "Loop 150bpm.wav"] {
+        let path = shelf.sound(name, upbeat());
+        for song in [100.0, 150.0, 174.0] {
+            let (told, ears) = lead(&path, waiting(song));
+            let beat = f64::from(RATE) * 60.0 / song;
+            let off = (told as f64 - beat).abs() * 1_000.0 / f64::from(RATE);
+            assert!(off < 3.0, "{name}, {song}: {told}, {off} ms");
+            let hits = onsets(&ears);
+            let near = hits.iter().any(|hit| (hit - told as f64).abs() < 200.0);
+            assert!(near, "{name}, {song}: {told} に打音がない: {hits:?}");
+        }
+    }
+    // 頭が 1 拍めなら、頭から。
+    let path = shelf.sound("Straight.wav", clicks());
+    assert!(lead(&path, waiting(100.0)).0 < 150);
+}
+
+/// はじめの拍を信じられないときは、頭から鳴らす。
+#[test]
+fn a_first_beat_that_cannot_be_trusted_is_not_used() {
+    let shelf = Shelfful::new("trust");
+    let loops = shelf.sound("Loop.wav", upbeat());
+    let short = Beside {
+        bar: Beats::from_f64(0.9).expect("a bar"),
+        ..waiting(100.0)
+    };
+    assert_eq!(lead(&loops, short).0, 0, "1 小節より後");
+    let wrong = shelf.sound("Loop 97bpm.wav", upbeat());
+    assert_eq!(lead(&wrong, waiting(100.0)).0, 0, "名前と合わない");
+    let named = shelf.sound("Loop 150bpm.wav", upbeat());
+    assert_eq!(lead(&named, beside(100.0)).0, 0, "待たないなら、推定しない");
 }

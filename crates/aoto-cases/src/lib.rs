@@ -6,11 +6,13 @@
 //! テストだけが使うクレート (`[dev-dependencies]` にだけ書く)。
 
 mod bent;
+mod drums;
 mod folder;
 pub mod stored;
 mod wav;
 
 pub use bent::bent;
+pub use drums::drums;
 pub use folder::{Folder, Held, KEEP};
 pub use wav::{wav, Shape};
 

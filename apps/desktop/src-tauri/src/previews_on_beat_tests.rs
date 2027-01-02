@@ -142,7 +142,7 @@ fn a_sound_stopped_while_it_is_read_stays_silent() {
     let own = PreviewTempo::Own {
         why: aoto_ipc::OwnSpeed::TooLong,
     };
-    rig.state.audio().preview_paced(turn, own);
+    rig.state.audio().preview_paced(turn, (own, 0));
     assert_eq!(first(&rig, BAR), None);
     assert_eq!(rig.sound_now().state, PreviewState::Ended);
 }
@@ -214,7 +214,7 @@ fn a_sound_read_after_the_boundary_takes_the_next_one() {
     assert_eq!(first(&rig, BAR), Some(BAR - BLOCK * 2));
 }
 
-/// 頭出し・ループ・テンポで、境界は動き、言う場所も動く。
+/// 頭出しとループで、境界は動き、言う場所も動く。テンポは [`a_sound_is_made_again_when_the_tempo_changes_while_it_waits`]。
 #[test]
 fn the_boundary_moves_with_the_song() {
     let at = SongPosition::Beats;
@@ -235,11 +235,6 @@ fn the_boundary_moves_with_the_song() {
             ],
             waiting_at(1, 2),
             BEAT,
-        ),
-        (
-            vec![seek(1.0), Command::TempoSet { bpm: 240.0 }],
-            waiting_at(2, 1),
-            BEAT * 3 / 2,
         ),
     ] {
         let rig = rolling();
@@ -287,4 +282,137 @@ fn a_sound_that_cannot_be_read_says_so_at_once() {
     first(&rig, BLOCK);
     let state = rig.sound_now().state;
     assert!(matches!(state, PreviewState::Failed { .. }), "{state:?}");
+}
+
+/// 1 拍めの 1 つ前から始まる、150 BPM の太鼓を 9 小節。
+fn upbeat(rig: &Rig) -> PathBuf {
+    let drums = aoto_cases::drums(RATE, RATE as usize * 60 / 150, 9, 3);
+    let parts: Vec<_> = drums.into_iter().map(|value| (1, value)).collect();
+    rig.sound("Upbeat 150bpm.wav", RATE, &parts)
+}
+
+/// 列に入りきらない音を頼み、鳴らせるだけ読めるまで待つ。そのあいだ、曲は進まない。
+fn play_long(rig: &mut Rig, path: &Path) {
+    rig.with_thread();
+    rig.play(path);
+    // 列は 2 秒。その半分が入れば、鳴らせる。
+    rig.wait(|rig| rig.sound_now().tempo.is_some());
+    rig.wait(|rig| {
+        let audio = &mut rig.state.audio();
+        let now = audio.previews().0.now.as_ref();
+        let dial = now.and_then(|now| now.dial.as_ref());
+        dial.is_some_and(|(dial, _)| dial.seen() > 0.0)
+    });
+    std::thread::sleep(Duration::from_millis(50));
+}
+
+/// `frames` だけ鳴らしたもの。刻みも進める。
+fn sounding(rig: &Rig, frames: usize) -> Vec<f32> {
+    let mut out = Vec::new();
+    while out.len() < frames {
+        out.extend(rig.pump(BLOCK));
+        rig.tick(10);
+    }
+    out
+}
+
+/// 鳴り始めと、はじめの 1 拍め (いちばん強い音) のフレーム。
+fn beats(out: &[f32]) -> (usize, usize) {
+    let most = out.iter().copied().fold(0.0, f32::max);
+    let at = |size: f32| out.iter().position(|value| value.abs() > size);
+    (
+        at(most * 0.02).expect("heard"),
+        at(most * 0.5).expect("loud"),
+    )
+}
+
+/// 弱起の音は、1 拍めが小節の頭に来るように、その前から鳴る。言う場所は、小節の頭。
+#[test]
+fn the_first_beat_of_the_sound_lands_on_the_bar() {
+    let mut rig = rolling();
+    first(&rig, BLOCK);
+    let sound = upbeat(&rig);
+    play_long(&mut rig, &sound);
+    first(&rig, BLOCK);
+    assert_eq!(rig.sound_now().state, waiting_at(2, 1));
+    let (starts, strong) = beats(&sounding(&rig, BAR + BEAT));
+    let done = BLOCK * 2;
+    assert!((starts + done).abs_diff(BAR - BEAT) < 150, "{starts}");
+    assert!((strong + done).abs_diff(BAR) < 150, "{strong}");
+}
+
+/// 弱起より境界が近ければ、途中から鳴らさずに、次の小節に合わせる。
+#[test]
+fn a_bar_nearer_than_the_upbeat_is_let_go() {
+    let mut rig = rolling();
+    first(&rig, BAR - BEAT / 2);
+    let sound = upbeat(&rig);
+    play_long(&mut rig, &sound);
+    first(&rig, BLOCK);
+    assert_eq!(rig.sound_now().state, waiting_at(3, 1));
+    let (_, strong) = beats(&sounding(&rig, BAR * 2));
+    let done = BAR - BEAT / 2 + BLOCK;
+    assert!((strong + done).abs_diff(BAR * 2) < 150, "{strong}");
+}
+
+/// 待っているあいだにテンポが変わったら、新しいテンポで作り直して、間に合う境界から鳴る。「合わせる」を切っても、頼んだときのまま。
+#[test]
+fn a_sound_is_made_again_when_the_tempo_changes_while_it_waits() {
+    for is_read in [false, true] {
+        let rig = rolling();
+        first(&rig, BLOCK);
+        rig.play(&two_sounds(&rig).0);
+        if is_read {
+            rig.read();
+            first(&rig, BLOCK);
+            assert_eq!(rig.sound_now().state, waiting_at(2, 1));
+        }
+        rig.run(&Request::SoundPlaySet {
+            change: PreviewChange {
+                follow_tempo: Some(false),
+                ..PreviewChange::default()
+            },
+        });
+        rig.run(&dispatch(Command::TempoSet { bpm: 90.0 }));
+        assert_eq!(rig.sound_now().state, PreviewState::Reading);
+        rig.read();
+        // はじめのブロックは、前の声が終わるのに使う。
+        first(&rig, BLOCK * 2);
+        assert_eq!(rig.sound_now().state, waiting_at(2, 1));
+        let told = rig.sound_now().tempo;
+        let fits =
+            |told| matches!(told, Some(PreviewTempo::Followed { song, .. }) if song.get() == 90.0);
+        assert!(fits(told), "{told:?}");
+        assert!(rig.errand().is_none(), "もう合っている");
+        assert!(first(&rig, BAR * 2).expect("heard") > BEAT * 3);
+        // 鳴り始めたら、もう変えない。
+        rig.run(&dispatch(Command::TempoSet { bpm: 140.0 }));
+        assert!(rig.errand().is_none());
+        assert!(fits(rig.sound_now().tempo));
+    }
+}
+
+/// 曲の途中でテンポが変わるなら、鳴り始めるところのテンポで作る。頭出しで鳴り始めるところが替われば、作り直す。
+#[test]
+fn a_sound_is_made_for_the_tempo_where_it_starts() {
+    let rig = rolling();
+    let at = SongPosition::Beats;
+    for (beat, bpm) in [(4.0, 100.0), (8.0, 80.0)] {
+        rig.run(&dispatch(Command::TempoChangeSet { at: at(beat), bpm }));
+    }
+    first(&rig, BLOCK);
+    let song = |rig: &Rig| match rig.sound_now().tempo {
+        Some(PreviewTempo::Followed { song, .. }) => song.get(),
+        other => panic!("{other:?}"),
+    };
+    rig.play_and_read(&two_sounds(&rig).0);
+    first(&rig, BLOCK);
+    assert!(rig.errand().is_none(), "はじめから合っている");
+    assert_eq!(song(&rig), 100.0);
+    rig.run(&dispatch(Command::TransportSeek { position: at(6.0) }));
+    first(&rig, BLOCK * 2);
+    rig.read();
+    first(&rig, BLOCK * 2);
+    assert_eq!(rig.sound_now().state, waiting_at(3, 1));
+    assert_eq!(song(&rig), 80.0);
 }

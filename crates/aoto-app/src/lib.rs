@@ -209,7 +209,7 @@ pub use midi_files::MidiFileError;
 pub use moving::MovingFeed;
 pub use on_file::execute_on_file;
 pub use order::Order;
-pub use plays::{HearError, Play, Pulse, Vigil};
+pub use plays::{Beside, HearError, Play, Pulse, Vigil};
 pub use presets::Misfit;
 pub use protection::ProtectionWatch;
 pub use reads::{Read, ReadDone, Reader};
