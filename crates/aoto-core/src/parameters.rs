@@ -551,7 +551,7 @@ pub enum Scaling {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Smoothing {
     /// `ms` ミリ秒かけて、まっすぐ目標へ向かう (つまみを動かしても、段にならない)。
-    /// 選択肢 (歪みの形) では、前の選択肢の音と新しい選択肢の音を、この時間をかけてつなぐ。
+    /// 選択肢 (サチュレーターの形、フィルターの種類) では、前の選択肢の音と新しい選択肢の音を、この時間をかけてつなぐ。
     Ramp { ms: u16 },
     /// 前の値の音と新しい値の音を、`ms` ミリ秒かけてつなぐ (あいだの値は通らない: ディレイの間隔を変えても、音の高さが動かない)。
     Fade { ms: u16 },
@@ -1633,7 +1633,7 @@ impl ParamId {
                 },
                 ParamValue::Filter(Filter::Off),
                 Scaling::Discrete,
-                Smoothing::Step,
+                RAMP,
             ),
             Self::CutoffHz => (
                 DeviceKind::Filter,
