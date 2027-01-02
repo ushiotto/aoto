@@ -15,7 +15,7 @@ interface Props {
 /** 波形の上の、切れ目の線の帯。押すと足し、線を押すと選んで、掴む。フォーカスは帯に 1 つだけ置く。 */
 export function SliceStrip({ row, hand }: Props) {
   const { shortcutOf } = useKeyNames();
-  const keys = `${shortcutOf("slice_previous")} / ${shortcutOf("slice_next")} で選び、${shortcutOf("slice_step")} で動かし (${shortcutOf("slice_hop")} で打音の頭へ)、Enter で聞き、${shortcutOf("slice_remove")} で消す`;
+  const keys = `${shortcutOf("slice_previous")} / ${shortcutOf("slice_next")} で選び、${shortcutOf("slice_step_left", "slice_step_right")} で動かし (${shortcutOf("slice_hop_left", "slice_hop_right")} で打音の頭へ)、Enter で聞き、${shortcutOf("slice_remove")} で消す`;
   const id = useId();
   const { chosen } = hand;
   const marks = row === null ? [] : lineMarks(row, chosen);

@@ -66,11 +66,10 @@ export interface Resolved {
   effect: Effect | null;
 }
 
+/** 操作が、することを決めるのに使うもの。どのキーが押されたかは、入れない: どの操作のキーも、人が替えられる (src/logic/keyTurns.ts)。 */
 export interface Context {
   state: KeyState;
   focus: Focus;
-  /** 当たったキー (矢印の向きなど)。 */
-  key: string;
 }
 
 export type CommandType = SentCommand["type"];
@@ -110,8 +109,7 @@ export interface Operation {
    */
   typing?: true;
   /**
-   * 人がキーを替えられないなら、その理由: 同じキーがメニューにある、ダイアログか欄が要る。矢印の向きで、することが変わる行には書かない
-   * (`src/logic/keyRegister.ts` が、キーの並びから見分ける)。
+   * 人がキーを替えられないなら、その理由: 同じキーがメニューにある、ダイアログか欄が要る。
    */
   fixed?: "menu" | "dialog";
   produces: Produces;
@@ -122,8 +120,6 @@ export const cmd = (key: string): Chord => ({ key, meta: true });
 export const shiftCmd = (key: string): Chord => ({ key, meta: true, shift: true });
 export const key = (name: string): Chord => ({ key: name });
 export const option = (arrow: string): Chord => ({ key: arrow, alt: true });
-export const ARROWS: readonly Chord[] = [key("ArrowLeft"), key("ArrowRight"), key("ArrowUp"), key("ArrowDown")];
-export const FINE_ARROWS: readonly Chord[] = ARROWS.map((arrow) => shift(arrow.key));
 export const DELETE: readonly Chord[] = [key("Backspace"), key("Delete")];
 
 export const TAB_THEN_ENTER = "Tab でボタンへ移り、Enter か Space";
@@ -283,5 +279,5 @@ export function resolveIn(
   );
   if (operation === undefined) return null;
   if (press.repeat && !operation.repeat) return { id: operation.id, effect: null };
-  return { id: operation.id, effect: effectOf(operation, { state, focus, key: chord.key }) };
+  return { id: operation.id, effect: effectOf(operation, { state, focus }) };
 }

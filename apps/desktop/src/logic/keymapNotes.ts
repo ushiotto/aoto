@@ -1,8 +1,18 @@
 // ピアノロールのノートのキー (src/logic/keymap.ts の表の一部)。
 import type { NoteTransform } from "../types";
-import { ARROWS, cmd, DELETE, key, pointer, POINTER_ONLY, screenOnly, shift, type Operation } from "./keyPress";
+import { cmd, DELETE, key, pointer, POINTER_ONLY, screenOnly, type Operation, type Produces } from "./keyPress";
+import { turns } from "./keyTurns";
 import { local } from "./localOps";
-import { copyNotes, cutNotes, deleteNotes, duplicateNotes, louderNotes, nudgeNotes, pasteNotes } from "./noteKeys";
+import {
+  copyNotes,
+  cutNotes,
+  deleteNotes,
+  duplicateNotes,
+  louderNotes,
+  nudgeNotes,
+  NUDGES,
+  pasteNotes,
+} from "./noteKeys";
 import { quantizeNotes } from "./quantizeNotes";
 import { transformNotes } from "./transformNotes";
 
@@ -17,6 +27,17 @@ const transform = <Id extends string>(id: Id, label: string, name: string, how: 
     produces: { kind: "actions", commands: ["notes_transform"], build: transformNotes(how) },
   }) as const satisfies Operation;
 
+const nudge = (by: keyof typeof NUDGES): Produces => ({
+  kind: "actions",
+  commands: ["note_move", "notes_move"],
+  build: nudgeNotes(NUDGES[by]),
+});
+const louder = (size: number): Produces => ({
+  kind: "actions",
+  commands: ["note_set_velocity", "notes_velocity"],
+  build: louderNotes(size),
+});
+
 export const NOTE_KEYS = [
   {
     id: "note_delete",
@@ -26,38 +47,24 @@ export const NOTE_KEYS = [
     repeat: false,
     produces: { kind: "actions", commands: ["note_remove", "notes_remove"], build: deleteNotes },
   },
-  {
-    id: "note_nudge",
-    label: "選んだノートを動かす (←→ 16 分音符、↑↓ 半音)",
-    chords: ARROWS,
-    areas: ["roll"],
-    repeat: true,
-    produces: { kind: "actions", commands: ["note_move", "notes_move"], build: nudgeNotes(false) },
-  },
-  {
-    id: "note_octave",
-    label: "選んだノートを 1 オクターブ動かす",
-    chords: [shift("ArrowUp"), shift("ArrowDown")],
-    areas: ["roll"],
-    repeat: true,
-    produces: { kind: "actions", commands: ["note_move", "notes_move"], build: nudgeNotes(true) },
-  },
-  {
-    id: "note_louder",
-    label: "選んだノートの強さを 1 変える",
-    chords: [key("ArrowUp"), key("ArrowDown")],
-    areas: ["velocity"],
-    repeat: true,
-    produces: { kind: "actions", commands: ["note_set_velocity", "notes_velocity"], build: louderNotes(1) },
-  },
-  {
-    id: "note_louder_ten",
-    label: "選んだノートの強さを 10 変える",
-    chords: [shift("ArrowUp"), shift("ArrowDown")],
-    areas: ["velocity"],
-    repeat: true,
-    produces: { kind: "actions", commands: ["note_set_velocity", "notes_velocity"], build: louderNotes(10) },
-  },
+  ...turns("note_nudge", { areas: ["roll"] }, [
+    { way: "left", label: "選んだノートを、16 分音符だけ前へ動かす", produces: nudge("earlier") },
+    { way: "right", label: "選んだノートを、16 分音符だけうしろへ動かす", produces: nudge("later") },
+    { way: "up", label: "選んだノートを、半音上げる", produces: nudge("higher") },
+    { way: "down", label: "選んだノートを、半音下げる", produces: nudge("lower") },
+  ]),
+  ...turns("note_octave", { areas: ["roll"], held: { shift: true } }, [
+    { way: "up", label: "選んだノートを、1 オクターブ上げる", produces: nudge("octaveHigher") },
+    { way: "down", label: "選んだノートを、1 オクターブ下げる", produces: nudge("octaveLower") },
+  ]),
+  ...turns("note_louder", { areas: ["velocity"] }, [
+    { way: "up", label: "選んだノートを、1 だけ強くする", produces: louder(1) },
+    { way: "down", label: "選んだノートを、1 だけ弱くする", produces: louder(-1) },
+  ]),
+  ...turns("note_louder_ten", { areas: ["velocity"], held: { shift: true } }, [
+    { way: "up", label: "選んだノートを、10 だけ強くする", produces: louder(10) },
+    { way: "down", label: "選んだノートを、10 だけ弱くする", produces: louder(-10) },
+  ]),
   {
     id: "note_cut",
     label: "選んだノートを切り取る",
@@ -142,6 +149,6 @@ export const NOTE_POINTERS = [
       "notes_velocity",
       "note_remove",
     ],
-    "ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、矢印で動かす、{note_duplicate} で写す、{note_delete} で消す。強さは、強さの欄の棒へ Tab で移り、↑↓ で変える (⇧ で 10 ずつ)。長さは CLI",
+    "ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、{note_nudge_left} {note_nudge_right} {note_nudge_up} {note_nudge_down} で動かす、{note_duplicate} で写す、{note_delete} で消す。強さは、強さの欄の棒へ Tab で移り、{note_louder_up} と {note_louder_down} で変える (10 ずつは {note_louder_ten_up} と {note_louder_ten_down})。長さは CLI",
   ),
 ] as const satisfies readonly Operation[];

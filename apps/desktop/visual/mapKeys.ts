@@ -3,8 +3,9 @@ import type { Page } from "@playwright/test";
 import { formatChord } from "../src/logic/keyHelp";
 import { OPERATIONS } from "../src/logic/keymap";
 import type { Area, Chord } from "../src/logic/keyPress";
+import { takeReceived } from "./app";
 import type { Control } from "./controls";
-import { FIRST } from "./mapParts";
+import { firstOf } from "./mapParts";
 
 /** ショートカットの一覧のダイアログ。 */
 export const SHORTCUTS = "ショートカット";
@@ -44,6 +45,15 @@ const FOCUS: Readonly<Record<Area, { selector: string; gesture: string }>> = {
   dialog: { selector: "[role=alertdialog]", gesture: "ダイアログの中で押す" },
 };
 
+/** ラックの境を越えるキー。ラックのある台本で調べる (visual/mapRacks.ts): 押し方と、押す前にフォーカスを置くデバイス。 */
+export const CROSS: ReadonlyMap<string, { press: string; from: string; gesture: string }> = new Map([
+  ["⇧⌘↑", { press: "Shift+Meta+ArrowUp", from: "8 Gain", gesture: "ラックの隣のデバイスにフォーカスを置いて押す" }],
+  [
+    "⇧⌘↓",
+    { press: "Shift+Meta+ArrowDown", from: "6 Crush", gesture: "次のチェーンのあるデバイスにフォーカスを置いて押す" },
+  ],
+]);
+
 /** 欄を開いて、別に調べる場所。 */
 const OWN = ["chain", "lane", "clip", "warp", "slice", "table", "lfo", "browser", "pads", "song", "track"] as const;
 type Own = (typeof OWN)[number];
@@ -62,7 +72,7 @@ export function keyRows(where: Own | "elsewhere"): (Control & Gesture)[] {
       const area = operation.areas.find((candidate) => candidate !== "dialog");
       if (area === undefined || (OWN.find((own) => own === area) ?? "elsewhere") !== where) return [];
       const { selector, gesture } = FOCUS[area];
-      const first = FIRST[operation.id];
+      const first = firstOf(operation.id);
       return [
         {
           component: WINDOW,
@@ -70,9 +80,11 @@ export function keyRows(where: Own | "elsewhere"): (Control & Gesture)[] {
           name: operation.chords.map((chord) => formatChord(chord)).join(" / "),
           gesture: first?.gesture ?? gesture,
           act: async (page: Page) => {
-            for (const chord of operation.chords) {
+            for (const [index, chord] of operation.chords.entries()) {
               await page.locator(selector).first().focus();
               for (const key of first?.keys ?? []) await page.keyboard.press(key);
+              // 準備で送ったものは、このキーの送ったものではない。
+              if (index === 0) await takeReceived(page);
               await page.keyboard.press(pressOf(chord));
               for (const key of first?.reply ?? []) await page.keyboard.press(key);
             }

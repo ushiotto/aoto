@@ -2,6 +2,7 @@ import { expect, test } from "vitest";
 import { bus, commandOf, clip, project, track, view } from "../test/fixtures";
 import { createSelected, deleteClip, duplicateSelected, liftSelected, moveSelection, pasteLifted } from "./keyActions";
 import type { Context, Focus } from "./keyPress";
+import type { Arrow } from "./keyTurns";
 import type { Slot } from "./slots";
 
 const RIFF: Slot = { track: 10, scene: 1 };
@@ -12,10 +13,9 @@ const focus = (overrides: Partial<Focus> = {}): Focus => ({
   local: [],
   ...overrides,
 });
-const context = (overrides: Partial<Context["state"]> = {}, key = "Delete", at = focus()): Context => ({
+const context = (overrides: Partial<Context["state"]> = {}, at = focus()): Context => ({
   state: { view: view(), selected: null, lifted: null, ...overrides },
   focus: at,
-  key,
 });
 
 /** 操作が 1 つだけ出ていること。 */
@@ -80,22 +80,22 @@ test("the create key makes a clip in the selected empty slot, and nothing anywhe
 test("the arrows step over returns and groups, which have no slots", () => {
   const tracks = [track(), bus("return"), track({ id: 11, name: "Drums" }), bus("group", { id: 21 })];
   const state = { view: view({ project: project({ tracks }) }), selected: RIFF };
-  expect(moveSelection(context(state, "ArrowRight"))).toEqual({ type: "select", slot: { track: 11, scene: 1 } });
+  expect(moveSelection("right")(context(state))).toEqual({ type: "select", slot: { track: 11, scene: 1 } });
   const last = { ...state, selected: { track: 11, scene: 1 } };
-  expect(moveSelection(context(last, "ArrowRight"))).toBeNull();
+  expect(moveSelection("right")(context(last))).toBeNull();
 });
 
 test("an arrow in the session moves the selection to the neighbouring slot and stops at the edges", () => {
-  const move = (selected: Slot | null, key: string) => moveSelection(context({ selected }, key));
-  expect(move(null, "ArrowDown")).toEqual({ type: "select", slot: { track: 10, scene: 1 } });
-  expect(move(RIFF, "ArrowRight")).toEqual({ type: "select", slot: { track: 11, scene: 1 } });
-  expect(move(RIFF, "ArrowDown")).toEqual({ type: "select", slot: { track: 10, scene: 2 } });
-  expect(move({ track: 11, scene: 2 }, "ArrowLeft")).toEqual({ type: "select", slot: { track: 10, scene: 2 } });
-  expect(move({ track: 11, scene: 2 }, "ArrowUp")).toEqual({ type: "select", slot: { track: 11, scene: 1 } });
-  expect(move(RIFF, "ArrowLeft")).toBeNull();
-  expect(move(RIFF, "ArrowUp")).toBeNull();
-  expect(move({ track: 11, scene: 2 }, "ArrowRight")).toBeNull();
+  const move = (selected: Slot | null, way: Arrow) => moveSelection(way)(context({ selected }));
+  expect(move(null, "down")).toEqual({ type: "select", slot: { track: 10, scene: 1 } });
+  expect(move(RIFF, "right")).toEqual({ type: "select", slot: { track: 11, scene: 1 } });
+  expect(move(RIFF, "down")).toEqual({ type: "select", slot: { track: 10, scene: 2 } });
+  expect(move({ track: 11, scene: 2 }, "left")).toEqual({ type: "select", slot: { track: 10, scene: 2 } });
+  expect(move({ track: 11, scene: 2 }, "up")).toEqual({ type: "select", slot: { track: 11, scene: 1 } });
+  expect(move(RIFF, "left")).toBeNull();
+  expect(move(RIFF, "up")).toBeNull();
+  expect(move({ track: 11, scene: 2 }, "right")).toBeNull();
   // 選んでいたスロットが、もう無い: 左上から。
-  expect(move({ track: 99, scene: 1 }, "ArrowRight")).toEqual({ type: "select", slot: { track: 10, scene: 1 } });
-  expect(moveSelection(context({ view: view({ project: project({ tracks: [] }) }) }, "ArrowDown"))).toBeNull();
+  expect(move({ track: 99, scene: 1 }, "right")).toEqual({ type: "select", slot: { track: 10, scene: 1 } });
+  expect(moveSelection("down")(context({ view: view({ project: project({ tracks: [] }) }) }))).toBeNull();
 });

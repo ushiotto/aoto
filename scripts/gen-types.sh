@@ -11,12 +11,25 @@ bindings="$PWD/apps/desktop/src/bindings"
 mkdir -p target
 out=$(mktemp -d "$PWD/target/bindings.XXXXXX")
 trap 'rm -rf "$out"' EXIT
-TS_RS_EXPORT_DIR="$out" cargo test -q -p aoto-core --features ts export_bindings
-TS_RS_EXPORT_DIR="$out" cargo test -q -p aoto-ipc --features ts export_bindings
-# エンジンの答えの表 (EQ の周波数特性、デバイスの遅れ)。
-TS_RS_EXPORT_DIR="$out" cargo test -q -p aoto-harness --test engine_tables export_bindings
-# Command の表 (CLI の引数の順、再生のもの、続けるとまとまるもの)。
-TS_RS_EXPORT_DIR="$out" cargo test -q -p aoto-cli --bin aoto export_bindings
+export TS_RS_EXPORT_DIR="$out"
+
+# 書き出すテストのある実行ファイルだけを、名前で言う。クレートの名前だけだと、そのクレートのテストを全部ビルドし、1 つずつ始めて探す
+# (macOS は、新しい実行ファイルの 1 度めを調べるので、始めるだけで遅い)。足りなければ scripts/tests/ci_test.py が落ちる。
+types() { cargo test -q -p aoto-core -p aoto-ipc --features aoto-core/ts,aoto-ipc/ts --lib --test parameter_table --test protocol --test refusals "$@"; }
+# エンジンの答えの表 (EQ の周波数特性、デバイスの遅れ) と、Command の表 (CLI の引数の順、再生のもの、続けるとまとまるもの)。
+tables() { cargo test -q -p aoto-harness -p aoto-cli "$@"; }
+types --no-run
+tables --test engine_tables --bin aoto --no-run
+# 表を作るのに 10 秒から 20 秒かかるので、同時に動かす。
+types export_bindings &
+running=$!
+tables --test engine_tables export_bindings &
+running="$running $!"
+tables --bin aoto export_bindings &
+running="$running $!"
+failed=0
+for own in $running; do wait "$own" || failed=1; done
+[ "$failed" = 0 ] || exit 1
 
 # 大文字だけの名前のファイルは、型ではなく値 (パラメータの表、エンジンの答えの表、Command の表)。index.ts は型だけを再 export するので、載せない。
 exports=$(for file in "$out"/*.ts; do

@@ -20,7 +20,7 @@ interface Props {
 /** 線と点の絵。押すと点を足し、点を掴むと動く。 */
 export function LaneStage({ lane, hand, grid, back, children }: Props) {
   const { shortcutOf } = useKeyNames();
-  const keys = `${shortcutOf("envelope_previous")} / ${shortcutOf("envelope_next")} で点を選び、矢印で動かす (⇧ で細かく)、${shortcutOf("envelope_remove")} で消す`;
+  const keys = `${shortcutOf("envelope_previous")} / ${shortcutOf("envelope_next")} で点を選び、${shortcutOf("envelope_step_left", "envelope_step_right", "envelope_step_up", "envelope_step_down")} で動かす、${shortcutOf("envelope_remove")} で消す`;
   const id = useId();
   const { points, span, head } = hand;
   const { length, scale, target } = lane;

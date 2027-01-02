@@ -110,5 +110,5 @@ export const percent = (progress: number): string => `${(Math.floor(progress * 1
 /** 空のスロットの説明。止めるのは 1 度押すだけ、作るのはダブルクリックかキー (同じ押し方にしない)。作れるなら null: 作る操作の名前とキーを、ボタンが出す。 */
 export function emptyTitle(track: Track, active: readonly SlotState[]): string | null {
   if (active.length > 0) return "クリックで停止 (次の境界で。もう一度でいますぐ)";
-  return takesNotes(track) ? null : "空のスロット (ダブルクリックか、矢印で選ぶと、下の欄で音声ファイルを選べます)";
+  return takesNotes(track) ? null : "空のスロット (ダブルクリックするか、キーで選ぶと、下の欄で音声ファイルを選べます)";
 }

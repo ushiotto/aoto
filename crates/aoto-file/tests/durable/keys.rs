@@ -261,3 +261,37 @@ fn a_disk_that_fails_anywhere_leaves_the_old_keys_or_the_new_ones() {
     }
     assert!(failures >= 3, "{failures}");
 }
+
+/// 矢印の向きごとに行が分かれる前 (#566) の aoto が書いたファイル: そのとき替えられた 84 の操作のすべてに、人の選んだキーが入っている。操作の
+/// 名前を変えると、選んだキーが失われるので、ここで落ちる。替えられなかった `slot_select` は、手で書いてあっても使わず、消しもしない。
+#[test]
+fn every_key_chosen_before_the_arrows_had_rows_of_their_own_is_still_there() {
+    let text = include_str!("../fixtures/keys-before-566.json");
+    let written: serde_json::Value = serde_json::from_str(text).expect("the file of before");
+    let chosen = written["keys"].as_object().expect("keys");
+    assert_eq!(chosen.len(), 85);
+    let desk = Desk::new("keys-before-566");
+    std::fs::write(desk.file(), text).expect("write");
+    let check = |now: &Overview| {
+        let skipped: Vec<_> = now.skipped.iter().map(|own| &own.operation).collect();
+        assert_eq!(skipped, ["slot_select"]);
+        for (operation, keys) in chosen {
+            if operation != "slot_select" {
+                assert_eq!(
+                    &serde_json::json!(shown(now, operation)),
+                    keys,
+                    "{operation}"
+                );
+            }
+        }
+    };
+    check(&desk.home.overview());
+    let now = desk
+        .set("slot_select_left", &["h"])
+        .expect("a row of its own");
+    assert_eq!(shown(&now, "slot_select_left"), ["h"]);
+    check(&now);
+    let kept = std::fs::read_to_string(desk.file()).expect("the file");
+    let kept: serde_json::Value = serde_json::from_str(&kept).expect("json");
+    assert_eq!(kept["keys"]["slot_select"], chosen["slot_select"]);
+}

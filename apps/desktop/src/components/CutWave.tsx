@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import { useKeyNames } from "../hooks/useKeys";
 import { useRangeGrips, useRangeKeys, type RangeGrips } from "../hooks/useRangeGrips";
 import { keyArea } from "../logic/keyFocus";
 import { marksOf, marksPath, type CutChoices } from "../logic/tableCut";
@@ -18,6 +19,7 @@ interface GripProps {
 }
 
 function RangeGrip({ range, side, grips, prefix, choose }: GripProps) {
+  const { shortcutOf } = useKeyNames();
   const target = useRangeKeys(range, side, choose);
   const { name, left, value, most, text } = gripOf(range, side);
   return (
@@ -32,7 +34,7 @@ function RangeGrip({ range, side, grips, prefix, choose }: GripProps) {
       aria-valuemax={most}
       aria-valuenow={value}
       aria-valuetext={text}
-      title={`${name}: ${text} — 左右にドラッグ、矢印でも動く (⇧ で細かく)`}
+      title={`${name}: ${text} — 左右にドラッグ、${shortcutOf("table_range_step_left", "table_range_step_right")} でも動く (細かくは ${shortcutOf("table_range_fine_left", "table_range_fine_right")})`}
       onPointerDown={(e) => {
         grips.grab(e, side);
       }}

@@ -1,6 +1,15 @@
 // クリップのキー: 作る・消す・運ぶ (src/logic/keymap.ts の表の一部)。持つだけでは何も送らず、置いたときに Command を 1 つ送る。
-import { createSelected, deleteClip, duplicateSelected, liftSelected, pasteLifted, putSelected } from "./keyActions";
-import { cmd, DELETE, shiftCmd, type Operation } from "./keyPress";
+import {
+  createSelected,
+  deleteClip,
+  duplicateSelected,
+  liftSelected,
+  moveSelection,
+  pasteLifted,
+  putSelected,
+} from "./keyActions";
+import { cmd, DELETE, shiftCmd, type Operation, type Produces } from "./keyPress";
+import { turns, type Arrow } from "./keyTurns";
 
 const LIFT = "持っているだけの、画面の状態 (CLI の clip-move / clip-copy は、元と行き先を 1 度に指す)";
 
@@ -61,4 +70,20 @@ export const CLIP_KEYS = [
     repeat: false,
     produces: { kind: "actions", commands: ["arrange_add"], build: putSelected },
   },
+] as const satisfies readonly Operation[];
+
+const select = (way: Arrow): Produces => ({
+  kind: "ui",
+  reason: "選択は画面だけの状態 (CLI は、対象を番号か ID で直に指す)",
+  build: moveSelection(way),
+});
+
+/** マス目の中で、選ぶスロットを動かす。 */
+export const SLOT_KEYS = [
+  ...turns("slot_select", { areas: ["grid"] }, [
+    { way: "left", label: "左のスロットを選ぶ", produces: select("left") },
+    { way: "right", label: "右のスロットを選ぶ", produces: select("right") },
+    { way: "up", label: "上のスロットを選ぶ", produces: select("up") },
+    { way: "down", label: "下のスロットを選ぶ", produces: select("down") },
+  ]),
 ] as const satisfies readonly Operation[];

@@ -12,7 +12,7 @@ const ROWS: &str = r#"[
     {"id":"copy","label":"複製","keys":["cmd+d"],"areas":["grid"]},
     {"id":"twice","label":"ノートを複製","keys":["cmd+d","d"],"areas":["roll","velocity"]},
     {"id":"zoom","label":"拡大","keys":["+","="],"areas":["roll"]},
-    {"id":"steer","label":"動かす","keys":["left","right"],"areas":["grid"],"fixed":"direction"},
+    {"id":"steer","label":"動かす","keys":["left","right"],"areas":["grid"],"fixed":"menu"},
     {"id":"cancel","label":"やめる","keys":["escape"],"areas":["global","dialog"],"fixed":"dialog"},
     {"id":"pick","label":"選ぶ","keys":["p"],"areas":["dialog"]},
     {"id":"late","label":"あとの aoto が足したもの","keys":["cmd+b","b"],"areas":["roll"]}
@@ -89,7 +89,7 @@ fn a_key_of_an_operation_that_cannot_change_is_not_taken_either() {
         let mut now = Entries::new();
         let refused = set(&rows(), &mut now, "save", &texts(&["left"]), take);
         assert!(
-            matches!(&refused, Err(KeyError::Taken { holders, .. }) if holders[0].fixed == Some(Fixed::Direction)),
+            matches!(&refused, Err(KeyError::Taken { holders, .. }) if holders[0].fixed == Some(Fixed::Menu)),
             "{refused:?}"
         );
         assert!(now.is_empty());
@@ -283,5 +283,37 @@ proptest! {
             wanted.retain(|key| !seen.contains(key) && { seen.push(key.clone()); true });
             prop_assert_eq!(keys_of(&now, &operation), wanted);
         }
+    }
+}
+
+/// 本物の一覧のどの行も、替える・ほかから外して付ける・なくす・既定に戻す、のすべてができる。できないのは、理由の書いてある行だけ。
+#[test]
+fn every_operation_of_the_window_can_be_given_a_key_take_one_lose_it_and_go_back() {
+    let rows = built_in();
+    let wanted = texts(&["cmd+alt+shift+f12"]);
+    for row in rows {
+        let mut now = Entries::new();
+        let given = set(rows, &mut now, &row.id, &wanted, false);
+        if row.fixed.is_some() {
+            assert!(matches!(given, Err(KeyError::Fixed { .. })), "{}", row.id);
+            continue;
+        }
+        given.expect("a free key");
+        let met = rows.iter().find(|other| {
+            other.id != row.id && other.fixed.is_none() && other.meets(row).is_some()
+        });
+        let other = met.expect("another operation in the same place");
+        let refused = set(rows, &mut now, &other.id, &wanted, false);
+        assert!(
+            matches!(&refused, Err(KeyError::Taken { holders, .. }) if holders[0].operation == row.id),
+            "{} and {}: {refused:?}",
+            row.id,
+            other.id
+        );
+        set(rows, &mut now, &other.id, &wanted, true).expect("taken");
+        assert_eq!(now.get(&row.id), Some(&json!([])), "{}", row.id);
+        reset(rows, &mut now, &other.id, false).expect("its own keys");
+        reset(rows, &mut now, &row.id, false).expect("its own keys");
+        assert!(now.is_empty(), "{}: {now:?}", row.id);
     }
 }

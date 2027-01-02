@@ -797,11 +797,10 @@ fn plain_of_the_app() -> Vec<AppReason> {
         AppReason::TakePlaced,
         taken(vec![held("複製", None)]),
         taken(vec![held("保存", None), held("全部選ぶ", None)]),
-        taken(vec![held("選択を動かす", Some(KeyFixed::Direction))]),
+        taken(vec![held("やめる", Some(KeyFixed::Dialog))]),
         AppReason::KeyReserved {
             key: "cmd+z".to_owned(),
         },
-        fixed(KeyFixed::Direction),
         fixed(KeyFixed::Menu),
         fixed(KeyFixed::Dialog),
         bad_key("hyper", KeyFault::Unknown),

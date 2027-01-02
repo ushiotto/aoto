@@ -22,7 +22,6 @@ const SONG = songOf([placement(60, 0, 8), placement(61, 8, 16)]);
 const context = (selected: Placed | null, song = SONG): Context => ({
   state: { view: view({ project: song }), selected, lifted: { way: "copy", clip: 50, from: RIFF } },
   focus: { area: "grid", field: null, note: null, local: [] },
-  key: "Delete",
 });
 
 test("a chosen placement opens its own clip, and its content once that is here", () => {

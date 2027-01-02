@@ -81,7 +81,7 @@ test("the arrows move the chosen marker, and the steps of one choice belong toge
   expect(stepped("ArrowLeft", { shiftKey: true })).toEqual(to(23_952));
   expect(stepped("ArrowRight", { altKey: true })).toEqual(to(30_000));
   expect(stepped("ArrowRight", {}, null)).toEqual([]);
-  expect(shortcutOf("warp_marker_hop", OPERATIONS)).toBe("⌥← / ⌥→");
+  expect(shortcutOf(["warp_marker_hop_left", "warp_marker_hop_right"], OPERATIONS)).toBe("⌥← / ⌥→");
 });
 
 /** 帯 1 つだけが、選んだマーカーを言う画面。 */

@@ -1,6 +1,7 @@
 // ショートカットの一覧でキーを替える: 押したキーが付き、すぐ効き、ぶつかれば持ち主を見せ、CLI が替えたものも届く。
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
+import { BY_CHARACTER } from "../logic/keyChange";
 import { answering, external, holdNextAnswer, renderApp, requests, serve } from "./appHarness";
 import { app } from "./appRole";
 import { keyReport } from "./keyModel";
@@ -132,10 +133,15 @@ test("held, composed and modifier keys choose nothing, and no key reaches anothe
   expect(requests().map(({ op }) => op)).toEqual(["keys_set"]);
 });
 
+test("the list says, before anything is changed, that a key goes by its character", async () => {
+  await start();
+  expect(list().textContent).toContain(BY_CHARACTER);
+});
+
 test("an operation with a fixed key offers no change", async () => {
   await start();
   expect(within(list()).queryByRole("button", { name: /^「プロジェクトを閉じる/u })).toBeNull();
-  expect(within(list()).queryAllByRole("button", { name: /のキーを替える/u })).toHaveLength(84);
+  expect(within(list()).queryAllByRole("button", { name: /のキーを替える/u })).toHaveLength(162);
 });
 
 test("a change from the command line reaches the open window", async () => {

@@ -7,7 +7,7 @@ import { OPERATIONS } from "./keymap";
 import { resolveIn, type Focus, type Operation } from "./keyPress";
 import { view } from "../test/fixtures";
 import { LOCAL_OPS, type Area } from "./localOp";
-import { fixedBy, keyRegister } from "./keyRegister";
+import { keyRegister } from "./keyRegister";
 
 const GRID: Focus = { area: "grid", field: null, note: null, local: [] };
 const STATE = { view: null, selected: { track: 1, scene: 1 }, lifted: null };
@@ -77,16 +77,16 @@ test("a key is not taken while a word is being composed", () => {
   expect(hit({ save: ["b"] }, press("b", { isComposing: true }))).toBeNull();
 });
 
-// キーを替えても、することは同じ: 矢印の向きのように、押したキーから決まる操作は、替えられない行 (fixed) になっていなければならない。
-const isChangeable = (row: Operation) => row.chords.length > 0 && fixedBy(row) === null;
+// キーを替えても、することは同じ。どの操作も、向きごとの行も、押されたキーを知らない (src/logic/keyTurns.ts)。
+const isChangeable = (row: Operation) => row.chords.length > 0 && row.fixed === undefined;
 const CHANGEABLE = OPERATIONS.filter((row) => isChangeable(row));
 const placeOf = (area: Area): Focus => ({ ...GRID, area: area === "global" ? "grid" : area, local: LOCAL_OPS });
 const pressOf = ({ key, meta, shift, alt }: Chord) =>
   press(key, { metaKey: meta === true, shiftKey: shift === true, altKey: alt === true });
 const THERE = { ...STATE, view: view(), selected: { track: 10, scene: 1 } };
 
-test("84 operations can change their key", () => {
-  expect(CHANGEABLE).toHaveLength(84);
+test("162 operations can change their key", () => {
+  expect(CHANGEABLE).toHaveLength(162);
 });
 
 test.each(CHANGEABLE.map(({ id, areas, chords }) => ({ id, areas, chords })))(

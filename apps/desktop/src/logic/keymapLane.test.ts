@@ -54,7 +54,7 @@ test("delete takes the point as one step of its own, and never by holding the ke
 });
 
 test("with nothing chosen the keys send nothing, but the lane still keeps them", () => {
-  expect(pressed("ArrowUp", {}, null)).toEqual({ id: "envelope_step", effect: null });
+  expect(pressed("ArrowUp", {}, null)).toEqual({ id: "envelope_step_up", effect: null });
   expect(pressed("Delete", {}, null)).toEqual({ id: "envelope_remove", effect: null });
   expect(pressed("ArrowRight", { metaKey: true }, null)?.effect).toEqual({
     kind: "ui",

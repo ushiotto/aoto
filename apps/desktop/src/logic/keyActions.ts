@@ -3,6 +3,7 @@
 import type { Action } from "./action";
 import { hasClips } from "./clips";
 import type { Context, UiOp } from "./keyPress";
+import type { Arrow } from "./keyTurns";
 import { clearClip } from "./rollDrag";
 import { duplicateClip, pasteClip, type Way } from "./clipMoves";
 import { chosenSlot, createClip, openClip, sameChosen, slotsOf } from "./slots";
@@ -49,32 +50,34 @@ export function putSelected({ state }: Context): readonly Action[] {
   return open ? [clipToSong({ track: open.track.id, clip: open.clip.id })] : [];
 }
 
-const STEPS: Readonly<Record<string, { track: number; scene: number }>> = {
-  ArrowLeft: { track: -1, scene: 0 },
-  ArrowRight: { track: 1, scene: 0 },
-  ArrowUp: { track: 0, scene: -1 },
-  ArrowDown: { track: 0, scene: 1 },
+const STEPS: Readonly<Record<Arrow, { track: number; scene: number }>> = {
+  left: { track: -1, scene: 0 },
+  right: { track: 1, scene: 0 },
+  up: { track: 0, scene: -1 },
+  down: { track: 0, scene: 1 },
 };
 
 const clampIndex = (index: number, length: number) => Math.max(0, Math.min(length - 1, index));
 
 /**
- * 矢印 (セッションのマス目): 選んでいるスロットを隣へ動かす。何も選んでいなければ、左上のスロットを選ぶ。
+ * 選んでいるスロットを、`way` の隣へ動かす (セッションのマス目)。何も選んでいなければ、左上のスロットを選ぶ。
  * 選ぶだけで、鳴らさない (選択は画面だけの状態)。
  */
-export function moveSelection({ state, key: pressed }: Context): UiOp | null {
-  const step = STEPS[pressed];
-  if (step === undefined || state.view === null) return null;
-  const { scenes } = state.view.project;
-  // リターンとグループにはスロットがないので、飛ばす。
-  const tracks = state.view.project.tracks.filter(hasClips);
-  const at = chosenSlot(state.selected);
-  const trackAt = tracks.findIndex((track) => track.id === at?.track);
-  const sceneAt = scenes.findIndex((scene) => scene.id === at?.scene);
-  const chosen = trackAt !== -1 && sceneAt !== -1;
-  const track = tracks[chosen ? clampIndex(trackAt + step.track, tracks.length) : 0];
-  const slot = track && slotsOf(track, scenes)[chosen ? clampIndex(sceneAt + step.scene, scenes.length) : 0];
-  if (track === undefined || slot === undefined) return null;
-  const next = { track: track.id, scene: slot.scene.id };
-  return sameChosen(next, at) ? null : { type: "select", slot: next };
-}
+export const moveSelection =
+  (way: Arrow) =>
+  ({ state }: Context): UiOp | null => {
+    const step = STEPS[way];
+    if (state.view === null) return null;
+    const { scenes } = state.view.project;
+    // リターンとグループにはスロットがないので、飛ばす。
+    const tracks = state.view.project.tracks.filter(hasClips);
+    const at = chosenSlot(state.selected);
+    const trackAt = tracks.findIndex((track) => track.id === at?.track);
+    const sceneAt = scenes.findIndex((scene) => scene.id === at?.scene);
+    const chosen = trackAt !== -1 && sceneAt !== -1;
+    const track = tracks[chosen ? clampIndex(trackAt + step.track, tracks.length) : 0];
+    const slot = track && slotsOf(track, scenes)[chosen ? clampIndex(sceneAt + step.scene, scenes.length) : 0];
+    if (track === undefined || slot === undefined) return null;
+    const next = { track: track.id, scene: slot.scene.id };
+    return sameChosen(next, at) ? null : { type: "select", slot: next };
+  };
