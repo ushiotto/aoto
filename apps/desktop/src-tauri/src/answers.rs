@@ -45,14 +45,14 @@ fn in_turn(
     let look = |look| crate::looking::within_limit(&state.looking, look);
     let fetched = ahead.map(|ahead| ahead.read_by(look));
     let saving;
-    let told;
+    let mut whole = false;
     let (view, shown) = {
         let mut app = state.app();
         turn.map_or(Ok(()), |turn| state.silence.in_time(turn))?;
         // 止める・頭出しする前に届いていた動きは、その前のもの。
         let (after, applied) = state.play_before(&mut app, request).unzip();
         let order = Order::with(after.as_ref().unwrap_or(request), fetched);
-        let (mut started, mut whole) = (None, false);
+        let mut started = None;
         let view = app.run(order).map(|view| {
             if let Ok(view) = &view {
                 state.job_started(view, request, from);
@@ -61,8 +61,6 @@ fn in_turn(
             }
             view
         });
-        // 始まっただけのものと、このあとで音声の状態を足すものは、済んでから知らせる。
-        told = tell.zip(view.for_others()).filter(|_| whole);
         saving = started.and_then(|job| state.asks_for_save(&app.app, job));
         drop(app);
         applied.map(deck::Applied::told);
@@ -78,9 +76,12 @@ fn in_turn(
             (view, from_window)
         }
     };
-    // 答えないドライブで待つのは、頼んだ CLI だけ。画面には、変わったことを先に知らせる。
-    if let Some((tell, view)) = told {
-        tell(state.seeing.finish(view));
+    // 答えないドライブで待つのは、頼んだ CLI だけ。画面には、変わったことを先に知らせる。始まっただけのものと、このあとで音声の状態を
+    // 足すものは、済んでから。表示を写すのは、錠を放してから: 大きな曲では、写すだけで時間がかかる。
+    if let Some(tell) = tell.filter(|_| whole) {
+        if let Some(view) = view.for_others() {
+            tell(state.seeing.finish(view));
+        }
     }
     let waited = saving.is_some();
     if let Some(asked) = saving {
