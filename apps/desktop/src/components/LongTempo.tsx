@@ -1,20 +1,16 @@
 import { useLongTempo } from "../hooks/useLongTempo";
-import type { SoundClip } from "../logic/clips";
 import { jobOf, longDetail, longText, NO_WARP } from "../logic/longTempo";
 import type { WarpAt } from "../logic/warpCommands";
-import type { View } from "../types";
 import { JobProgress } from "./JobProgress";
 import { OpButton } from "./OpButton";
 
 interface Props {
-  view: View;
   at: WarpAt;
-  clip: SoundClip;
 }
 
 /** メモリに入らない音の、テンポを聞くボタンと、進み具合と、答え。ファイルを長く読むので、押すまで始めない。 */
-export function LongTempo({ view, at, clip }: Props) {
-  const { told, reading, start, stop } = useLongTempo(view, at, clip);
+export function LongTempo({ at }: Props) {
+  const { told, reading, start, stop } = useLongTempo(at);
   if (told.state === "asking") {
     if (told.job === null) return <span className="dim fit">聞きはじめています…</span>;
     return <JobProgress job={jobOf(told.job, reading)} cancel={stop} />;

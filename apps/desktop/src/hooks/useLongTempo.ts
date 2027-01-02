@@ -1,9 +1,8 @@
 import { createContext, useContext, useEffect, useState } from "react";
-import type { SoundClip } from "../logic/clips";
-import { createLongAsker, IDLE, longKey, type LongTempo } from "../logic/longTempo";
+import { createLongAsker, IDLE, type LongTempo } from "../logic/longTempo";
 import type { SearchDeps } from "../logic/soundSearch";
 import type { WarpAt } from "../logic/warpCommands";
-import type { Job, View } from "../types";
+import type { Job } from "../types";
 
 interface Reads extends Pick<SearchDeps, "send" | "cancel"> {
   /** いま進んでいる、音を読む仕事。無ければ null。 */
@@ -20,22 +19,21 @@ export interface LongHearing {
   stop: () => void;
 }
 
-/** 少しずつ読むクリップの、テンポを聞くこと。押すまで読まない。クリップを閉じるか、音か区間が替わったら、やめる。 */
-export function useLongTempo(view: View, { track, clip: id }: WarpAt, clip: SoundClip): LongHearing {
+/** 少しずつ読むクリップの、テンポを聞くこと。押すまで読まない。部品が消えたら (クリップを閉じる、音か区間が替わる)、やめる。 */
+export function useLongTempo({ track, clip }: WarpAt): LongHearing {
   const reads = useContext(LongReads);
   const [told, setTold] = useState<LongTempo>(IDLE);
   const [asker] = useState(() => reads && createLongAsker({ ...reads, changed: setTold }));
-  const key = longKey(view.project, clip);
   useEffect(
     () => () => {
       asker?.stop();
     },
-    [asker, key],
+    [asker],
   );
   return {
     told,
     reading: reads?.reading ?? null,
-    start: () => asker?.start({ track, clip: id }),
+    start: () => asker?.start({ track, clip }),
     stop: () => asker?.stop(),
   };
 }

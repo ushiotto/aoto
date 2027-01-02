@@ -455,7 +455,7 @@ fn a_streamed_clip_is_told_the_same_tempo_without_the_offers() {
     let end = LEAD + BEAT * 32;
     let known = std::cell::Cell::new(0);
     let desks = std::cell::RefCell::new((whole, long));
-    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(24));
+    let mut runner = proptest::test_runner::TestRunner::new(aoto_cases::usual(24));
     let parts = (0..end - 1_000, 1_000..end);
     runner
         .run(&parts, |(from, length)| {

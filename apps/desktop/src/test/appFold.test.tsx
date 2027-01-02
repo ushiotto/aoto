@@ -46,18 +46,19 @@ test("in a low window the knobs are folded while the lower panel is open, and on
   expect(shown()).toBe(true);
 });
 
+const tell = async (drive: "gave_up" | "answers", serial: number) => {
+  act(() => {
+    tellAudio(audioStatus({ serial, long_sounds: { drive, troubles: [] } }));
+  });
+  await settled();
+};
+
 test("in a low window the knobs are folded while the settings say why a long sound was silent, and only then", async () => {
   lowWindow.set(true);
   await renderApp();
   fireEvent.click(screen.getByRole("button", { name: "音声の設定" }));
   await settled();
   expect(shown()).toBe(true);
-  const tell = async (drive: "gave_up" | "answers", serial: number) => {
-    act(() => {
-      tellAudio(audioStatus({ serial, long_sounds: { drive, troubles: [] } }));
-    });
-    await settled();
-  };
   await tell("gave_up", 2);
   expect(screen.getByRole("status", { name: "長い音の知らせ" }).childElementCount).toBe(1);
   expect(shown()).toBe(false);

@@ -31,7 +31,7 @@ function scene() {
       });
     },
   );
-  const asker = createLongAsker({ send, cancel, changed: (now) => told.push(now) });
+  const asker = createLongAsker({ send, cancel, changed: (now) => void told.push(now) });
   const finish = async (at: number, delivery: Delivery) => {
     end[at]?.(delivery);
     await Promise.resolve();

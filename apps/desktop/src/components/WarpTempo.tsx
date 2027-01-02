@@ -3,13 +3,11 @@ import type { Submit } from "../hooks/useDrafts";
 import type { Action, ScreenCommand } from "../logic/action";
 import { heardTitle } from "../logic/clipTempo";
 import type { SoundClip } from "../logic/clips";
-import { stateOf } from "../logic/sampleState";
 import { scaleWarp, setWarpTempo, type WarpAt } from "../logic/warpCommands";
 import type { AssetId, View } from "../types";
-import { HeardTempo } from "./HeardTempo";
-import { LongTempo } from "./LongTempo";
 import { OpButton } from "./OpButton";
 import { ValueInput } from "./TextFields";
+import { UnsetTempo } from "./UnsetTempo";
 
 interface Props {
   view: View;
@@ -28,9 +26,7 @@ interface Props {
 /** もとのテンポの欄と、÷2・×2。まだ決めていなければ、音から聞こえたテンポ。 */
 export function WarpTempo({ view, at, clip, asset, tempo, about, send, run }: Props) {
   const heard = useClipTempo(view, at, clip, asset);
-  if (tempo === null && stateOf(view, asset)?.state === "streamed")
-    return <LongTempo key={clip.id} view={view} at={at} clip={clip} />;
-  if (tempo === null) return <HeardTempo heard={heard} run={run} />;
+  if (tempo === null) return <UnsetTempo view={view} at={at} clip={clip} asset={asset} heard={heard} run={run} />;
   const title = heardTitle("音のもとのテンポ (最初から最後のマーカーまでの平均)", heard.tempo);
   return (
     <>
