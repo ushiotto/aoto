@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::DocumentId;
 
+#[cfg(doc)]
+use crate::ImportTarget;
+
 /// アセット 1 つの、ディスクでの状態。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]

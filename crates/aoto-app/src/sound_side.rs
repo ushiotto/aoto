@@ -10,6 +10,11 @@ use aoto_ipc::{
 };
 use aoto_recording::{Husk, Reel};
 
+#[cfg(doc)]
+use crate::App;
+#[cfg(doc)]
+use aoto_ipc::Request;
+
 /// 音声の依頼 ([`Request`] の `audio_*`) の中身。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioAsk<'a> {

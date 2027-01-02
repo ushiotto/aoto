@@ -84,7 +84,7 @@ pub(crate) fn promote(
 }
 
 /// `to` にあるものと、書きかけ `mine` を入れ替える。あったものは、`mine` の名前に残る。
-/// 入れ替わったもの (どちらの名前も) が思ったとおりかは、呼び手が確かめる ([`crate::save`])。
+/// 入れ替わったもの (どちらの名前も) が思ったとおりかは、呼び手が確かめる ([`crate::save()`])。
 pub(crate) fn swap(
     files: &(impl Files + ?Sized),
     dir: &Dir,

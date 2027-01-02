@@ -33,6 +33,9 @@ use crate::{
     ServeError, ServerPanicked, PROTOCOL_MADE, PROTOCOL_VERSION,
 };
 
+#[cfg(doc)]
+use crate::Envelope;
+
 /// 版を交わす 1 行の長さの上限。これより長い最初の 1 行は、版ではない。
 const HELLO_BYTES: usize = 256;
 /// 受け取りのバッファの、最初の大きさ。

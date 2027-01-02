@@ -5,6 +5,9 @@ use aoto_core::Host;
 use crate::chain::Frame;
 use crate::{route, CHUNK_FRAMES};
 
+#[cfg(doc)]
+use crate::Engine;
+
 /// トラック 1 つに、ほかのトラックから入ってくる音 (ブロック 1 つぶん)。
 pub(crate) struct Inlet {
     /// 入ってきた音の和 (`CHUNK_FRAMES` ぶん。使っていないところは 0)。

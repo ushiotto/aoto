@@ -9,6 +9,9 @@ use crate::change::Direction;
 use crate::command::CommandError;
 use crate::project::Project;
 
+#[cfg(doc)]
+use crate::change::Change;
+
 impl Assets<'_> {
     /// [`Change::apply`]
     pub(super) fn apply(

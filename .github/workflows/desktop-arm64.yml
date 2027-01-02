@@ -22,7 +22,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # 名前は scripts/ci-arm64.py が探す。手順は ci.yml の desktop と、続けて bench の計測 (違うと scripts/tests/ci_test.py が落ちる)。
+  # 名前は scripts/ci-arm64.py が探す。手順は ci.yml の desktop と、続けて bench の計測と、コメントのリンク (違うと scripts/tests/ci_test.py が落ちる)。
   desktop-arm64:
     runs-on: macos-latest
     timeout-minutes: 30
@@ -36,3 +36,5 @@ jobs:
       # 性能の計測が動くことだけを確かめる。CI のマシンは速さが揃わないので、時間では落とさない
       # (基準値との比較は手元で scripts/bench.sh)。
       - run: scripts/check.sh bench
+      - name: links
+        run: scripts/check.sh desktop-links

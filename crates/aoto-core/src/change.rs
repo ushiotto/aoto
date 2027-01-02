@@ -56,6 +56,9 @@ pub(crate) use places::Places;
 pub(crate) use places::{places_of, Place};
 pub(crate) use steps::{apply_all, Reshaped};
 
+#[cfg(doc)]
+use crate::history::History;
+
 /// 変更を適用する向き。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Direction {

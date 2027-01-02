@@ -412,7 +412,7 @@ class Workflow(unittest.TestCase):
         ran = {name for value in self.jobs.values() for step in value["steps"]
                if (step.get("run") or "").startswith("scripts/check.sh ") for name in step["run"].split()[1:]}
         text = (ROOT / "scripts/check.sh").read_text(encoding="utf-8")
-        every = re.search(r"all\)\n\s+for name in ([^;]+); do", text)[1].replace("rust", "fmt clippy types").split()
+        every = re.search(r"all\)\n\s+for name in ([^;]+); do", text)[1].replace("rust", "fmt clippy doc types").split()
         self.assertEqual(ran - {'"test:$SHARD"'}, set(every), "手元の `scripts/check.sh` と、CI のジョブが動かす検査は、同じにしてください。")
 
     def test_the_window_has_one_list_of_lints(self):
@@ -1006,9 +1006,10 @@ class Arm64(unittest.TestCase):
             workflow["jobs"],
             {self.script.JOB: {
                 "runs-on": "macos-latest", "timeout-minutes": desktop["timeout-minutes"],
-                "steps": [*desktop["steps"], jobs["bench"]["steps"][-1]],
+                "steps": [*desktop["steps"], jobs["bench"]["steps"][-1],
+                          {"name": "links", "run": "scripts/check.sh desktop-links"}],
             }},
-            "desktop-arm64.yml の手順は、ci.yml の desktop のものに、bench の計測を続けたものにしてください。時間の上限も同じに。",
+            "desktop-arm64.yml の手順は、ci.yml の desktop のものに、bench の計測と、コメントのリンク (links) を続けたものにしてください。時間の上限も同じに。",
         )
         # YAML の `on` は、読むと true になる。
         self.assertEqual(workflow["true"], {"push": {"branches": ["main"]}, "workflow_dispatch": None})

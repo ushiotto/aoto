@@ -12,6 +12,9 @@ use crate::racks::Rack;
 use crate::routing::TrackRole;
 use crate::song::ClipAt;
 
+#[cfg(doc)]
+use crate::history::History;
+
 /// ID を持つものの種類。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {

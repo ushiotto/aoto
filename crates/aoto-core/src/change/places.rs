@@ -7,6 +7,9 @@ use crate::project::{Clip, Project, Track};
 use crate::song::ClipAt;
 use std::collections::BTreeMap;
 
+#[cfg(doc)]
+use crate::change::Change;
+
 pub(super) fn slot_at(
     project: &mut Project,
     track: usize,

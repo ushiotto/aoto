@@ -17,3 +17,6 @@ pub(crate) use hear::LoadRun;
 pub(crate) use request::Reply;
 pub(crate) use setup::{NO_KEYS, NO_LIBRARY, NO_RECOVERY_FOLDER, NO_SOUNDS};
 pub(crate) use shelves::looked;
+
+#[cfg(doc)]
+use crate::App;

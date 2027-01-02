@@ -11,6 +11,9 @@ use aoto_file::takes::TakeError;
 use aoto_file::{AssetError, FileError};
 use aoto_ipc::{Answer, AssetAnswer, Failure, Refusal, Response, View};
 
+#[cfg(doc)]
+use crate::App;
+
 /// [`App::execute`] の結果を、CLI に返す応答にする。
 #[must_use]
 pub fn response(result: &Result<View, Error>) -> Response {

@@ -1,6 +1,6 @@
 //! プロジェクトファイル (`.aoto`) の読み書き。CLI のファイルモードとアプリが同じ形式を使う。
 //!
-//! 中身は、版つきの封筒に入った [`Session`] (プロジェクト + Undo/Redo 履歴) の JSON ([`format`])。
+//! 中身は、版つきの封筒に入った [`Session`] (プロジェクト + Undo/Redo 履歴) の JSON ([`mod@format`])。
 //! 履歴ごと保存するので、開き直しても Undo できる。再生の状態 (何が鳴っているか) は保存しない。
 //! 読んだ直後は何も鳴っておらず、Undo / Redo で鳴り出すこともない。
 //! 古い版のファイルは、読むときにいまの版まで上げる ([`migrations`])。保存はいつもいまの版で書く。
@@ -308,7 +308,7 @@ pub fn identity_on(
 ///
 /// # Errors
 ///
-/// [`load`] か [`save`] が失敗したとき、`change` が失敗したとき。`change` が失敗したら、ファイルは書き換えない。
+/// [`load`] か [`save()`] が失敗したとき、`change` が失敗したとき。`change` が失敗したら、ファイルは書き換えない。
 pub fn edit<T, E: From<FileError>>(
     path: &Path,
     change: impl FnOnce(&mut Session) -> Result<T, E>,
@@ -418,11 +418,11 @@ pub fn save(path: &Path, session: &Session, belief: Belief) -> Result<Identity, 
     save_with(&Disk, LOCK_WAIT, path, session, belief)
 }
 
-/// [`save`] を、ファイルシステムの操作 (`files`) と、排他を待つ時間 (`wait`) を決めて行う。
+/// [`save()`] を、ファイルシステムの操作 (`files`) と、排他を待つ時間 (`wait`) を決めて行う。
 ///
 /// # Errors
 ///
-/// [`save`] と同じ。
+/// [`save()`] と同じ。
 pub fn save_with(
     files: &(impl Files + ?Sized),
     wait: Duration,
@@ -437,7 +437,7 @@ pub fn save_with(
 ///
 /// # Errors
 ///
-/// [`save`] と同じ。
+/// [`save()`] と同じ。
 pub fn save_contents(
     files: &(impl Files + ?Sized),
     wait: Duration,
@@ -468,7 +468,7 @@ pub enum Unsaved {
 ///
 /// # Errors
 ///
-/// [`save`] と同じ。やめたとき ([`Unsaved::Cancelled`])。
+/// [`save()`] と同じ。やめたとき ([`Unsaved::Cancelled`])。
 pub fn save_unless_cancelled(
     files: &(impl Files + ?Sized),
     wait: Duration,

@@ -2,6 +2,9 @@
 
 use tauri::menu::{Menu, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 
+#[cfg(doc)]
+use crate::closing;
+
 /// メニューの「Quit aoto」(⌘Q) の ID。
 pub const QUIT_MENU: &str = "quit";
 

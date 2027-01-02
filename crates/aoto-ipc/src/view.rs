@@ -14,6 +14,11 @@ use crate::{
     TableOutline, TakeList, TakeResult, Windowed,
 };
 
+#[cfg(doc)]
+use crate::{Expected, FilesSeen, JobChange};
+#[cfg(doc)]
+use aoto_core::Project;
+
 /// 画面が描くのに必要なものすべて。JSON は、画面にだけ渡る。
 ///
 /// `Serialize` ではない (`remote`): クリップに番号を付けずに画面へ送る道は、コンパイルできない。送るのは [`Windowed`]。
