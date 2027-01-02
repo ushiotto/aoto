@@ -45,7 +45,7 @@ impl App {
         let progress = Arc::new(Progress::default());
         let work = Work {
             id,
-            files: Arc::clone(&self.files),
+            files: self.files.lent(),
             progress: Arc::clone(&progress),
             plan,
         };

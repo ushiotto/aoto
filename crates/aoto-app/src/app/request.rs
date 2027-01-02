@@ -149,6 +149,7 @@ impl App {
     }
 
     fn asked(&mut self, at_once: bool) {
+        self.files.asked(at_once);
         if let Ok(recovery) = &mut self.recovery {
             recovery.asked(at_once);
         }

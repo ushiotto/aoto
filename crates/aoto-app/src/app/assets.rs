@@ -2,8 +2,8 @@
 
 use crate::document::Document;
 use crate::imports::Landing;
-use crate::jobs::{AssetsOf, Commit, Plan};
-use crate::keeping::Keeping;
+use crate::jobs::{AssetsOf, Commit, Disk, Plan};
+use crate::keeping::{Holding, Keeping, Leaving};
 use crate::later::Look;
 use crate::recovery::Recovery;
 use crate::saves::Saves;
@@ -35,7 +35,7 @@ impl App {
         let place = self.keeping.as_ref().map(Keeping::shared);
         Some(Arc::new(Look::new(
             self.document.id(),
-            Arc::clone(&self.files),
+            self.files.lent(),
             place,
             self.document.path().map(Path::to_owned),
             Arc::clone(&self.looks),
@@ -59,8 +59,8 @@ impl App {
     }
 
     /// いまの文書の音声ファイルのフォルダ: 保存してあれば、その隣。まだなら、復旧用の記録の隣。
-    pub(crate) fn asset_folder(&self) -> Result<AssetFolder, Error> {
-        asset_folder(&*self.files, &self.document, &self.recovery)
+    pub(crate) fn asset_folder(&self, files: &Disk) -> Result<AssetFolder, Error> {
+        asset_folder(&**files, &self.document, &self.recovery)
     }
 
     /// 文書の行き先が替わっていたら、新しいフォルダを開いて押さえる。替わっていなければ、ディスクに触らない: 開き直して比べるのは、
@@ -83,9 +83,16 @@ impl App {
         self.reopen_assets();
     }
 
-    fn reopen_assets(&self) {
+    fn reopen_assets(&mut self) {
         if let Some(keeping) = &self.keeping {
-            keeping.shared().look_now(&*self.files);
+            let shared = keeping.shared();
+            match self.files.here() {
+                Some(files) => shared.look_now(&**files),
+                // 錠を放してから。答えが見るので、ふつうは、そこでもう開いている。
+                None => self
+                    .leaving
+                    .push(Leaving::Hold(Holding::new(shared, self.files.lent()))),
+            }
         }
     }
 
@@ -168,7 +175,7 @@ impl App {
     #[must_use]
     pub fn sound_files(&self) -> crate::SoundFiles {
         crate::SoundFiles {
-            files: std::sync::Arc::clone(&self.files),
+            files: self.files.lent(),
             place: self.assets_of(),
         }
     }

@@ -83,7 +83,7 @@ impl App {
         match self.put_away(survey) {
             Ok(away) => Onward::Again(Work {
                 id: finished.id,
-                files: Arc::clone(&self.files),
+                files: self.files.lent(),
                 progress: Arc::clone(&running.progress),
                 plan: Plan::PutAway(Box::new(away)),
             }),

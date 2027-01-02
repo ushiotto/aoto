@@ -628,7 +628,7 @@ impl App {
         let progress = Arc::new(Progress::default());
         let export = Exporting {
             id,
-            files: Arc::clone(&self.files),
+            files: self.files.lent(),
             progress: Arc::clone(&progress),
             order: order.clone(),
             project: project.clone(),
