@@ -333,7 +333,7 @@ proptest! {
                         track: 1.into(),
                         device: position.into(),
                         param: ParamId::ArpHold,
-                        value: aoto_core::BandSwitch::On.into(),
+                        value: aoto_core::BandSwitch::Enabled.into(),
                     };
                     session.dispatch(&hold).expect("hold");
                 }
