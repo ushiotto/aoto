@@ -9,6 +9,7 @@ import {
   positionOf,
   rounded,
   showParam,
+  showRunning,
   spokenNow,
   spokenRange,
   valueAt,
@@ -165,4 +166,17 @@ test("a position is read and typed in percent", () => {
   expect(showParam("share", 0.43629453)).toEqual({ text: "44 %", full: "43.63 %" });
   expect(editText("share", 0.25)).toBe("25");
   expect(["50", "12.5 %", "off"].map((typed) => parseParam("share", typed))).toEqual([0.5, 0.125, null]);
+});
+
+test("a running number has no mark, and never grows wider than it says", () => {
+  expect(showRunning("cutoff_hz", 180.04).text).toBe("180 Hz");
+  expect(showRunning("drive_db", 12).text).toBe("12.0 dB");
+  expect(showRunning("share", 0.456).text).toBe("46 %");
+  for (const param of ["cutoff_hz", "drive_db", "share", "eq_bell1_q", "crush_bits"] as const)
+    for (let at = 0; at <= 1; at += 0.001) {
+      const value = valueAt(param, at, true);
+      const { text, width } = showRunning(param, value);
+      expect(text).not.toContain("≈");
+      expect(text.length).toBeLessThanOrEqual(width);
+    }
 });

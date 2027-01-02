@@ -29,6 +29,7 @@ export interface Session
       | "recoveries"
       | "performed"
       | "overdub"
+      | "moving"
       | "select"
       | "lift"
     > {

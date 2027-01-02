@@ -14,7 +14,7 @@ import { stillOn, type Held } from "./held";
 import { findKnobs, isThere, settingValues, withValues, type Values } from "./knobs";
 import { dependents, type Delivery } from "./waiting";
 import { reloadsAfter } from "./refusal";
-import { changed, grab, turned, undone, type Turn } from "./turn";
+import { changed, grab, turned, undone, type Turn, type Under } from "./turn";
 import { completed, isNewer } from "./viewOrder";
 
 /** 送ったか、送る列に並んでいて、まだ答えの届いていない書き換え。 */
@@ -67,6 +67,8 @@ export interface Send {
   edit: Edit;
   commands: readonly SentCommand[];
   grip: string | null;
+  /** そのあとで送る、線に返す Command。 */
+  back?: readonly SentCommand[];
 }
 
 interface Step {
@@ -124,17 +126,45 @@ function turning(hand: Hand, event: Exclude<TurnEvent, { kind: "press" }>): Step
     return !deferred && changed(drag, next) ? edited(kept, held, next.axes, next.grip) : quiet(kept);
   }
   const back = undone(drag);
-  if (event.kind === "gone" || !changed(drag, back)) return quiet(dropped);
+  const same = drag.lined.length === 0 ? !changed(drag, back) : !drag.stirred;
+  if (event.kind === "gone" || same) return quiet(dropped);
   // 離すまで送らないものは、離したときに 1 度だけ送り、やめたら何も送らない。ほかは、やめたときに、掴む前の値を送る。
   if (deferred) return event.kind === "release" ? edited(dropped, held, drag.axes, drag.grip) : quiet(dropped);
-  return event.kind === "release" ? quiet(dropped) : edited(dropped, held, back.axes, back.grip);
+  if (event.kind === "release") return quiet(dropped);
+  // 線が動かしていた値は、しまってある値を戻してから、線に返す。
+  const { hand: after, send } = edited(dropped, held, back.axes, back.grip);
+  return { hand: after, send: send && { ...send, back: drag.lined } };
+}
+
+/** 答えを待っている値は、もう手のもの。 */
+const waitsFor = ({ edits }: Hand, owner: Held["owner"], param: KnobParam) =>
+  dependents(touchesOf(owner, [param]), edits).length > 0;
+
+/** `held` の `params` を、線が動かしていれば、いま鳴っている値にしたもの。値を 1 刻み動かすときの元。 */
+export function withHeard(
+  hand: Hand,
+  project: Project,
+  { held: { owner }, params }: { held: Held; params: readonly KnobParam[] },
+  under: Under,
+) {
+  const values = params.flatMap((param) => {
+    const own = waitsFor(hand, owner, param) ? null : under(owner, param);
+    return own === null ? [] : [{ param, value: own.value }];
+  });
+  return withValues(project, values.length === 0 ? [] : [{ owner, values }]);
 }
 
 /** 掴む。始まりの値は、画面に出ている値。もう何か掴んでいれば、何もしない。 */
-function pressed(hand: Hand, { grip, held, params, pointer }: Extract<TurnEvent, { kind: "press" }>): Hand {
+function pressed(
+  hand: Hand,
+  { grip, held, params, pointer }: Extract<TurnEvent, { kind: "press" }>,
+  under: Under,
+): Hand {
   if (hand.seen === null || hand.drag !== null || !stillOn(held, params, hand.seen.project)) return hand;
   const found = findKnobs(withHand(hand, hand.seen.project), held.owner);
-  return found === null ? hand : { ...hand, drag: grab(grip, held, found, params, pointer) };
+  if (found === null) return hand;
+  const lined = (param: KnobParam) => (waitsFor(hand, held.owner, param) ? null : under(held.owner, param));
+  return { ...hand, drag: grab(grip, held, found, params, pointer, lined) };
 }
 
 /** 掴んでいる値を、`before` と `after` のあいだで、だれかが変えたか。 */
@@ -195,10 +225,10 @@ function delivered(hand: Hand, edit: number | null, delivery: Delivery): Hand {
 }
 
 /** 出来事を 1 つ受けて、次の状態と、送るもの (無ければ null) を返す。 */
-export function step(hand: Hand, event: HandEvent): Step {
+export function step(hand: Hand, event: HandEvent, under: Under = () => null): Step {
   switch (event.kind) {
     case "press":
-      return quiet(pressed(hand, event));
+      return quiet(pressed(hand, event, under));
     case "move":
     case "release":
     case "gone":

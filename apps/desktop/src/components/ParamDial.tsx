@@ -10,6 +10,12 @@ interface Props extends Shown {
   run: (action: KnobAction) => void;
 }
 
+/** 打ちかけ: 何に対してか、はじめに欄に入れる値 (つまみが見せていた値)。 */
+interface Typing {
+  held: Held;
+  from: number;
+}
+
 /**
  * 数の値のつまみ。どのデバイスの、どの数も、センドの量も、これ 1 つで動かす。
  *
@@ -20,7 +26,7 @@ export function ParamDial({ param, caption, value, turning, label, map, drift, r
   const { held } = turning;
   const { root, land } = useLanding<HTMLDivElement, null>((knob) => knob);
   // 打ち込みは、はじめたときに見ていたものに対してだけのもの。
-  const [typing, setTyping] = useBound<Held>((begun) => (sameHeld(begun, held, [param]) ? begun : null));
+  const [typing, setTyping] = useBound<Typing>((begun) => (sameHeld(begun.held, held, [param]) ? begun : null));
   if (typing !== null) {
     const leave = () => {
       setTyping(null);
@@ -36,13 +42,13 @@ export function ParamDial({ param, caption, value, turning, label, map, drift, r
         <EditInput
           className="dial-input"
           label={`${label} の新しい値`}
-          text={editText(param, value)}
+          text={editText(param, typing.from)}
           onCancel={end}
           onLeave={leave}
           onCommit={(typed) => {
             end();
             const next = parseParam(param, typed);
-            if (next !== null) run(setKnob(typing, param, next));
+            if (next !== null) run(setKnob(typing.held, param, next));
           }}
         />
       </div>
@@ -58,8 +64,8 @@ export function ParamDial({ param, caption, value, turning, label, map, drift, r
       map={map}
       drift={drift}
       turning={turning}
-      edit={() => {
-        setTyping(held);
+      edit={(from) => {
+        setTyping({ held, from });
       }}
       reset={() => {
         run(resetKnobs(held, [param]));

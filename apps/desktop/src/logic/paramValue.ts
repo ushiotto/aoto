@@ -122,6 +122,9 @@ export function nudged(param: Gauged, now: number, direction: Direction, fine: b
   return next === current ? null : next;
 }
 
+/** つまみの端から端までの、幅を測る位置。 */
+const PLACES_ALONG = Array.from({ length: 65 }, (_, at) => at / 64);
+
 /** 画面に出す値。 */
 export interface Shown {
   /** 欄に出す文字 (`440 Hz`)。桁が多くて丸めたときは、頭に ≈ が付く。 */
@@ -144,6 +147,35 @@ export function showParam(param: Gauged, value: number): Shown {
   return { text: short === real ? withUnit(real) : `≈${withUnit(short)}`, full: withUnit(real) };
 }
 
+/** 位置 `at` のつまみの、線が動かしているあいだの文字。 */
+const runningText = (param: Gauged, value: number): string => {
+  if (param === "share" || value === range(param).off) return showParam(param, value).text;
+  const short = rounded(param, value, false);
+  const digits = isInUnits(param) ? 1 : shareOf(param).digits[0];
+  const text = isInteger(param) || isLogarithmic(param) ? String(short) : short.toFixed(digits);
+  const unit = UNITS[gaugeOf(param).unit];
+  return unit === "" ? text : `${text} ${unit}`;
+};
+
+/** パラメータごとの、いちばん長い文字の長さ。値によらないので、1 度だけ測る。 */
+const widths = new Map<Gauged, number>();
+function widthOf(param: Gauged): number {
+  const known = widths.get(param);
+  if (known !== undefined) return known;
+  const width = Math.max(...PLACES_ALONG.map((at) => runningText(param, valueAt(param, at, false)).length));
+  widths.set(param, width);
+  return width;
+}
+
+/**
+ * 線が動かしているつまみに出す文字と、その幅 (文字の数)。いつも丸めてあるので、≈ は付けない。桁をそろえ、幅は、つまみのどこにあっても
+ * 同じ: 曲が進むあいだ、数が跳ばない。
+ */
+export const showRunning = (param: Gauged, value: number): { text: string; width: number } => ({
+  text: runningText(param, value),
+  width: widthOf(param),
+});
+
 /**
  * 打ち込まれた値。単位は書いても書かなくてもよい (`1200`、`1.2k`、`-6 dB`、`off`)。数として読めなければ null。
  * 範囲の外の数は、直さずに返す: CLI と同じく、アプリが理由を言って断る。
@@ -163,6 +195,9 @@ export function parseParam(param: Gauged, typed: string): number | null {
 
 /** つまみの塗りの長さ (CSS の百分率)。 */
 export const fillOf = (param: Gauged, value: number): string => `${Math.round(positionOf(param, value) * 1000) / 10}%`;
+
+/** つまみの上に置く、幅 6 px の印の、まん中の位置。端でも、枠の中に収まる。 */
+export const markOn = (param: Gauged, value: number): string => `clamp(3px, ${fillOf(param, value)}, calc(100% - 3px))`;
 
 /** 読み上げに使う、つまみの範囲。オフのあるパラメータは、オフの値も範囲に入れる。 */
 export function spokenRange(param: Gauged): { min: number; max: number } {
