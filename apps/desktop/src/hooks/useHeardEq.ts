@@ -8,6 +8,7 @@ import { Moving } from "./useMoving";
 type Eq = Extract<Device, { kind: "eq" }>;
 
 const PARAMS = BANDS.flatMap(({ hz, db, q }) => (db === null ? [hz, q] : [hz, db, q]));
+const SWITCHES = BANDS.map(({ on }) => on);
 const nowhere = () => () => {};
 
 /** 曲線とハンドルに出す EQ: 線が動かしている値は、いま鳴っている値。掴んでいる値 (`holding`) は、手のもの。`lined` は、線が動かしている値の名前。変わったときだけ、描き直される。 */
@@ -16,15 +17,22 @@ export function useHeardEq(device: Eq, holding: readonly KnobParam[]): { device:
   const { view } = useContext(Swung);
   const text = useSyncExternalStore(feed?.subscribe ?? nowhere, () => {
     if (feed === undefined || view === null) return "";
-    const under = feed.under(view);
-    return PARAMS.flatMap((param) => {
+    const [under, kindAt] = [feed.under(view), feed.kindAt(view)];
+    const numbers = PARAMS.flatMap((param) => {
       const own = holding.includes(param) ? null : under(device.id, param);
       return own === null ? [] : [`${param} ${own.value}`];
-    }).join("\n");
+    });
+    const switches = SWITCHES.flatMap((param) => {
+      const kind = kindAt(device.id, param);
+      return kind === null ? [] : [`${param} ${kind}`];
+    });
+    return [...numbers, ...switches].join("\n");
   });
   if (text === "") return { device, lined: [] };
   const heard = text.split("\n").map((line) => line.split(" "));
-  const values = heard.map(([param = "", value]) => [param, Number(value)] as const);
+  const values = heard.map(
+    ([param = "", value = ""]) => [param, Number.isNaN(Number(value)) ? value : Number(value)] as const,
+  );
   return { device: { ...device, ...Object.fromEntries(values) }, lined: values.map(([param]) => param) };
 }
 

@@ -5,7 +5,7 @@ import { Busses, type BussesProps } from "./Busses";
 import { LevelMeter } from "./LevelMeter";
 import { LoudnessReadout } from "./LoudnessReadout";
 import { OpButton } from "./OpButton";
-import { Stepper } from "./Stepper";
+import { HeardStepper } from "./HeardStepper";
 
 interface Props extends BussesProps {
   meters: MeterFeed;
@@ -27,13 +27,14 @@ export function MasterStrip({ view, meters, fold, chained, run, toggleChain }: P
       <div className="mixer">
         {/* たたんだときは、名前とチェーンを 1 行に並べる。 */}
         {!fold.folded && <strong>Master</strong>}
-        <Stepper
+        <HeardStepper
           operation="master_volume"
           map={{ type: "master_volume" }}
           name="Vol"
           label="マスターの音量"
-          value={formatDb(master.volume_db)}
-          hot={master.volume_db > 0}
+          value={master.volume_db}
+          show={formatDb}
+          warns
           onStep={(d) => {
             run(stepMaster(d));
           }}
