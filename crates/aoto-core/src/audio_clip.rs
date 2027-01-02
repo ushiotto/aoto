@@ -23,7 +23,7 @@ use crate::assets::MAX_ASSET_BYTES;
 use crate::command::CommandError;
 use crate::ids::{AssetId, ClipId};
 use crate::parameters::{Scaling, Unit};
-use crate::project::{Clip, ClipContent, Project, SameBits, MAX_CLIP_BEATS};
+use crate::project::{Clip, ClipContent, Project, SameBits, MAX_AUDIO_CLIP_BEATS};
 use crate::song::Placement;
 use crate::song_time::Tempo;
 use crate::time::Beats;
@@ -284,7 +284,7 @@ pub(crate) fn check_start_frame(start: u64, frames: u64) -> Result<(), CommandEr
 
 /// `source` を `bpm` で 1 度鳴らしきる長さ (拍)。整数の拍に切り上げる: 拍に合わせて作られたループなら、ちょうどその拍数になる。
 /// 音の終わりが切れるのは、次の 2 つ ([`cut_clips`] が言う): 超えた分が [`NEARLY_WHOLE_BEATS`] より短い (1 拍ぶん長くしない) か、
-/// クリップの長さの上限 [`MAX_CLIP_BEATS`] より長いか。
+/// クリップの長さの上限 [`MAX_AUDIO_CLIP_BEATS`] より長いか。
 pub(crate) fn natural_beats(source: &AssetSource, bpm: f64) -> f64 {
     #[expect(
         clippy::cast_precision_loss,
@@ -325,7 +325,7 @@ pub fn whole_beats(beats: f64) -> f64 {
     } else {
         beats.ceil()
     };
-    whole.clamp(1.0, MAX_CLIP_BEATS)
+    whole.clamp(1.0, MAX_AUDIO_CLIP_BEATS)
 }
 
 /// 音が鳴りきる前に、頭へ戻るクリップ。
@@ -589,7 +589,10 @@ mod tests {
         assert_eq!(beats(96_100), 4.0, "わずかに長い書き出し");
         assert_eq!(beats(95_900), 4.0, "わずかに短い書き出し");
         assert_eq!(beats(100_000), 5.0);
-        assert_eq!(natural_beats(&source(500_000_000), 999.0), MAX_CLIP_BEATS);
+        assert_eq!(
+            natural_beats(&source(500_000_000), 999.0),
+            MAX_AUDIO_CLIP_BEATS
+        );
     }
 
     #[test]

@@ -38,7 +38,10 @@ pub use validate::{InvalidProject, Location};
 
 pub const MIN_BPM: f64 = 20.0;
 pub const MAX_BPM: f64 = 999.0;
+/// ノートのクリップと、ノート 1 つの長さの上限 (拍)。クリップの上限は [`ClipContent::most_beats`] に聞く。
 pub const MAX_CLIP_BEATS: f64 = 1024.0;
+/// 音のクリップの長さの上限 (拍)。120 BPM で 2 時間 16 分: DJ セットやライブの録音が、1 つのクリップに入る。
+pub const MAX_AUDIO_CLIP_BEATS: f64 = 16_384.0;
 pub const MAX_NOTES_PER_CLIP: usize = 4096;
 pub const DEFAULT_CLIP_BEATS: f64 = 4.0;
 /// トラック数の上限 (リターンとグループを含む)。エンジンがトラックごとの状態をあらかじめ確保するための値。
@@ -149,6 +152,15 @@ impl ClipContent {
         match self {
             Self::Notes(_) => TrackRole::Track,
             Self::Audio(_) => TrackRole::Audio,
+        }
+    }
+
+    /// この中身のクリップの、長さの上限 (拍)。線の点も、ここまで置ける。**上限は、ここだけで決める。**
+    #[must_use]
+    pub const fn most_beats(&self) -> f64 {
+        match self {
+            Self::Notes(_) => MAX_CLIP_BEATS,
+            Self::Audio(_) => MAX_AUDIO_CLIP_BEATS,
         }
     }
 }

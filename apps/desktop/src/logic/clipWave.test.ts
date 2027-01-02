@@ -92,10 +92,14 @@ test("under warp a fade covers, and is dragged by, the part of the file heard in
   expect(pull(fast, "fade-out", 30)).toBeCloseTo(-0.05);
   expect(notes(fast, SECOND, { length: 1, tempo: 120 })).toEqual([]);
   expect(notes(fast, SECOND, { length: 0.5, tempo: 120 })[0]).toContain("1 拍要ります");
-  // 10 分の音は、120 BPM で 1,200 拍: クリップには入らないので、伸ばすことは勧めない。
-  const whole = { start: 0, end: 28_800_000 };
-  const [long] = notes(audio({ start: 0, region: whole }), sound(whole.end), { length: 1024, tempo: 120 });
-  expect(long).toContain("終わりまでは 1200 拍で、クリップの上限 (1024 拍) を超えます");
+  // 10 分の音は、120 BPM で 1,200 拍: ノートのクリップより長くても、音のクリップには入る。
+  const ten = { start: 0, end: 28_800_000 };
+  const [fits] = notes(audio({ start: 0, region: ten }), sound(ten.end), { length: 1024, tempo: 120 });
+  expect(fits).toContain("1200 拍要ります");
+  // 3 時間の音は、21,600 拍: クリップには入らないので、伸ばすことは勧めない。
+  const whole = { start: 0, end: 518_400_000 };
+  const [long] = notes(audio({ start: 0, region: whole }), sound(whole.end), { length: 16_384, tempo: 120 });
+  expect(long).toContain("終わりまでは 21600 拍で、クリップの上限 (16384 拍) を超えます");
   expect(long).not.toContain("要ります");
   expect(clipDrawing(fast, SECOND, { length: 0.5, tempo: 174 }).cut).toBeCloseTo(0.5);
 });

@@ -94,7 +94,7 @@ impl Clips<'_> {
                         "the clip at track {track} / {at} is not {from} beats long"
                     )));
                 }
-                check_clip_length(*to)?;
+                check_clip_length(&clip.content, *to)?;
                 if clip.notes().iter().any(|note| note.start >= *to) {
                     return Err(broken(format!(
                         "the clip at track {track} / {at} has notes beyond {to} beats"

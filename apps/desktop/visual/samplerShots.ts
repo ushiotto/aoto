@@ -24,9 +24,10 @@ export const SAMPLER_SHOTS: Shot[] = [
   },
   {
     name: "clip-sound",
-    shows: "オーディオクリップ: スロットに鳴らす区間の波形、下の欄に区間・始まり・ループ・フェードのハンドルとつまみ",
+    shows:
+      "少しずつ読む長い音のオーディオクリップ: スロットに鳴らす区間の波形、下の欄に区間・始まり・ループ・フェードのハンドルとつまみ",
     script: "demo",
-    dialogs: { script: "clips", presses: [], slot: { right: 6, down: 0 }, shows: null },
+    dialogs: { script: "clips_streamed", presses: [], slot: { right: 6, down: 0 }, shows: null },
     seen: { ".wave-plot": 1, ".clip-sound .dial": 6 },
   },
   {
