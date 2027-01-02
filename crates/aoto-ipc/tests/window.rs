@@ -44,6 +44,7 @@ const WINDOW_ONLY: &[&str] = &[
     "PerformedNow",
     // 画面だけが、依頼に添えて送る型。
     "SendTurn",
+    "AppSetting",
     "Sounding",
     "Project",
     "ProjectSummary",

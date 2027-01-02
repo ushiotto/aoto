@@ -45,6 +45,9 @@ pub enum Error {
     /// 頼んだあとに、画面が音を止めた。何も変えていない。
     #[error("the sound was stopped after this was asked for, so it was not started. Nothing was changed")]
     Silenced,
+    /// あとから頼んだ同じ設定が、もう届いていた。何も変えていない。
+    #[error("a newer change of the same settings had already arrived, so this older one was not made. Nothing was changed")]
+    SettingOvertaken,
     /// 取り戻そうとした作業は、いまのファイルの中身から続くものではない。何も変えていない。
     #[error(
         "the unsaved work {journal} was done on {}, and that file has changed since (or is gone): \

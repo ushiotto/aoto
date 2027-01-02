@@ -11,6 +11,8 @@ test("the turns of a page count up and say what each request does to the sound",
   expect(turn({ op: "dispatch", command: STOP })).toEqual({ page: "page", number: 1, stops: ["song", "preview"] });
   expect(turn({ op: "dispatch", command: TOGGLE })).toEqual({ page: "page", number: 2, stops: [], starts: "song" });
   expect(turn({ op: "show" })).toEqual({ page: "page", number: 3, stops: [] });
+  expect(turn({ op: "midi_set", inputs: "all" })).toEqual({ page: "page", number: 4, stops: [], sets: "midi" });
+  expect(turn({ op: "audio_restart" })).toMatchObject({ number: 5, sets: "audio" });
   expect(voiceOf({ op: "batch", commands: [{ type: "undo" }, START, STOP] })).toEqual({ starts: "song" });
   expect(voiceOf({ op: "monitor_listen", listening: false })).toEqual({ stops: ["monitor"] });
 });

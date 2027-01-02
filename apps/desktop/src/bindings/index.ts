@@ -4,6 +4,7 @@ export type { AnalogFilter } from "./AnalogFilter";
 export type { AnalogSettings } from "./AnalogSettings";
 export type { AnalogWave } from "./AnalogWave";
 export type { AppReason } from "./AppReason";
+export type { AppSetting } from "./AppSetting";
 export type { ArpStyle } from "./ArpStyle";
 export type { ArpeggiatorSettings } from "./ArpeggiatorSettings";
 export type { Asset } from "./Asset";
