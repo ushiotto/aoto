@@ -224,7 +224,7 @@ impl App {
         let read = Read {
             id,
             files: Arc::new(Heard {
-                files: Arc::clone(&self.files),
+                files: self.files.lent(),
                 progress: Arc::clone(&progress),
             }),
             progress: Arc::clone(&progress),

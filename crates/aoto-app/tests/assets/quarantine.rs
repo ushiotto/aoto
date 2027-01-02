@@ -547,7 +547,8 @@ fn a_purge_that_became_unsafe_after_its_preparation_moves_nothing() {
         run(&mut app, &PURGE);
         let finished = received.try_recv().expect("work").run();
         let _held = spoil(&workspace);
-        let error = app.execute(finished).map(drop).expect_err(name);
+        let error = through(&mut app, &received, finished).map(drop);
+        let error = error.expect_err(name);
         let aoto_app::Error::Job(cause) = &error else {
             panic!("{name}: {error}");
         };
@@ -575,7 +576,7 @@ fn a_sound_used_again_after_the_preparation_of_a_purge_stays() {
     };
     let source = Box::new(source);
     run(&mut app, &dispatch(Command::AssetAdd { source }));
-    let view = app.execute(finished).expect("purged");
+    let view = through(&mut app, &received, finished).expect("purged");
     assert_eq!(report(&view).unused, []);
     assert_eq!(states(&view), [Present; 2]);
 }

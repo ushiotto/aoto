@@ -7,7 +7,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use aoto_app::{App, Load};
+use aoto_app::{App, Error, Finished, Load, Work};
 use aoto_core::{Command, Session};
 use aoto_file::Files;
 use aoto_ipc::{
@@ -147,6 +147,15 @@ pub fn dispatch(command: Command) -> Request {
         command,
         expected: ANY,
         gesture: None,
+    }
+}
+
+/// 準備の終わった仕事を渡す。続きの準備があれば (片付けは、移す前に、もう 1 度準備する)、それも終わらせて渡す。
+pub fn through(app: &mut App, works: &Receiver<Work>, done: Finished) -> Result<View, Error> {
+    let view = app.execute(done)?;
+    match works.try_recv() {
+        Ok(work) if view.started == Some(work.job()) => app.execute(work.run()),
+        _ => Ok(view),
     }
 }
 

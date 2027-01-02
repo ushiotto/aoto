@@ -158,10 +158,10 @@ impl Scene {
     /// 依頼する。仕事 (音を読む、写す) なら、そこまでは、すぐに済ませる。
     fn ask(&mut self, request: &Request) -> bool {
         let done = self.app.execute(request).is_ok();
-        match self.works.try_recv() {
-            Ok(work) => self.app.execute(work.run()).is_ok(),
-            Err(_) => done,
-        }
+        // 片付けは、2 度準備する。
+        let rest = self.works.try_iter().map(aoto_app::Work::run);
+        let app = &mut self.app;
+        rest.fold(done, |_, finished| app.execute(finished).is_ok())
     }
 
     fn sound(&mut self) {

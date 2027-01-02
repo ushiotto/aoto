@@ -1,15 +1,17 @@
 //! 準備の終わった仕事を、確定する。
 
 use crate::app::assets::{asset_file, left_asset, left_behind, references, report};
-use crate::jobs::{AssetsOf, Commit, Finished, Line, Prepared, Running, Stopped, COMMIT_WAIT};
+use crate::jobs::{AssetsOf, Commit, Finished, Line, Prepared, Running, Stopped};
 use crate::keeping::Leaving;
 use crate::placing::{Copied, Laid, Named, Settled};
+use crate::purging::Onward;
 use crate::table_cuts::TableReady;
 use crate::{jobs, App, AssetWork, Error, Withheld};
-use aoto_core::{whole_beats, Command, SceneRef, TrackRef};
+use aoto_core::{asset_file_name, whole_beats, Command, SceneRef, TrackRef};
 use aoto_file::assets::Located;
-use aoto_file::{AssetError, FileError, LeftFile};
+use aoto_file::LeftFile;
 use aoto_ipc::{AssetReport, View};
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 impl App {
@@ -28,10 +30,16 @@ impl App {
             ..
         } = running;
         // ライブラリと音のフォルダの仕事と、MIDI ファイルを書く仕事は、準備の中で済む。やめると言うのが間に合わなかったなら、済んだと答える。
-        let done = matches!(
-            commit,
-            Commit::Library | Commit::Sounds | Commit::MidiExport
-        ) && (finished.outcome.as_ref()).map_or_else(Error::is_not_durable, |_| true);
+        // 片付けを途中でやめたら、もう移したものを答える: 隔離にあって、戻せる。
+        let done = match (&commit, &finished.outcome) {
+            (Commit::Library | Commit::Sounds | Commit::MidiExport, outcome) => {
+                (outcome.as_ref()).map_or_else(Error::is_not_durable, |_| true)
+            }
+            (Commit::Purge, Ok(Prepared::PutAway(own))) => {
+                own.moved_to.is_some() || !own.removed.is_empty()
+            }
+            _ => false,
+        };
         if let Some(why) = stopped.filter(|_| !done) {
             self.let_go(finished, named);
             return Err(Error::Cancelled { why });
@@ -199,29 +207,17 @@ impl App {
                 work.left_behind = left_behind(&from, left);
             }
             (Commit::Verify, Prepared::Verify(checked)) => work = self.verified(&checked),
-            (Commit::Unused, Prepared::Survey(survey)) => {
-                let folder = self.asset_folder()?;
-                let references = self.references()?;
-                work.report = Some(Box::new(report(survey.list(&folder, &references.keep)?)));
+            (Commit::Unused, Prepared::Unused(mut unused)) => {
+                // 確かめているあいだに、指されはじめたもの。
+                let keep = references(&self.document, &self.recovery, &self.saves)?.keep;
+                let keep: BTreeSet<_> = keep.iter().map(asset_file_name).collect();
+                unused.files.retain(|file| !keep.contains(&file.name));
+                work.report = Some(Box::new(report(*unused)));
             }
-            (Commit::Purge, Prepared::Survey(survey)) => {
-                let folder = self.asset_folder()?;
-                let (document, recovery) = (&self.document, &self.recovery);
-                let references = || references(document, recovery, &self.saves);
-                let busy = "its folder is being looked at right now: try again in a moment";
-                let held = self.kept()?.held_now();
-                let mut held = held.ok_or_else(|| FileError::from(AssetError::not_purged(busy)))?;
-                let held = &mut *held;
-                let done = match document.path() {
-                    Some(path) => {
-                        aoto_file::purge_assets(survey, COMMIT_WAIT, path, held, references)?
-                    }
-                    None => survey.purge(&folder, held, references)?,
-                };
-                work.report = Some(Box::new(report(done)));
+            (Commit::Purge, Prepared::PutAway(done)) => {
+                work.report = Some(Box::new(report(*done)));
             }
-            (Commit::Restore, Prepared::Restore(found)) => {
-                let (restored, left) = found.commit(&self.asset_folder()?)?;
+            (Commit::Restore, Prepared::Restored(restored, left)) => {
                 work.report = Some(Box::new(AssetReport {
                     restored: restored.into_iter().map(asset_file).collect(),
                     left: left.into_iter().map(left_asset).collect(),
@@ -302,6 +298,17 @@ impl App {
                 outcome,
                 ..finished
             },
+        };
+        let finished = match self.onward(&running, finished) {
+            Onward::Commit(finished) => *finished,
+            Onward::Again(work) => {
+                return self.go_on(running, *work).map_err(|error| {
+                    let error = Arc::new(error);
+                    self.jobs
+                        .remember(Line::Jobs, name, Err(Arc::clone(&error)));
+                    Error::Job(error)
+                });
+            }
         };
         match self.commit(running, finished) {
             Ok(work) => {

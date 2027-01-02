@@ -15,7 +15,7 @@ use super::original::{inspect, Facts, Original};
 use super::{aside, holds_exactly, AssetError, AssetFolder, Task, IMPORT};
 use crate::dir::{Dir, Found, Look};
 use crate::identity::{exactly, read_some, Hashing, Stamp};
-use crate::progress::{Metered, Part};
+use crate::progress::{Metered, Part, Progress};
 use crate::quarantine::{Entry, Verified};
 use crate::removal::Cleared;
 use crate::samples::each_block;
@@ -95,7 +95,9 @@ impl<F: Files> Writing<F> {
                 };
                 entries.push(Verified { entry, stamp });
             }
-            quarantine::admit(&files, place.dir(), &entries, INTERRUPTED).map(drop)
+            // 移すのは短い。やめると言われても、途中で分けない。
+            let whole = Progress::default();
+            quarantine::admit((&files, &whole), place.dir(), &entries, INTERRUPTED).map(drop)
         })?;
         Ok(Self {
             files,

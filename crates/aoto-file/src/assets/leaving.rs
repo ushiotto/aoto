@@ -122,11 +122,11 @@ pub fn retire(
     let (unused, _) = survey(files, &dir, &kept, limit, &progress).map_err(io())?;
     if !unused.is_empty() {
         let why = "the unsaved project it was imported into was saved elsewhere or thrown away";
-        quarantine::admit(files, &dir, &unused, why).map_err(io())?;
+        quarantine::admit((files, &progress), &dir, &unused, why).map_err(io())?;
     }
     if let Some(keep) = keep {
         let expired = quarantine::check_overdue(files, &dir, keep, &progress).map_err(io())?;
-        quarantine::expire(files, &dir, keep, &expired).map_err(io())?;
+        quarantine::expire((files, &progress), &dir, keep, &expired).map_err(io())?;
     }
     removal::emptied_folder(&folder.parent, &folder.name, &dir).map_err(io())
 }

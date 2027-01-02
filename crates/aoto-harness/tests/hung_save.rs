@@ -425,11 +425,12 @@ impl Sounds {
 
     /// 仕事なら、ここのスレッドで済ませる: ドライブに触れば、数えられる。
     fn ask(&mut self, request: &Request) -> Result<View, Error> {
-        let view = self.scene.app.execute(request)?;
-        match self.works.try_recv() {
-            Ok(work) => self.scene.app.execute(work.run()),
-            Err(_) => Ok(view),
+        let mut view = self.scene.app.execute(request)?;
+        // 片付けは、2 度出る。
+        while let Ok(work) = self.works.try_recv() {
+            view = self.scene.app.execute(work.run())?;
         }
+        Ok(view)
     }
 
     fn import(&mut self, seed: u8) -> Result<View, Error> {

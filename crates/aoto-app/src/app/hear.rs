@@ -36,7 +36,7 @@ impl App {
         }
         let place = self.assets_of();
         let project = self.document.session().project();
-        (self.library).load_next(&self.files, project, &place, asked);
+        (self.library).load_next(&self.files.lent(), project, &place, asked);
     }
 
     /// 終わった読み込みを受け取り、鳴らすものが増えたら、鳴らす側へ渡して、次を始める。依頼ではない: プロジェクトは変わらない。
@@ -137,7 +137,7 @@ impl App {
         }
         let place = self.asset_place()?;
         let file = asset_file_name(&source.content);
-        Ok(Play::stored(&self.files, place, file, start..end))
+        Ok(Play::stored(&self.files.lent(), place, file, start..end))
     }
 
     /// 音を鳴らす側に頼む。
@@ -278,7 +278,7 @@ impl App {
         let meter = project.meter();
         let grid = beat.unwrap_or(LaunchQuantize::None).grid();
         let place = meter.at_or_after(grid, position);
-        let play = Play::new(&self.files, path, seen).beside(Beside {
+        let play = Play::new(&self.files.lent(), path, seen).beside(Beside {
             tempo: project.song_tempo().at(place),
             beat,
             place,

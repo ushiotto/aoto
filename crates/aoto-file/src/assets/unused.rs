@@ -162,6 +162,18 @@ impl<F: Files> Survey<F> {
         &self.files
     }
 
+    /// `keep` が指していないので、[`Survey::purge`] が移すか消すことになるもの。ディスクには触らない。
+    #[must_use]
+    pub fn leaving(&self, keep: &BTreeSet<Identity>) -> BTreeSet<Identity> {
+        let Some(found) = &self.found else {
+            return BTreeSet::new();
+        };
+        let unused = found.unused.iter().map(|found| found.entry.content);
+        let expired = found.purging.iter().flat_map(|(_, own)| own.contents());
+        let all = unused.chain(expired);
+        all.filter(|content| !keep.contains(content)).collect()
+    }
+
     /// `keep` に入っていないファイルの一覧。何も変えない。中身は読まない。
     ///
     /// # Errors
@@ -193,6 +205,8 @@ impl<F: Files> Survey<F> {
     /// `held` は、いまの文書がフォルダを押さえているもの。`references` は、フォルダを独り占めしたあとに 1 度呼ばれ、
     /// いま使われているものを数える。
     ///
+    /// `progress` がやめられたら、次の 1 つの前で止まる。もう移したものは、書き付けと一緒に隔離に残り、答えに入る。
+    ///
     /// # Errors
     ///
     /// 確かめたのが `folder` でないとき。何が使われているかを言い切れないとき ([`AssetError::NotPurged`]: ほかの aoto が
@@ -201,6 +215,7 @@ impl<F: Files> Survey<F> {
     pub fn purge<E: From<FileError>>(
         self,
         folder: &AssetFolder,
+        progress: &Progress,
         held: &mut Held,
         references: impl FnOnce() -> Result<References, E>,
     ) -> Result<Unused, E> {
@@ -230,9 +245,13 @@ impl<F: Files> Survey<F> {
                 _ => left.push(LeftFile::new(name, "it changed after it was checked")),
             }
         }
+        progress
+            .part(0)
+            .check()
+            .map_err(FileError::io_at_owned(folder.path()))?;
         let mut done = Unused::default();
         if !unused.is_empty() {
-            let admitted = quarantine::admit(files, dir, &unused, "nothing used it")
+            let admitted = quarantine::admit((files, progress), dir, &unused, "nothing used it")
                 .map_err(FileError::io_at_owned(folder.path()))?;
             left.extend(admitted.left);
             done.moved_to = (!admitted.moved.is_empty()).then_some(admitted.folder);
@@ -240,7 +259,8 @@ impl<F: Files> Survey<F> {
         }
         done.left = left;
         // 移したあとは、読めなくても失敗にしない (移したことを、答えから落とさない)。
-        done.removed = quarantine::expire(files, dir, &keep, &expired).unwrap_or_default();
+        done.removed =
+            quarantine::expire((files, progress), dir, &keep, &expired).unwrap_or_default();
         done.quarantine = quarantine::listed(dir).unwrap_or_default();
         Ok(done)
     }

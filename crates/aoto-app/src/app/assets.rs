@@ -2,7 +2,7 @@
 
 use crate::document::Document;
 use crate::imports::Landing;
-use crate::jobs::{AssetsOf, Commit, Plan};
+use crate::jobs::{AssetsOf, Commit, Disk, Plan};
 use crate::keeping::Keeping;
 use crate::later::Look;
 use crate::recovery::Recovery;
@@ -12,8 +12,8 @@ use crate::{App, AssetWork, Begun, Error};
 use aoto_core::AssetRef;
 use aoto_file::sounds::Token;
 use aoto_file::{
-    assets::Kept, AssetCheck, AssetError, AssetFolder, FileError, Files, Identity, LeftFile,
-    Quarantined, References, Unused, UnusedFile,
+    AssetCheck, AssetError, AssetFolder, FileError, Files, Identity, LeftFile, Quarantined,
+    References, Unused, UnusedFile,
 };
 use aoto_ipc::{
     AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, ImportTarget, LeftAsset,
@@ -35,7 +35,7 @@ impl App {
         let place = self.keeping.as_ref().map(Keeping::shared);
         Some(Arc::new(Look::new(
             self.document.id(),
-            Arc::clone(&self.files),
+            self.files.lent(),
             place,
             self.document.path().map(Path::to_owned),
             Arc::clone(&self.looks),
@@ -59,12 +59,12 @@ impl App {
     }
 
     /// いまの文書の音声ファイルのフォルダ: 保存してあれば、その隣。まだなら、復旧用の記録の隣。
-    pub(crate) fn asset_folder(&self) -> Result<AssetFolder, Error> {
-        asset_folder(&*self.files, &self.document, &self.recovery)
+    pub(crate) fn asset_folder(&self, files: &Disk) -> Result<AssetFolder, Error> {
+        asset_folder(&**files, &self.document, &self.recovery)
     }
 
-    /// 文書の行き先が替わっていたら、新しいフォルダを開いて押さえる。替わっていなければ、ディスクに触らない: 開き直して比べるのは、
-    /// 錠の外 ([`Look`])。替わるのは、開く・保存するなど、もうディスクに触った依頼でだけ。
+    /// 文書の行き先が替わっていたら、新しいフォルダを押さえる。アプリ本体では、ここでは開かない: 押さえは、行き先を替えたもの (読んでおいたもの、
+    /// 仕事、保存) が持ってきて、なければ、答え ([`Look`]) が押さえる。替わっていなければ、何もしない: 開き直して比べるのも、答え。
     pub(crate) fn hold_assets(&mut self) {
         let of = self.assets_of();
         let kept = self.keeping.as_ref().map(Keeping::of);
@@ -77,24 +77,19 @@ impl App {
         self.reopen_assets();
     }
 
-    /// いまの文書の音声ファイルのフォルダを、ここで開き直して押さえる。錠の中なので、ディスクに触る仕事の確定でだけ。
+    /// いまの文書の音声ファイルのフォルダを、開き直して押さえる。アプリ本体では、何もしない ([`App::hold_assets`])。
     pub(crate) fn hold_assets_anew(&mut self) {
         self.hold_assets();
         self.reopen_assets();
     }
 
     fn reopen_assets(&self) {
-        if let Some(keeping) = &self.keeping {
-            keeping.shared().look_now(&*self.files);
+        if let Some((keeping, files)) = self.keeping.as_ref().zip(self.files.here()) {
+            keeping.shared().look_now(&**files);
         }
     }
 
-    /// いまの文書の押さえ。片付けは、これを通す。
-    pub(crate) fn kept(&self) -> Result<&Kept, Error> {
-        self.keeping().map(Keeping::kept)
-    }
-
-    fn keeping(&self) -> Result<&Keeping, Error> {
+    pub(crate) fn keeping(&self) -> Result<&Keeping, Error> {
         let none = || Error::from(FileError::from(AssetError::NoFolder));
         self.keeping.as_ref().ok_or_else(none)
     }
@@ -173,7 +168,7 @@ impl App {
     #[must_use]
     pub fn sound_files(&self) -> crate::SoundFiles {
         crate::SoundFiles {
-            files: std::sync::Arc::clone(&self.files),
+            files: self.files.lent(),
             place: self.assets_of(),
         }
     }
@@ -195,15 +190,6 @@ impl App {
         }
         let folder = self.assets_of();
         self.begin(request, Commit::Verify, Plan::Verify { folder, contents })
-    }
-
-    /// いま使われている音声ファイルすべてと、プロジェクトが使っているもの (保存してあるファイルが指すものも)。
-    pub(crate) fn references(&self) -> Result<References, Error> {
-        let references = references(&self.document, &self.recovery, &self.saves)?;
-        Ok(match self.document.path() {
-            Some(path) => aoto_file::references_of(&*self.files, path, references)?,
-            None => references,
-        })
     }
 
     /// 使われていない音声ファイルを確かめる仕事を始める。`purge` なら、確定で隔離する。
