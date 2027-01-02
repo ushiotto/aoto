@@ -39,6 +39,13 @@ impl Controller {
             .map(|resume| resume.position.beats())
     }
 
+    /// 動いている流れの、コールバックとの受け渡し (テストが、音声スレッドの代わりに書く)。
+    #[cfg(test)]
+    pub fn link(&self) -> Option<std::sync::Arc<crate::audio::Link>> {
+        let live = self.live.as_ref()?;
+        Some(std::sync::Arc::clone(&live.wire.link))
+    }
+
     /// 画面に位置を知らせるときが来ていれば真 (1 度だけ)。刻みのあとで呼ぶ。知らせる位置は [`playhead`](Self::playhead)。
     pub fn take_correction(&mut self) -> bool {
         let due = match self.correction {
@@ -120,13 +127,7 @@ impl Controller {
         };
         let rate = self.rate();
         let input = self.inputs.level().map_err(busy)?;
-        let reading = match &mut self.live {
-            Some(live) => live
-                .meters
-                .read(&live.wire.link.meters, document.generation())
-                .map_err(busy)?,
-            None => None,
-        };
+        let reading = self.reading(document).map_err(busy)?;
         let meters = Meters::of(
             document.session().project(),
             |track| {
@@ -194,19 +195,25 @@ impl Controller {
         })
     }
 
-    /// `document` のコンプレッサーとリミッターが、いま下げている量。流れが動いていないか、まだ `document` を鳴らしていないか、
-    /// 書き込みと重なって読めなければ 0。数を読むだけ (待たない)。
-    pub fn reductions(&self, document: &Document) -> Vec<Reduction> {
-        let reading = self
-            .live
-            .as_ref()
-            .and_then(|live| live.wire.link.meters.read().ok());
-        let reading = reading.filter(|reading| reading.is_of(document.generation()));
+    /// `document` のコンプレッサーとリミッターが、いま下げている量。流れが動いていないか、まだ `document` を鳴らしていなければ 0。
+    /// 書き込みと重なって読めなければ、[`Self::meters`] と同じく、前に読めた値。それもなければ、分からないので空 (0 とは言わない)。
+    /// 数を読むだけ (待たない)。
+    pub fn reductions(&mut self, document: &Document) -> Vec<Reduction> {
+        let rate = self.rate();
+        let Ok(reading) = self.reading(document) else {
+            return Vec::new();
+        };
         let project = document.session().project();
-        Reduction::all(
-            project,
-            Self::reduction_of(document, self.rate(), reading.as_ref()),
-        )
+        Reduction::all(project, Self::reduction_of(document, rate, reading))
+    }
+
+    /// 流れが最後に書いたメーター。流れが動いていないか、まだ `document` を鳴らしていなければ `None`。読む人は 1 人 ([`Live::meters`])。
+    fn reading(&mut self, document: &Document) -> Result<Option<&Reading>, Missing> {
+        let Some(live) = &mut self.live else {
+            return Ok(None);
+        };
+        live.meters
+            .read(&live.wire.link.meters, document.generation())
     }
 
     /// 音声スレッドが最後に書いたブロックの長さ (ミリ秒、切り上げ)。数を読むだけ。
