@@ -618,7 +618,7 @@ fn a_purge_moves_only_whole_assets_that_nothing_reaches() {
         let progress = Progress::default();
         let none = BTreeSet::new();
         let survey = assets::prepare_survey(task(&Disk, &progress), &studio.assets(), &none, true)?;
-        aoto_file::purge_assets(survey, LOCK_WAIT, &song, &mut held, || {
+        aoto_file::purge_assets(survey, (LOCK_WAIT, &progress), &song, &mut held, || {
             Ok::<_, FileError>(keep())
         })
     };
@@ -663,6 +663,7 @@ fn purge(studio: &Studio, keep: BTreeSet<Identity>) -> Result<aoto_file::Unused,
     let (needed, progress) = (BTreeSet::new(), Progress::default());
     assets::prepare_survey(task(&Disk, &progress), &folder, &keep, true)?.purge(
         &folder,
+        &progress,
         &mut held,
         || {
             Ok(References {

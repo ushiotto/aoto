@@ -13,10 +13,14 @@
 //!
 //! 確保しない。頼まれていなければ、エンジンは分岐 1 つのほかに何もしない。
 
-use aoto_core::{BeatRange, Beats, Generation, Grid, RecordEdge, SampleFrame, TakeEnd};
+use aoto_core::{
+    BeatPosition, BeatRange, Beats, Generation, Grid, RecordEdge, SampleFrame, TakeEnd,
+};
 
+use crate::plan::RenderPlan;
 use crate::timeline::Timeline;
 use crate::transport::Applied;
+use crate::Engine;
 use aoto_core::Meter;
 
 /// 1 度の `render` で出せる印の数。いちばん短いループ (0.25 拍) を、いちばん速いテンポと低いレートで回しても、
@@ -333,5 +337,85 @@ impl Recorder {
         };
         beat.map(|beat| timeline.frame_at(beat))
             .filter(|next| *next > frame)
+    }
+}
+
+impl Engine {
+    /// 録音を頼む ([`crate::record`])。次の `render` から効く。前の録音が終わっていなければ、それは印なしで忘れられる
+    /// (呼ぶ側が、1 度に 1 本にする)。
+    pub const fn record(&mut self, order: RecordOrder) {
+        self.recorder.begin(order);
+    }
+
+    /// 頼んだ録音を終える: 次の境界で。まだ始まっていなければ、すぐ。
+    pub const fn stop_recording(&mut self) {
+        self.recorder.stop();
+    }
+
+    /// 頼まれた録音を、印を出さずにやめる: 書く側が、もう終わっている。
+    pub const fn cancel_recording(&mut self) {
+        self.recorder.cancel();
+    }
+
+    /// 頼まれた録音が、まだ終わっていないか。
+    #[must_use]
+    pub const fn is_recording(&self) -> bool {
+        self.recorder.is_active()
+    }
+
+    /// 最後の `render` のあいだに起きた、録音の境 (起きた順)。
+    pub fn record_edges(&self) -> impl Iterator<Item = RecordEdge> + '_ {
+        self.recorder.edges()
+    }
+
+    /// 計画を当てる前に: それが、録っている曲を止める・動かす・別の文書にするものなら、録音はここで終わる。
+    pub(crate) fn record_adopting(&mut self, plan: &RenderPlan) {
+        let position = self.transport.position_at(self.frame);
+        let position = position.map_or(Beats::ZERO, BeatPosition::beats);
+        let latency = plan.latency_frames();
+        if plan.sample_rate() == self.rate {
+            let next = (plan.generation(), Applied::of(plan.transport()));
+            self.recorder.adopt(next, self.frame, position, latency);
+        } else {
+            self.recorder
+                .end(TakeEnd::OutputLost, self.frame, position, latency);
+        }
+    }
+
+    /// 次に書くフレームにある、録音の境を起こす。
+    pub(crate) fn record_due(&mut self, plan: &RenderPlan, wrapped: Option<(Beats, Beats)>) {
+        let latency = plan.latency_frames();
+        if self.recorder.is_given_up() {
+            let position = self.transport.position_at(self.frame);
+            let position = position.map_or(Beats::ZERO, BeatPosition::beats);
+            self.recorder
+                .end(TakeEnd::Asked, self.frame, position, latency);
+        }
+        let Some(timeline) = self.transport.timeline() else {
+            return;
+        };
+        let at = self.record_at(plan, timeline, wrapped);
+        self.recorder
+            .due(&at, plan.generation(), self.transport.applied());
+    }
+
+    /// 次に書くフレームの、録音の境を決めるもの。
+    pub(crate) fn record_at<'a>(
+        &self,
+        plan: &'a RenderPlan,
+        timeline: &Timeline,
+        wrapped: Option<(Beats, Beats)>,
+    ) -> At<'a> {
+        At {
+            frame: self.frame,
+            position: timeline.beats_at(self.frame),
+            next: timeline.beats_at(self.frame.saturating_add(1)),
+            wrapped: wrapped.and_then(|(start, by)| {
+                BeatRange::new(start, Beats::from_ticks(start.ticks() + by.ticks())).ok()
+            }),
+            looped: plan.transport().loop_range,
+            meter: plan.time().meter(),
+            latency: plan.latency_frames(),
+        }
     }
 }

@@ -27,6 +27,8 @@ const PREFIX: &str = "quarantine-";
 pub(crate) const MANIFEST: &str = "manifest.json";
 const FORMAT: &str = "aoto-quarantine";
 const VERSION: u32 = 1;
+/// 移す前にやめたので、もとのところに残したわけ。
+const STOPPED: &str = "the purge was stopped before this was moved";
 
 /// 書き付けの長さの上限。
 const MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
@@ -219,9 +221,9 @@ pub(crate) struct Admitted {
 
 /// `entries` を、`folder` の新しい隔離のフォルダに移す。
 ///
-/// 失敗は、書き付けを置けなかったとき。その場合、何も移していない。
+/// 失敗は、書き付けを置けなかったとき。その場合、何も移していない。途中で `progress` がやめられたら、残りは動かさない。
 pub(crate) fn admit(
-    files: &(impl Files + ?Sized),
+    (files, progress): (&(impl Files + ?Sized), &Progress),
     folder: &Dir,
     entries: &[Verified],
     why: &str,
@@ -260,6 +262,10 @@ pub(crate) fn admit(
     let (mut moved, mut left) = (Vec::new(), Vec::new());
     for Verified { entry, stamp } in entries {
         let name = OsStr::new(&entry.name);
+        if progress.is_cancelled() {
+            left.push(LeftFile::new(name, STOPPED));
+            continue;
+        }
         match moves::relocate(files, folder, name, stamp, &batch.dir) {
             Ok(()) => moved.push(entry.into()),
             Err(error) => left.push(LeftFile::new(
@@ -365,7 +371,7 @@ pub(crate) fn check_overdue(
 /// 期限の来たファイルのうち、中身を確かめてあるもの (`checked`) を消す ([`removal::expired`] が、1 つずつ確かめる)。
 /// 空になった隔離のフォルダも片付ける。返すのは、消したもの。`keep` は、いま指されているもの。
 pub(crate) fn expire(
-    files: &(impl Files + ?Sized),
+    (files, progress): (&(impl Files + ?Sized), &Progress),
     folder: &Dir,
     keep: &BTreeSet<Identity>,
     checked: &Expired,
@@ -374,6 +380,9 @@ pub(crate) fn expire(
     each_overdue(files, folder, |batch| {
         for entry in batch.present() {
             // 確かめられない・消せないものは、残る (次の片付けが、また見る)。
+            if progress.is_cancelled() {
+                break;
+            }
             if removal::expired(files, batch, entry, keep, checked).unwrap_or(false) {
                 removed.push(entry.into());
             }

@@ -153,7 +153,13 @@ impl App {
         ready: Option<(Target, Ready<jobs::Disk>)>,
         mut left: Vec<LeftFile>,
     ) -> Result<Option<LeftBehind>, Error> {
-        let shown = self.asset_folder().ok();
+        // 書くスレッドがあれば、いつもそちらが書く ([`crate::saves`])。なければ、ほかの仕事と同じく、ここで済ませる。
+        let files = if self.saves.has_thread() {
+            self.files.here().cloned().ok_or(Error::Overtaken)?
+        } else {
+            self.files.lent()
+        };
+        let shown = self.asset_folder(&files).ok();
         let shown = shown.map_or_else(PathBuf::new, |folder| folder.path());
         let unsaved = self.document.path().is_none();
         let path = path.or(self.document.path()).ok_or(FileError::NoFileYet)?;
@@ -171,7 +177,7 @@ impl App {
         self.give_up_saves();
         let journalled = self.journal_saving(&lines, &saving);
         let own = (path.as_path(), &contents);
-        let saved = (self.document).save(&*self.files, own, acknowledged, ready, &mut left);
+        let saved = (self.document).save(&*files, own, acknowledged, ready, &mut left);
         let saved = saved.map_err(Error::from);
         if saved.as_ref().is_err_and(|error| !error.is_not_durable()) {
             if !journalled {

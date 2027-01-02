@@ -572,7 +572,7 @@ fn stop_edit_show_and_save_answer_while_a_job_is_inside_a_read_or_a_write() {
                 assert!(scene.files.spent().0 < SMALL, "{kind:?}");
             }
             let finished = parked.finish();
-            let result = scene.app.execute(finished);
+            let result = through(&mut scene.app, &scene.works, finished);
             if kind == Kind::Recover {
                 // いまの文書を捨てることになるので、編集されたらやめる。
                 assert_eq!(why(result), Stopped::Edited);
@@ -602,6 +602,16 @@ fn beginning_and_committing_never_touch_the_contents_and_wait_for_few_syncs() {
             syncs <= 8,
             "{kind:?}: 確定が {syncs} 回、書き出しを待ちました"
         );
+        let view = match scene.works.try_recv() {
+            // 片付けは、決めてから、もう 1 度準備する。
+            Ok(work) => {
+                let finished = prepare(work).join().expect("join");
+                let view = scene.app.execute(finished).expect("moved");
+                assert!(scene.files.spent().0 < SMALL, "{kind:?}: 移したあと");
+                view
+            }
+            Err(_) => view,
+        };
         scene.landed(kind, &view);
     }
 }
@@ -663,6 +673,14 @@ fn a_job_never_adds_a_reference_to_another_document() {
                     _ => Stopped::Replaced,
                 };
                 let before = scene.app.view();
+                if kind == Kind::Restore && moment == "after" {
+                    // 準備の中で、頼まれた文書のフォルダに、もう戻してある。参照は変わらない。
+                    let view = scene.app.execute(finished).expect("put back");
+                    assert_eq!(report(&view).restored.len(), 1, "{label}");
+                    assert_eq!(scene.project(), project, "{label}");
+                    assert_eq!(view.revision, before.revision, "{label}");
+                    continue;
+                }
                 assert_eq!(why(scene.app.execute(finished)), expected, "{label}");
                 let after = scene.app.view();
                 assert_eq!(scene.project(), project, "{label}");
@@ -854,19 +872,24 @@ fn wherever_it_is_cancelled_neither_temporary_files_nor_references_remain() {
             let (id, work) = scene.begin();
             let cancel = Request::JobCancel { job: Some(id) };
             let label = format!("{kind:?} を {at} 番めの操作でやめる");
-            let finished = match scene.park(work, at) {
-                Ok(parked) => {
-                    let view = run(&mut scene.app, &cancel);
-                    assert_eq!(view.job.expect("job").state, JobState::Cancelling);
-                    parked.finish()
-                }
+            let (answer, finished) = match scene.park(work, at) {
+                Ok(parked) => (scene.app.execute(&cancel), parked.finish()),
                 Err(finished) => {
                     // 準備は、もう終わっている。
                     last = true;
-                    run(&mut scene.app, &cancel);
-                    *finished
+                    (scene.app.execute(&cancel), *finished)
                 }
             };
+            at += 1;
+            if let Ok(view) = answer {
+                assert_eq!(view.job.expect("job").state, JobState::Cancelling);
+            } else {
+                // 戻しはじめたら、もうやめられない。そう言って断る。
+                assert_eq!(kind, Kind::Restore, "{label}");
+                let view = scene.app.execute(finished).expect("put back");
+                scene.landed(kind, &view);
+                continue;
+            }
             assert_eq!(why(scene.app.execute(finished)), Stopped::Asked, "{label}");
             let after = scene.app.view();
             assert_eq!(after.project, before.project, "{label}");
@@ -881,9 +904,8 @@ fn wherever_it_is_cancelled_neither_temporary_files_nor_references_remain() {
             assert_eq!(why(status), Stopped::Asked, "{label}");
 
             let (_, work) = scene.begin();
-            let view = scene.app.execute(work.run()).expect("again");
+            let view = through(&mut scene.app, &scene.works, work.run()).expect("again");
             scene.landed(kind, &view);
-            at += 1;
         }
         assert!(at > 1, "{kind:?}: 途中で止められるところがありません");
     }
@@ -1129,7 +1151,7 @@ fn a_file_that_came_into_use_during_the_survey_stays() {
             source: Box::new(source),
         };
         run(&mut scene.app, &dispatch(used));
-        let view = scene.app.execute(finished).expect("done");
+        let view = through(&mut scene.app, &scene.works, finished).expect("done");
         assert_eq!(report(&view).unused, [], "{kind:?}");
         let there = scene.workspace.at(FOLDER).join(asset_file_name(&content));
         assert!(there.exists(), "{kind:?}");

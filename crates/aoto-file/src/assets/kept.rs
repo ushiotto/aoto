@@ -3,8 +3,9 @@
 //! 開くことは、答えないドライブでは返らない。だから、ふだんの依頼は開かず、開き直して比べるのは、答えを取り出すとき ([`Kept::look`]。
 //! 呼ぶ側の錠の外) にする。文書の行き先が替わったら、新しいものを作る: 遅れて終わった前の行き先の見直しが、新しいものを書き換えることはない。
 //!
-//! 錠は 2 つ。`now` は、入れ替えるあいだだけ持つ (ディスクには触らない)。`held` は、押さえ (`flock`) を動かすあいだ持つ: 片付けも、見直しも、
-//! ここを通るので、自分の見直しを、ほかの aoto と取り違えない。取る順は `held` が先。
+//! 錠は 2 つ。`now` は、入れ替えるあいだだけ持つ (ディスクには触らない)。`held` は、押さえ (`flock`) を動かすあいだだけ持つ。取る順は `held` が先。
+//! 片付けは、長くかかる。錠を持ったままにはせず、押さえを借りていく ([`Kept::lend`]): そのあいだの見直しは、待たずに中を見て、押さえには触らない。
+//! だから、自分の見直しを、ほかの aoto と取り違えない。
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -54,11 +55,48 @@ struct Now {
     turn: u64,
 }
 
+#[derive(Debug, Default)]
+struct Hold {
+    held: Held,
+    /// 片付けに貸しているか。
+    lent: bool,
+}
+
+/// 片付けが借りている押さえ。手放すと、返る。
+#[derive(Debug)]
+#[must_use = "片付け終えるまで持つ"]
+pub struct Lent<'a> {
+    kept: &'a Kept,
+    /// 押さえ。
+    pub held: Held,
+    /// 借りたのは、これか。もう貸してあったなら、`held` は、押さえていない新しいもの。
+    first: bool,
+}
+
+impl Drop for Lent<'_> {
+    fn drop(&mut self) {
+        if !self.first {
+            return;
+        }
+        let own = std::mem::take(&mut self.held);
+        let mut hold = self.kept.wait_for_hold();
+        hold.lent = false;
+        if self.kept.has_left() {
+            return;
+        }
+        hold.held = own;
+        // 貸しているあいだに、フォルダが替わっていれば、いまのほうを。同じなら、そのまま。
+        if let Some(dir) = self.kept.now().0.inside.dir() {
+            hold.held.take_open(dir);
+        }
+    }
+}
+
 /// 行き先 1 つの、開いたままのフォルダと、その押さえ。
 #[derive(Debug)]
 pub struct Kept {
     now: Mutex<Now>,
-    held: Mutex<Held>,
+    held: Mutex<Hold>,
     /// 文書が、もう別の行き先に移ったか。
     left: AtomicBool,
 }
@@ -93,7 +131,7 @@ impl Kept {
     ) -> Arc<Seen> {
         // 押さえは待ってもらえるので、1 度で決まる。
         loop {
-            if let Some(seen) = self.look_with(files, &find, || Some(self.wait_for_held())) {
+            if let Some(seen) = self.look_with(files, &find, || Some(self.wait_for_hold())) {
                 return seen;
             }
         }
@@ -105,7 +143,7 @@ impl Kept {
         files: &(impl Files + ?Sized),
         find: impl Fn() -> Result<AssetFolder, FileError>,
     ) {
-        self.look_with(files, &find, || self.held_now());
+        self.look_with(files, &find, || self.hold_now());
     }
 
     /// `take` が押さえをくれなかったら `None`。
@@ -113,7 +151,7 @@ impl Kept {
         &'a self,
         files: &(impl Files + ?Sized),
         find: &impl Fn() -> Result<AssetFolder, FileError>,
-        take: impl Fn() -> Option<MutexGuard<'a, Held>>,
+        take: impl Fn() -> Option<MutexGuard<'a, Hold>>,
     ) -> Option<Arc<Seen>> {
         // 繰り返すのは、開いているあいだに、ほかの見直しが持ち替えたときだけ: どちらが新しいか分からないので、開き直す。
         loop {
@@ -135,7 +173,7 @@ impl Kept {
     /// `turn` のときに持っていた `kept` を、開いて見えた `found` に合わせる。そのあいだに持ち替えられていたら、何もせず `None`。
     fn settle(
         &self,
-        mut held: MutexGuard<'_, Held>,
+        mut hold: MutexGuard<'_, Hold>,
         (kept, turn): (&Arc<Seen>, u64),
         found: Seen,
     ) -> Option<Arc<Seen>> {
@@ -145,7 +183,9 @@ impl Kept {
         if let (Some(own), Some(other)) = (kept.inside.dir(), found.inside.dir()) {
             if own.is_same(other) {
                 // 片付けの最中などで押さえられなかったのなら、もう 1 度。
-                held.take_open(own);
+                if !hold.lent {
+                    hold.held.take_open(own);
+                }
                 return Some(Arc::clone(kept));
             }
         }
@@ -156,10 +196,11 @@ impl Kept {
             return Some(found);
         }
         match found.inside.dir() {
+            _ if hold.lent => {}
             Some(dir) if !self.has_left() => {
-                held.take_open(dir);
+                hold.held.take_open(dir);
             }
-            _ => held.release(),
+            _ => hold.held.release(),
         }
         let old = {
             let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
@@ -167,7 +208,7 @@ impl Kept {
             std::mem::replace(&mut now.seen, Arc::clone(&found))
         };
         // 閉じるのは、錠を放してから。
-        drop(held);
+        drop(hold);
         drop(old);
         Some(found)
     }
@@ -177,26 +218,37 @@ impl Kept {
         (Arc::clone(&now.seen), now.turn)
     }
 
-    /// 押さえ。持っているあいだ、見直しは押さえを動かさない。見直しの途中なら待つので、呼ぶ側の錠の外で: 答えないドライブでは、終わらない。
-    pub fn wait_for_held(&self) -> MutexGuard<'_, Held> {
+    /// 見直しの途中なら待つので、呼ぶ側の錠の外で: 答えないドライブでは、終わらない。
+    fn wait_for_hold(&self) -> MutexGuard<'_, Hold> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// 押さえ。見直しの途中なら、待たずに `None`。
-    pub fn held_now(&self) -> Option<MutexGuard<'_, Held>> {
+    /// 見直しの途中なら、待たずに `None`。
+    fn hold_now(&self) -> Option<MutexGuard<'_, Hold>> {
         match self.held.try_lock() {
-            Ok(held) => Some(held),
-            Err(TryLockError::Poisoned(held)) => Some(held.into_inner()),
+            Ok(hold) => Some(hold),
+            Err(TryLockError::Poisoned(hold)) => Some(hold.into_inner()),
             Err(TryLockError::WouldBlock) => None,
+        }
+    }
+
+    /// 片付けに、押さえを貸す。見直しの途中なら待つので、呼ぶ側の錠の外で。返るまでの見直しは、待たない。
+    pub fn lend(&self) -> Lent<'_> {
+        let mut hold = self.wait_for_hold();
+        let first = !std::mem::replace(&mut hold.lent, true);
+        Lent {
+            kept: self,
+            held: std::mem::take(&mut hold.held),
+            first,
         }
     }
 
     /// 仕事が押さえていた `own` を引き継ぐ: 仕事が作ったフォルダを、文書がまだ押さえていないとき。もう押さえていれば、`own` は手放す。
     /// 移すだけなので、フォルダを探しも開きもしない。見直しの途中なら待つので、呼ぶ側の錠の外で。
     pub fn take_over(&self, own: Held) {
-        let mut held = self.wait_for_held();
-        if !held.holds() && !self.has_left() {
-            *held = own;
+        let mut hold = self.wait_for_hold();
+        if !hold.lent && !hold.held.holds() && !self.has_left() {
+            hold.held = own;
         }
     }
 
@@ -211,8 +263,8 @@ impl Kept {
 
     /// 押さえを手放す。ほかの片付けが、すぐに進める。見直しの途中なら、待たない: それが終わって、これを持つ者がいなくなったときに外れる。
     pub fn let_go(&self) {
-        if let Some(mut held) = self.held_now() {
-            held.release();
+        if let Some(mut hold) = self.hold_now() {
+            hold.held.release();
         }
     }
 }
@@ -330,8 +382,8 @@ mod tests {
     fn nothing_from_under_the_lock_waits_for_a_look_that_is_going_on() {
         let song = Song::new("kept-going-on");
         let kept = Kept::default();
-        let going = kept.wait_for_held();
-        assert!(kept.held_now().is_none());
+        let going = kept.wait_for_hold();
+        assert!(kept.hold_now().is_none());
         kept.look_now(&Disk, || song.find());
         kept.let_go();
         assert_eq!(kept.now().1, 0, "任せた");
@@ -339,7 +391,36 @@ mod tests {
         kept.look_now(&Disk, || song.find());
         assert_eq!(kept.now().1, 1);
         assert!(!song.is_free());
-        assert!(kept.held_now().is_some());
+        assert!(kept.hold_now().is_some());
+    }
+
+    /// 片付けに貸しているあいだの見直しは、待たずに中を見て、独り占めを壊さない。返れば、いまのフォルダを押さえている。
+    #[test]
+    fn a_look_neither_waits_for_a_purge_nor_breaks_its_hold() {
+        for (replaced, left) in [(false, false), (true, false), (false, true)] {
+            let song = Song::new("kept-lent");
+            let kept = Kept::default();
+            song.look(&kept);
+            let folder = song.find().expect("folder");
+            let mut lent = kept.lend();
+            let alone = lent.held.exclusively(&Disk, &folder).expect("alone");
+            assert!(song.look(&kept).inside.is_open());
+            kept.look_now(&Disk, || song.find());
+            let mut other = Held::default();
+            other.follow(&Disk, &folder);
+            assert!(!other.holds(), "まだ独り占めしている");
+            if replaced {
+                song.replace("old");
+                song.look(&kept);
+            }
+            if left {
+                kept.leave();
+                kept.let_go();
+            }
+            drop(alone);
+            drop(lent);
+            assert_eq!(song.is_free(), left, "{replaced} {left}");
+        }
     }
 
     /// 開けなかっただけなら、押さえも、持っているフォルダも、手放さない。

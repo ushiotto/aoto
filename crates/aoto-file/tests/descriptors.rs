@@ -113,7 +113,7 @@ fn purge(files: &Later, folder: &Path, progress: &Progress) -> Result<Unused, Fi
     let folder = AssetFolder::at(&Disk, folder)?;
     let none = BTreeSet::new();
     let survey = assets::prepare_survey(task(files.clone(), progress), &folder, &none, true)?;
-    survey.purge(&folder, &mut Held::default(), || {
+    survey.purge(&folder, progress, &mut Held::default(), || {
         Ok::<_, FileError>(References::default())
     })
 }

@@ -15,6 +15,8 @@
 // 外から届かないものを `pub` にしない: `pub(crate)` なら、使われなくなったときに、コンパイラが言う。
 #![deny(unreachable_pub)]
 
+mod adopt;
+mod band;
 pub mod boundary;
 mod broken;
 pub mod chain;
@@ -26,6 +28,7 @@ mod inlet;
 pub mod jot;
 pub mod larder;
 pub mod launch;
+mod levels;
 mod lfo;
 pub mod live;
 pub mod loudness;
@@ -60,41 +63,41 @@ pub mod transport;
 pub mod voices;
 
 use aoto_core::{
-    BeatPosition, BeatRange, Beats, ClipId, DeviceId, Generation, Host, NoteId, PadId, Project,
-    RecordEdge, Runtime, SampleFrame, SampleRate, TakeEnd, TrackId, MAX_TRACKS,
+    BeatPosition, Beats, ClipId, Generation, NoteId, Project, Runtime, SampleFrame, SampleRate,
+    TrackId, MAX_TRACKS,
 };
 use boundary::Listener;
 use broken::Broken;
 use chain::{Chain, Frame, Resident, Sides, Tables, TailBound};
-use course::Course;
 use envelope::Score;
 pub use export::{
     render_blocks, render_extent, render_fed, render_offline, Export, Extent, Offline, Piece, Tail,
 };
 use inlet::Inlet;
-use jot::{Down, Jotter};
+use jot::Jotter;
 use larder::Larder;
-use launch::{Hearing, Lane, Launches, Now, Passage, Past, TrackLane};
+use launch::{Lane, Launches, Passage, Past, TrackLane};
+pub use levels::{analyze, Levels, Stats};
+use levels::{mix, to_sample};
 pub use lfo::swung;
 use lfo::SongClock;
-use live::{Group, Keys, LiveDeed, LiveEvent, Player, Presses, Strike, Tap};
+use live::{Group, Keys, LiveEvent, Presses};
 use loudness::heard::{Hop, Tally};
-use marks::{Marker, PlayedMark};
+use marks::Marker;
 use meters::{Board, Window};
 use metronome::Metronome;
 use plan::{RenderPlan, Stamp};
-use record::{AskedAt, At, RecordOrder, Recorder};
+use record::Recorder;
 use route::Cue;
 use row::RowClock;
-use serde::Serialize;
-use slots::{Clock, Slots, Whose};
+use slots::{Slots, Whose};
 pub use song::{frame_in, frame_of, frames_to, song_end, song_frames, Play};
 use stems::Taps;
 use stream::{signed, Flow};
 use strip::{Master, Paces, Quiet};
 use timeline::Timeline;
-use transport::{Applied, Jump, Lead, Resume, Transport, Turn};
-use voices::{Census, Onset, Pool, Trails, Tuning};
+use transport::{Resume, Transport};
+use voices::{Census, Pool, Trails, Tuning};
 
 /// 1 度に処理するフレーム数の上限。これより長いブロックは、この長さに切って処理する
 /// (どこで切っても出力は同じ)。
@@ -103,9 +106,6 @@ const CHUNK_FRAMES: usize = timeline::TABLE_FRAMES;
 /// フィルターの積分器は、これより小さくなったら 0 にする (-1200 dB)。入力が止まったあとの余韻が、
 /// 非正規化数 (denormal) のまま残り続けないようにする。出力は、その前に 0 になっている ([`to_sample`])。
 pub(crate) const QUIET: f64 = 1e-60;
-
-/// トラックとマスターの出力の、大きさの上限 (約 +720 dB)。上限の数のトラックを足しても、32-bit float に入る。
-const LOUDEST: f64 = 1e36;
 
 /// [`Engine::render`] 1 回の仕事を数えたもの。鳴っている発音の数と、ブロックの中のイベントの数で決まり、
 /// プロジェクトのノートの数には比例しない (`tests/voices.rs` が上限をかけている)。
@@ -370,53 +370,6 @@ impl Engine {
     /// [`is_silent`](Self::is_silent) で、メトロノームも鳴り終わっているか。止めたあとなら、この先はちょうど 0 しか出ない。
     fn is_finished(&self) -> bool {
         self.is_silent() && !self.metronome.is_sounding()
-    }
-
-    /// `plan` が持ってきたエフェクトの置き場を、自分のものにする。続けて鳴るデバイスの状態は引き継ぎ、それまでの置き場は
-    /// 計画に預ける (制御側が、計画と一緒に解放する)。確保も解放もしない。
-    ///
-    /// 置き場は 1 度しか受け取れない。ほかのエンジンが受け取ったあとの計画なら偽 ([`RenderPlan`] の写しを渡す)。
-    fn house(&mut self, plan: &RenderPlan) -> bool {
-        if self.housed == Some(plan.stamp()) {
-            return true;
-        }
-        let Some((mut chains, cues, mut flows, mut scores, mut clock)) =
-            plan.racks().take(self.resident)
-        else {
-            return false;
-        };
-        let index = plan.index();
-        for (own, chain) in chains.iter_mut().enumerate() {
-            let mut old = self.chains.iter_mut().enumerate();
-            let Some((before, old)) = old.find(|(_, old)| old.host() == chain.host()) else {
-                continue;
-            };
-            // ノートの流れがあるのは、トラックだけ (マスターのチェーンにはない)。
-            if let (Some(flow), Some(before)) = (flows.get_mut(own), self.flows.get_mut(before)) {
-                flow.follow(before);
-            }
-            if let (Some(score), Some(before)) = (scores.get_mut(own), self.scores.get_mut(before))
-            {
-                // 鳴っていないトラックの履歴は、もう捨ててある。マスターの時計は、鳴っていなくても進んでいて、このあと着く音の拍を
-                // 遅れのぶん前で読むので、いつも引き継ぐ。
-                if old.is_active() || chain.host() == Host::Master {
-                    score.follow(before);
-                }
-            }
-            let place = |id: TrackId| index.place(id).filter(|place| *place > own);
-            chain.follow(old, place, |id: DeviceId| index.cue(id));
-        }
-        clock.follow(&mut self.clock);
-        self.metronome.aim(plan.latency_frames());
-        plan.racks().give_back((
-            std::mem::replace(&mut self.chains, chains),
-            std::mem::replace(&mut self.cues, cues),
-            std::mem::replace(&mut self.flows, flows),
-            std::mem::replace(&mut self.scores, scores),
-            std::mem::replace(&mut self.clock, clock),
-        ));
-        self.housed = Some(plan.stamp());
-        true
     }
 
     /// 次の `render` が書くブロックの先頭の位置 (再生を始めてからのフレーム数)。
@@ -771,172 +724,6 @@ impl Engine {
         }
     }
 
-    /// 別の文書: 前の文書の音 (発音も、メトロノームの鳴りかけも)、位置、当てたもの、カウントインを持ち越さない
-    /// (再生中でも)。新しい文書は、曲の頭で止まっているところから、この計画を当てる。別の文書の同じ ID は別のものなので、
-    /// エフェクトの置き場を受け取る前に、まっさらにしておく。
-    fn open_document(&mut self, plan: &RenderPlan) {
-        self.generation = Some(plan.generation());
-        self.clear_tracks();
-        self.clock.forget();
-        self.keys.forget();
-        self.presses.forget();
-        self.metronome.cut();
-        self.transport.open();
-        self.launched = 0;
-        self.master.clear();
-        self.window = Window::CLEAR;
-    }
-
-    /// 鳴らせない `frames` フレームが過ぎた。鳴らさないあいだに過ぎたイベントは、当てられない。押さえたままの発音を残さないよう、ここで捨てて、
-    /// 合う計画が来たら (同じ印でも) 合わせ直す。
-    fn pass_unheard(&mut self, events: &[LiveEvent], frames: u64) {
-        if self.adopted.take().is_some() {
-            self.silence();
-            self.metronome.cut();
-            self.master.clear();
-        }
-        for event in events {
-            self.keys.apply(event.deed, &mut Mute);
-        }
-        self.meter_clock.advance(frames);
-        self.frame = self.frame.saturating_add(frames);
-    }
-
-    /// 新しい計画を当てる: 位置、頼まれた起動、曲の時計。`output` は、このブロックの先頭が出る時刻、`quiet` は、当てる前に鳴っていたか。
-    fn adopt(&mut self, plan: &RenderPlan, output: Option<u64>, quiet: Quiet) {
-        self.adopted = Some(plan.stamp());
-        let transport = plan.transport();
-        self.generation = Some(plan.generation());
-        let unset = self.transport.position_at(self.frame).is_none();
-        let sought = transport.seeks != self.transport.applied().seeks;
-        let halted = !self.is_rolling();
-        let before = self.transport.timeline().cloned();
-        let turn = self
-            .transport
-            .adopt(transport, self.rate, plan.time(), self.frame);
-        let position = self.transport.position_at(self.frame);
-        let position = position.map_or(transport.origin, BeatPosition::beats);
-        let bpm = plan.time().tempo().at(position);
-        self.set_tempo(plan, bpm);
-        self.slots.seat(plan);
-        if halted || sought || turn == Turn::Retriggered {
-            self.pass_from(position, false);
-        } else if let Some((before, now)) = before.as_ref().zip(self.transport.timeline()) {
-            if before.plain() != now.plain() {
-                self.past.push(before.plain().clone());
-                if !plan.time().tempo().is_constant() {
-                    self.keep_time(plan, None);
-                }
-            }
-        }
-        let hearing = output.zip(self.transport.timeline());
-        let now = Now {
-            hearing: hearing.map(|(output, timeline)| Hearing {
-                frame: self.frame,
-                output,
-                timeline,
-                passage: self.passage,
-                past: &self.past,
-            }),
-            position,
-            launch_beat: match unset {
-                true if self.frame == SampleFrame::ZERO => transport.origin,
-                true => Beats::ZERO,
-                false => position,
-            },
-            meter: plan.time().meter(),
-            seeks: transport.seeks,
-            sought,
-            home: self.slots.home,
-        };
-        self.slots.disarm(
-            plan,
-            (self.launched, self.frame),
-            &mut self.flows,
-            &self.tuning,
-        );
-        let states = (&mut *self.chains, &mut *self.flows, &mut *self.scores);
-        self.slots.launch(plan, self.launched, &now, states);
-        let mut lanes = self.slots.lanes.iter();
-        let going = lanes.any(|lane| lane.source.active().is_some() && !lane.asked);
-        self.slots
-            .row
-            .adopt(plan.rows(), self.launched, &now, going);
-        self.slots.asked_at = self.frame;
-        self.slots.end_row();
-        self.launched = plan.launches();
-        let whose = match turn {
-            Turn::Retriggered => Whose::Retriggered,
-            Turn::Kept => Whose::All,
-        };
-        // 止まっていたところから動くのも、移ったうち: 位置は同じでも、秒の速さの LFO は周の頭に戻る。
-        let began = halted && self.is_rolling();
-        let moved = sought || began || turn == Turn::Retriggered;
-        let moved = moved && quiet != Quiet::Sounding;
-        let quiet = if moved { Quiet::Moved } else { quiet };
-        self.enter(plan, whose, Lead::default(), quiet);
-    }
-
-    /// このフレームで起きることを済ませる (多くても 2 つ)。返すのは、ループを折り返したなら、その始まりと戻した長さと、
-    /// クリップの時計で足りない長さ ([`ClipPlan::schedule_from`])。
-    fn take_jumps(&mut self, plan: &RenderPlan) -> (Option<(Beats, Beats)>, Lead) {
-        if let Some(ended) = self.transport.cross(plan.time(), self.frame) {
-            self.past.push(ended);
-            self.follow_tempo(plan);
-            self.keep_time(plan, None);
-        }
-        let (mut wrapped, mut lead) = (None, Lead::default());
-        for _ in 0..2 {
-            let Some(jump) = self
-                .transport
-                .due(plan.transport(), plan.time(), self.frame)
-            else {
-                break;
-            };
-            self.work.jumps += 1;
-            self.follow_tempo(plan);
-            match jump {
-                Jump::Rolled => self.pass_here(),
-                Jump::Aligned { from, to } => {
-                    self.pass_here();
-                    let meter = plan.time().meter();
-                    for (track, route) in plan.tracks().iter().zip(&self.slots.route) {
-                        if let Some(lane) = self.slots.lanes.get_mut(*route) {
-                            lane.align(track, from, to, meter);
-                        }
-                    }
-                    let row = &mut self.slots.row;
-                    row.align(plan.rows(), from, to, meter);
-                }
-                Jump::Wrapped {
-                    start,
-                    by,
-                    lead: before,
-                } => {
-                    // クリップは自分の時計で続く: 頭だけを動かし、鳴っている発音には触らない。
-                    for (track, route) in plan.tracks().iter().zip(&self.slots.route) {
-                        if let Some(lane) = self.slots.lanes.get_mut(*route) {
-                            lane.wrap(track, by, start);
-                        }
-                    }
-                    self.slots.row.wrap(plan.rows(), by, start);
-                    if !plan.time().tempo().is_constant() {
-                        self.keep_time(plan, Some(before));
-                    }
-                    // ノートの流れも同じ: ちょうど 1 周ぶん戻す (フレームに満たない端数で、ステップの頭からずれない)。
-                    self.shift_live(-signed(by.ticks()));
-                    self.beat = signed(start.ticks());
-                    self.pass_from(start, true);
-                    (wrapped, lead) = (Some((start, by)), before);
-                    continue;
-                }
-            }
-            let quiet = self.quiet(Quiet::Moved);
-            self.enter(plan, Whose::Retriggered, lead, quiet);
-        }
-        (wrapped, lead)
-    }
-
     /// 次に書くフレームが、スピーカーから出る時刻 (ホストの時計、ナノ秒)。コールバックの頭で 1 度呼ぶ。分からなければ `None`。
     ///
     /// パッドで押した起動が、どの境界に数えるものだったかを決めるのにだけ使う ([`launch`])。書いた長さのぶんは、自分で進める。
@@ -944,328 +731,10 @@ impl Engine {
         self.output = output;
     }
 
-    /// 弾いた音のイベント 1 つを、次に書くフレームで起こす。
-    fn play(&mut self, plan: &RenderPlan, deed: LiveDeed) {
-        self.work.events += 1;
-        let now = self.clock_in(plan, true);
-        // 鳴っているものがないときに片づけたマスターの音量は、鳴り始めるときの値から。
-        let speed = self.speed(plan);
-        self.master
-            .settle((plan, speed), self.rate, Quiet::Sounding);
-        if let LiveDeed::Pad {
-            track,
-            pad,
-            velocity,
-        } = deed
-        {
-            self.tap(plan, (track, pad), velocity);
-            return;
-        }
-        if deed == LiveDeed::ReleaseAll {
-            // 離してから: 離したあとも鳴り続けるワンショットは、鍵のものと一緒に止まる。
-            while let Some(tap) = self.presses.due(SampleFrame::new(u64::MAX)) {
-                self.untap(plan, tap);
-            }
-        }
-        let mut band = Band {
-            plan,
-            slots: &mut self.slots,
-            chains: &mut self.chains,
-            flows: &mut self.flows,
-            tuning: &self.tuning,
-            frame: self.frame,
-            now,
-            jotter: &mut self.jotter,
-        };
-        self.keys.apply(deed, &mut band);
-    }
-
-    /// `track` のドラムのパッド `pad` を、次に書くフレームで 1 度鳴らす ([`live`])。鳴らないパッドなら、何もしない。
-    fn tap(&mut self, plan: &RenderPlan, (track, pad): (TrackId, PadId), velocity: u8) {
-        let tracks = plan.tracks().iter().zip(self.chains.iter_mut());
-        let mut tracks = tracks.zip(&self.slots.route);
-        let Some(((track, chain), route)) = tracks.find(|((own, _), _)| own.id == track) else {
-            return;
-        };
-        let (Some(patch), Some(note), Some(played), Some(strip)) = (
-            track.source.pad(pad),
-            track.source.pad_note(pad),
-            self.slots.played.get_mut(*route),
-            self.slots.strips.get_mut(*route),
-        ) else {
-            return;
-        };
-        let until = self.frame.saturating_add(self.tuning.tap_frames());
-        let (tap, before) = self.presses.press(track.id, (note, velocity), until);
-        played.tap((tap.index, tap.tag), patch, velocity, &self.tuning);
-        self.jotter.hear(track.id, Down::from(&tap));
-        chain.wake(0);
-        strip.settle(&track.strip, plan.sample_rate());
-        if let Some(before) = before {
-            self.untap(plan, before);
-        }
-    }
-
-    /// 聞くために鳴らしたパッドを離す。
-    fn untap(&mut self, plan: &RenderPlan, tap: Tap) {
-        let tracks = plan.tracks().iter().zip(&self.slots.route);
-        for (_, route) in tracks.filter(|(track, _)| track.id == tap.track) {
-            if let Some(played) = self.slots.played.get_mut(*route) {
-                played.note_off(tap.index, tap.tag, &self.tuning);
-            }
-        }
-    }
-
-    /// 弾いた音の時計: 曲が動いていれば曲の、止まっていれば自分の。
-    fn live_clock(&self) -> Option<&Timeline> {
-        self.transport.timeline().or(self.free.as_ref())
-    }
-
-    /// 押さえている鍵と、ノートのデバイスが持っている音の時刻を、`by` だけずらす。
-    fn shift_live(&mut self, by: i64) {
-        self.slots.fingers.shift(by);
-        self.flows.iter_mut().for_each(|flow| flow.shift(by));
-    }
-
-    /// 弾いた音の時計が、次に書くフレームの頭で指す時刻。時計が跳んでいたら (曲が動き出した・止まった、頭出し)、
-    /// 押さえている鍵と、鳴っている音の離す時刻を、同じだけずらす。
-    ///
-    /// 曲が動いていれば、曲の時計。止まっていれば自分で進み、止めたときは、止めた位置から続く。ただし、どのトラックでも何も押さえて
-    /// いない (デバイスも何も持っていない) ところで弾いたら (`played`)、そこが拍 0 になる: 弾いた鍵は、すぐ鳴る。
-    fn clock_in(&mut self, plan: &RenderPlan, played: bool) -> i64 {
-        // 曲が動いていれば、何を押さえているかは見ない。
-        let rolling = self.transport.timeline();
-        let holding = rolling.is_none()
-            && (self.slots.hands.iter().any(|hand| !hand.is_empty())
-                || self.flows.iter().any(Flow::is_holding));
-        let restarts = played && !holding;
-        // 止まっているあいだは、止まっているところのテンポで進む。
-        let held = self.transport.position_at(self.frame).unwrap_or_default();
-        let bpm = plan.time().tempo().at(held.beats());
-        let now = if let Some(timeline) = rolling {
-            self.free = None;
-            timeline.beats_at(self.frame)
-        } else if let Some(free) = self.free.as_mut().filter(|_| !restarts) {
-            if free.bpm() != bpm {
-                free.retempo(self.frame, bpm);
-            }
-            free.beats_at(self.frame)
-        } else if restarts || holding || !self.flows.iter().all(Flow::is_idle) {
-            let from = if restarts { 0 } else { self.beat };
-            let from = Beats::from_ticks(u64::try_from(from).unwrap_or(0));
-            let position = BeatPosition::new(from, 0);
-            let free = Timeline::anchored(self.rate, bpm, self.frame, position);
-            self.free = Some(free);
-            from
-        } else {
-            return self.beat;
-        };
-        let now = signed(now.ticks());
-        let by = now.saturating_sub(self.beat);
-        if by != 0 {
-            self.shift_live(by);
-        }
-        self.beat = now;
-        now
-    }
-
-    /// 曲が、次に書くフレームの、拍 `from` から進み始めた。
-    const fn pass_from(&mut self, from: Beats, wrapped: bool) {
-        self.passage = Passage {
-            at: self.frame,
-            from,
-            wrapped,
-        };
-    }
-
-    /// 曲が、いまの位置から進み始めた。
-    fn pass_here(&mut self) {
-        let position = self.transport.position_at(self.frame);
-        self.pass_from(position.map_or(Beats::ZERO, BeatPosition::beats), false);
-    }
-
     /// `frames` フレームの長さ (ナノ秒)。
     fn nanos(&self, frames: u64) -> u64 {
         let nanos = u128::from(frames) * 1_000_000_000 / u128::from(self.rate.hz());
         u64::try_from(nanos).unwrap_or(u64::MAX)
-    }
-
-    /// 曲が動いていれば、次に書くフレームで起きる起動・停止・フォローアクションを起こす。鳴らすものが 1 つでも変わったら真。
-    fn launch_due(&mut self, plan: &RenderPlan, wrapped: Option<Beats>) -> bool {
-        if wrapped.is_none() && !self.slots.waiting() {
-            return false;
-        }
-        let Some(timeline) = self.transport.timeline() else {
-            return false;
-        };
-        let next = self.frame.saturating_add(1);
-        let now = (timeline.beats_at(self.frame), timeline.beats_at(next));
-        self.slots
-            .due(plan, (self.frame, now), wrapped, &mut self.work)
-    }
-
-    /// 録音を頼む ([`record`])。次の `render` から効く。前の録音が終わっていなければ、それは印なしで忘れられる
-    /// (呼ぶ側が、1 度に 1 本にする)。
-    pub const fn record(&mut self, order: RecordOrder) {
-        self.recorder.begin(order);
-    }
-
-    /// 頼んだ録音を終える: 次の境界で。まだ始まっていなければ、すぐ。
-    pub const fn stop_recording(&mut self) {
-        self.recorder.stop();
-    }
-
-    /// 頼まれた録音を、印を出さずにやめる: 書く側が、もう終わっている。
-    pub const fn cancel_recording(&mut self) {
-        self.recorder.cancel();
-    }
-
-    /// 頼まれた録音が、まだ終わっていないか。
-    #[must_use]
-    pub const fn is_recording(&self) -> bool {
-        self.recorder.is_active()
-    }
-
-    /// 最後の `render` のあいだに起きた、録音の境 (起きた順)。
-    pub fn record_edges(&self) -> impl Iterator<Item = RecordEdge> + '_ {
-        self.recorder.edges()
-    }
-
-    /// 演奏の印を頼む ([`marks`])。次の `render` から、終わりの印まで。前の頼みが終わっていなければ、それは印なしで忘れられる。
-    pub fn mark_played(&mut self, asked: AskedAt) {
-        self.marker.begin(asked);
-    }
-
-    /// 頼んだ印を終える: 次の `render` の頭で。
-    pub const fn stop_marking(&mut self) {
-        self.marker.stop();
-    }
-
-    /// 頼まれた印を、終わりの印を出さずにやめる: 受け取る側が、もういない。
-    pub const fn cancel_marking(&mut self) {
-        self.marker.cancel();
-    }
-
-    /// 最後の `render` のあいだの、演奏の印 (起きた順)。
-    #[must_use]
-    pub fn played_marks(&self) -> &[PlayedMark] {
-        self.marker.marks()
-    }
-
-    /// `render` の頭で、計画を当てる前に: 終えるよう頼まれたか、計画が、曲を止める・動かす・別の文書にするものなら、ここで終わる。
-    fn mark_adopting(&mut self, plan: &RenderPlan, changed: bool) {
-        let position = self.transport.position_at(self.frame);
-        let position = position.map_or(Beats::ZERO, BeatPosition::beats);
-        self.marker.give_up(self.frame, position);
-        if plan.sample_rate() != self.rate {
-            self.marker.end(TakeEnd::OutputLost, self.frame, position);
-        } else if changed {
-            let next = (plan.generation(), Applied::of(plan.transport()));
-            self.marker.adopt(next, self.frame, position);
-        }
-    }
-
-    /// 次に書くフレームで起きることが、すべて済んだ。曲が動いていれば、鳴らすものの替わったトラックに印を付ける。
-    fn mark(&mut self, plan: &RenderPlan, wrapped: Option<(Beats, Beats)>) {
-        let Some(timeline) = self.transport.timeline() else {
-            return;
-        };
-        let at = marks::Sight {
-            frame: self.frame,
-            position: timeline.beats_at(self.frame),
-            next: timeline.beats_at(self.frame.saturating_add(1)),
-            wrapped,
-        };
-        let lanes = &self.slots.lanes;
-        let tracks = plan.tracks().iter().zip(&self.slots.route);
-        let tracks = tracks.filter_map(|(track, slot)| Some((track, lanes.get(*slot)?, *slot)));
-        let now = (plan.generation(), self.transport.applied());
-        self.marker.look(&at, now, tracks);
-    }
-
-    /// 計画を当てる前に: それが、録っている曲を止める・動かす・別の文書にするものなら、録音はここで終わる。
-    fn record_adopting(&mut self, plan: &RenderPlan) {
-        let position = self.transport.position_at(self.frame);
-        let position = position.map_or(Beats::ZERO, BeatPosition::beats);
-        let latency = plan.latency_frames();
-        if plan.sample_rate() == self.rate {
-            let next = (plan.generation(), Applied::of(plan.transport()));
-            self.recorder.adopt(next, self.frame, position, latency);
-        } else {
-            self.recorder
-                .end(TakeEnd::OutputLost, self.frame, position, latency);
-        }
-    }
-
-    /// 次に書くフレームにある、録音の境を起こす。
-    fn record_due(&mut self, plan: &RenderPlan, wrapped: Option<(Beats, Beats)>) {
-        let latency = plan.latency_frames();
-        if self.recorder.is_given_up() {
-            let position = self.transport.position_at(self.frame);
-            let position = position.map_or(Beats::ZERO, BeatPosition::beats);
-            self.recorder
-                .end(TakeEnd::Asked, self.frame, position, latency);
-        }
-        let Some(timeline) = self.transport.timeline() else {
-            return;
-        };
-        let at = self.record_at(plan, timeline, wrapped);
-        self.recorder
-            .due(&at, plan.generation(), self.transport.applied());
-    }
-
-    /// 次に書くフレームの、録音の境を決めるもの。
-    fn record_at<'a>(
-        &self,
-        plan: &'a RenderPlan,
-        timeline: &Timeline,
-        wrapped: Option<(Beats, Beats)>,
-    ) -> At<'a> {
-        At {
-            frame: self.frame,
-            position: timeline.beats_at(self.frame),
-            next: timeline.beats_at(self.frame.saturating_add(1)),
-            wrapped: wrapped.and_then(|(start, by)| {
-                BeatRange::new(start, Beats::from_ticks(start.ticks() + by.ticks())).ok()
-            }),
-            looped: plan.transport().loop_range,
-            meter: plan.time().meter(),
-            latency: plan.latency_frames(),
-        }
-    }
-
-    /// 置き場を、計画といまの位置に合わせる。[`Whose::Retriggered`] なら、その前に、押さえている発音をすべて離す
-    /// (鳴らし直し・頭出し・カウントインの終わり: 移った先で鳴っているはずのノートは、途中から鳴る)。
-    ///
-    /// 値の目標が同じなら、向かう途中のもの (ストリップ、マスター) は、そのまま続く: 頭出しをしても、傾斜は
-    /// やり直しにも飛ばしにもならない。`quiet` は、合わせる前に、鳴っているものがなかったか ([`Self::quiet`])。
-    fn enter(&mut self, plan: &RenderPlan, whose: Whose, lead: Lead, quiet: Quiet) {
-        if whose == Whose::Retriggered {
-            for pool in &mut self.slots.pools {
-                pool.release_all(&self.tuning);
-            }
-        }
-        self.clock_in(plan, false);
-        let tempo = plan.time().tempo();
-        let clock = self.transport.timeline().map(|timeline| Clock {
-            timeline,
-            frame: self.frame,
-            lead,
-        });
-        let course = clock.map(|own| Course::of(own.timeline, tempo));
-        let live = course.or(self.free.as_ref().map(Course::free));
-        let mark = Some(tempo.mark());
-        let retimed = std::mem::replace(&mut self.tempo_mark, mark) != mark;
-        self.slots.adopt(
-            plan,
-            whose,
-            (clock, live, self.frame),
-            (&self.tuning, retimed),
-            (&mut self.chains, &mut self.flows),
-            &mut self.work.index_reads,
-        );
-        let speed = self.speed(plan);
-        self.master.settle((plan, speed), self.rate, quiet);
     }
 
     /// これから書くマスターの大きさを、鳴らしながら測る ([`loudness::heard`])。確保するので、鳴らし始める前に呼ぶ。
@@ -1312,181 +781,5 @@ impl Engine {
     ) {
         let plan = RenderPlan::new(generation, project, runtime, self.rate.hz());
         self.render(&plan, out);
-    }
-}
-
-/// 弾いた音を、アームしたトラックで鳴らす。
-struct Band<'a> {
-    plan: &'a RenderPlan,
-    slots: &'a mut Slots,
-    /// 計画の並び順。
-    chains: &'a mut [Chain],
-    flows: &'a mut [Flow],
-    tuning: &'a Tuning,
-    /// 次に書くフレームと、弾いた音の時計での、その頭の時刻。
-    frame: SampleFrame,
-    now: i64,
-    jotter: &'a mut Jotter,
-}
-
-impl Player for Band<'_> {
-    fn strike(&mut self, struck: Strike, bend: f64) {
-        self.slots.fingers.press(struck, bend, self.now);
-        let tracks = self.plan.tracks().iter().zip(self.chains.iter_mut());
-        for ((track, chain), route) in tracks.zip(&self.slots.route) {
-            let (Some(played), Some(hand), Some(strip)) = (
-                self.slots.played.get_mut(*route),
-                self.slots.hands.get_mut(*route),
-                self.slots.strips.get_mut(*route),
-            ) else {
-                continue;
-            };
-            if track.armed {
-                // ノートのデバイスがあれば、そのフレームを書く直前に入る ([`Flow::admit`])。
-                let plain = track.notes.is_empty();
-                hand.press(struck.index, !plain);
-                if plain {
-                    played.strike(struck, bend, (&track.source, self.tuning), Onset::NOW);
-                    // デバイスのあるトラックでは、押したフレームのうちに離した鍵は鳴らない ([`Hand::release`])。
-                    self.jotter.hear(track.id, Down::from(&struck));
-                }
-                chain.wake(0);
-                strip.settle(&track.strip, self.plan.sample_rate());
-            }
-        }
-    }
-
-    fn release(&mut self, index: usize, tag: u64) {
-        let tracks = self.plan.tracks().iter().zip(self.flows.iter_mut());
-        for ((track, flow), route) in tracks.zip(&self.slots.route) {
-            // まだ流れに入っていない鍵は、なかったことになる。
-            let hand = self.slots.hands.get_mut(*route);
-            if hand.is_some_and(|hand| hand.release(index)) {
-                flow.key_off(&track.notes, (index, tag), self.frame);
-            }
-        }
-        for pool in &mut self.slots.played {
-            pool.note_off(index, tag, self.tuning);
-        }
-    }
-
-    fn stop(&mut self, whose: Group) {
-        for flow in self.flows.iter_mut() {
-            flow.drop_keys(whose, self.frame);
-        }
-        for pool in &mut self.slots.played {
-            pool.drop_step(whose, self.tuning);
-            pool.stop(whose, self.tuning);
-        }
-    }
-
-    fn bend(&mut self, channel: u8, bend: f64) {
-        let whose = Group::channel(channel);
-        for flow in self.flows.iter_mut() {
-            flow.bend(whose, bend);
-        }
-        self.slots.fingers.bend(whose, bend);
-        for pool in &mut self.slots.played {
-            pool.bend(whose, bend, self.tuning);
-        }
-    }
-}
-
-/// 鳴らせないあいだ。
-struct Mute;
-
-impl Player for Mute {
-    fn strike(&mut self, _: Strike, _: f64) {}
-    fn release(&mut self, _: usize, _: u64) {}
-    fn stop(&mut self, _: Group) {}
-    fn bend(&mut self, _: u8, _: f64) {}
-}
-
-/// トラックの音 `wet` を、`chunk` に足す。
-fn mix(wet: &[Frame], chunk: &mut [f32]) {
-    for (frame, [left, right]) in chunk.as_chunks_mut::<2>().0.iter_mut().zip(wet) {
-        frame[0] += to_sample(*left);
-        frame[1] += to_sample(*right);
-    }
-}
-
-/// 出力形式の 32-bit float にする。大きさは止めない (0 dBFS を超えてもそのまま)。
-/// 32-bit float の非正規化数 (約 1.2e-38 より小さい、-758 dB) になる値は、0 にする: 余韻が消えたあとの出力は、ちょうど 0。
-/// [`LOUDEST`] を超える値は、そこに寄せる: 上限いっぱいの EQ を何段も重ねると 32-bit float に入らない大きさになり、
-/// 無限大どうしの和は数でなくなる。-0.0 と、数でないもの (NaN) は、そのまま。
-#[expect(
-    clippy::cast_possible_truncation,
-    reason = "出力は f32 と決まっている。ここで桁を落とすのがこの関数の役目"
-)]
-fn to_sample(x: f64) -> f32 {
-    let sample = x.clamp(-LOUDEST, LOUDEST) as f32;
-    if sample.is_subnormal() {
-        return 0.0;
-    }
-    sample
-}
-
-/// 書き出した音の要約。AI が音を「数値で」確認するために使う。
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Stats {
-    pub frames: usize,
-    pub seconds: f64,
-    /// ピーク (dBFS)。0 を超えていれば割れている。無音は null。
-    pub peak_db: Option<f64>,
-    /// RMS (dBFS)。無音は null。
-    pub rms_db: Option<f64>,
-    /// 0 dBFS を超えたサンプル数。
-    pub samples_over_0db: usize,
-}
-
-#[must_use]
-pub fn analyze(samples: &[f32], sample_rate: u32) -> Stats {
-    let mut levels = Levels::default();
-    levels.add(samples);
-    levels.stats(sample_rate)
-}
-
-/// 少しずつ渡された音の音量 ([`analyze`] と同じもの)。
-#[derive(Debug, Clone, Default)]
-pub struct Levels {
-    peak: f64,
-    sum_sq: f64,
-    over: usize,
-    count: usize,
-}
-
-impl Levels {
-    /// ステレオ interleaved の続き。
-    pub fn add(&mut self, samples: &[f32]) {
-        self.count += samples.len();
-        for s in samples {
-            let a = f64::from(s.abs());
-            self.peak = self.peak.max(a);
-            self.sum_sq += a * a;
-            self.over += usize::from(a > 1.);
-        }
-    }
-    #[must_use]
-    pub fn stats(self, sample_rate: u32) -> Stats {
-        let Self {
-            peak,
-            sum_sq,
-            over,
-            count,
-        } = self;
-        let to_db = |v: f64| (v > 0.0).then(|| 20.0 * v.log10());
-        let rms = if count == 0 {
-            0.0
-        } else {
-            (sum_sq / count as f64).sqrt()
-        };
-        let frames = count / 2;
-        Stats {
-            frames,
-            seconds: frames as f64 / f64::from(sample_rate),
-            peak_db: to_db(peak),
-            rms_db: to_db(rms),
-            samples_over_0db: over,
-        }
     }
 }

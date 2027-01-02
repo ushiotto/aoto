@@ -54,10 +54,6 @@ impl Keeping {
         &self.0.of
     }
 
-    pub(crate) fn kept(&self) -> &Kept {
-        self.0.kept()
-    }
-
     pub(crate) fn shared(&self) -> Shared {
         self.0.clone()
     }

@@ -43,7 +43,7 @@ impl App {
         let progress = Arc::new(Progress::default());
         let scan = Scan {
             id,
-            files: Arc::clone(&self.files),
+            files: self.files.lent(),
             progress: Arc::clone(&progress),
             home,
             look,

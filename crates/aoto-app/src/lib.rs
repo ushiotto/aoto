@@ -126,6 +126,7 @@ mod bounce_lines;
 mod bounce_marks;
 mod bounces;
 mod document;
+mod drive;
 mod error;
 mod exports;
 mod imports;
@@ -154,6 +155,7 @@ mod plays;
 mod preset_racks;
 mod presets;
 mod protection;
+mod purging;
 mod reads;
 mod reasons;
 mod recording;
@@ -247,7 +249,7 @@ pub struct App {
     /// 復旧用の記録。使わないアプリ ([`App::new`]、ファイルモード) と、フォルダを使えなかったアプリでは、使わない理由。
     recovery: Result<Recovery, String>,
     /// プロジェクトファイルの保存が頼むファイルシステム (ふだんは本物のディスク。テストは、失敗を差し込んだものを渡す)。
-    files: jobs::Disk,
+    files: drive::Drive,
     /// 進んでいる仕事と、最近終わった仕事。
     jobs: Jobs,
     /// 終える依頼 ([`Request::Quit`]) が通ったか。通ったあとは、読むだけの依頼のほかは、どれも断る
