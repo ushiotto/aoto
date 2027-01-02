@@ -102,7 +102,8 @@ export function pickedIn(picked: Picked, project: Project, before: Project | nul
  * 閉じると、打ちかけも、掴んでいるものもなくなる。
  */
 export function drawnIn(view: View | null, selected: Chosen | null, before: View | null): View | null {
-  if (view && isUnknown(view.project, selected)) return before?.document === view.document ? before : null;
+  if (view && isUnknown(view.project, selected))
+    return before?.document === view.document ? { ...before, kept: "lists" } : null;
   const clip = view && openClip(view.project, selected)?.clip.id;
   if (!view || clip === null || clip === undefined) return null;
   if (!lacks(view, clip)) return view;

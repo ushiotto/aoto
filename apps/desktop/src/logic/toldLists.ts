@@ -6,7 +6,7 @@ import type {
   SampleState,
   SentView,
   TimeSignature,
-  Told,
+  TrackList,
   TrackSummary,
   TransportSettings,
 } from "../types";
@@ -19,7 +19,7 @@ export type Lists<T extends Pick<TrackSummary, "clips" | "song">> = Pick<T, "cli
  * 画面が使う形: 並びは、いつも書いてある (まだ持っていなければ null)。アプリから届いたままの形 ({@link SentView}) では、変わって
  * いない並びは項目ごと無いので、そのままではここに入らない。
  */
-type Drawn<Sent> = Sent extends Told<infer T> ? { at: number; list: T[] | null } : Sent;
+type Drawn<Sent> = Sent extends TrackList<infer T> ? { at: number; list: T[] | null } : Sent;
 type DrawnLists = { [Name in keyof Lists<TrackSummary>]: Drawn<TrackSummary[Name]> };
 export type DrawnTrack = Omit<TrackSummary, keyof DrawnLists> & DrawnLists;
 /** 拍子は、どこのものかを言って読む (src/logic/timed.ts)。 */
@@ -34,6 +34,8 @@ export type DrawnProject = Omit<ProjectSummary, "tempo" | "transport" | "tracks"
 export type DrawnView = Omit<SentView, "project" | "samples" | "on_disk"> & {
   project: DrawnProject;
   samples?: readonly SampleState[];
+  /** 前に出していた表示のままであるわけ: 新しい表示が届いたが、選んだクリップのあるところの並びが、まだ分からない。 */
+  kept?: "lists";
 } & DrawnDisk;
 
 /** スロットの分からないトラックがあるか。 */

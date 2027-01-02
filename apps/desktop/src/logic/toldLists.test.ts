@@ -27,8 +27,10 @@ test("a list that is not here is not an empty one", () => {
   ).toEqual([true, true, false, false]);
 });
 
+/** `short` の並び `name` を、`other` から足したもの。 */
+const into = (short: View, other: View, name: "song" | "clips") => withLists(short, other).project.tracks[0]?.[name];
+
 test("only the same list of the same document fills the place of a missing one", () => {
-  const into = (short: View, other: View, name: "song" | "clips") => withLists(short, other).project.tracks[0]?.[name];
   const short = drawn({ ...songAt(3, null), ...slotsAt(5, null) });
   expect(into(short, drawn(songAt(3, [PLACED])), "song")).toEqual({ at: 3, list: [PLACED] });
   expect(into(short, drawn(slotsAt(5, [null])), "clips")).toEqual({ at: 5, list: [null] });

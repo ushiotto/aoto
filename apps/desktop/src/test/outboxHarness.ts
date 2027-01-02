@@ -65,7 +65,6 @@ export function outboxApp(withClip: Courier["withClip"] = (base) => Promise.reso
   };
   const expectations = () =>
     execute.mock.calls.map(([request]) => ("expected_revision" in request ? request.expected_revision : null));
-  const same = (base: View) => Promise.resolve(base);
-  const outbox = createOutbox({ withClip, withLine: same, withLists: same, execute, after, waiting });
+  const outbox = createOutbox({ withClip, withLine: (base) => Promise.resolve(base), execute, after, waiting });
   return { outbox, execute, answer, expectations, advance, waiting, pending: () => timers.length };
 }

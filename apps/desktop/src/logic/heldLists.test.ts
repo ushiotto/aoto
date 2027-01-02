@@ -113,24 +113,6 @@ test("slots that did not come are unknown, not empty, and the songs beside them 
   expect(world.counts).toEqual({ read: 1, filled: 1 });
 });
 
-test("a view to send from gets the lists of its own state, or none", async () => {
-  const world = songWorld();
-  world.hear(world.change({}));
-  world.change({ slots: { 1: [70] } });
-  const short = world.arrive(world.change({}));
-  const filled = world.forSending(short);
-  await world.answer();
-  await world.answer();
-  expect((await filled)?.project.tracks[0]?.clips.list?.map((own) => own?.id)).toEqual([70]);
-  world.change({ slots: { 1: [71] } });
-  const old = world.arrive(world.change({}));
-  world.change({ slots: { 1: [72] } });
-  const none = world.forSending(old);
-  await world.answer();
-  await world.answer();
-  expect(await none).toBeNull();
-});
-
 test("the same number in another document is another song", () => {
   const world = songWorld();
   const first = world.change({ songs: { 1: [0] } });

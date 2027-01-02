@@ -19,7 +19,7 @@ import type {
   PlacementSummary,
   Project,
   SentView,
-  Told,
+  TrackList,
   Track,
   View,
 } from "../types";
@@ -56,6 +56,12 @@ export const summariesOf = (clips: Clips) => clips.map((clip) => clip && summary
 /** 番号の付いた、スロットの並び。 */
 type Slots = Track["clips"];
 export const slots = (clips: Clips | Slots): Slots => ("list" in clips ? clips : { at: 0, list: summariesOf(clips) });
+
+/** クリップ `id` だけが、revision `at` で変わったことにしたスロット。 */
+export const changedAt = ({ clips }: Pick<Track, "clips">, id: ClipId, at: number): Slots => {
+  const mark = (clip: ClipSummary | null) => clip && { ...clip, changed_at: clip.id === id ? at : 0 };
+  return slots((clips.list ?? []).map((clip) => mark(clip)));
+};
 
 /** 要約 `clip` の、もとの中身 (アプリだけが持っている)。 */
 export const wholeOf = (clip: ClipSummary | PlacedClipSummary | null | undefined): Clip | null =>
@@ -196,7 +202,7 @@ export function createSentLists() {
   const send = (view: View, all = false): SentView => {
     const before: Numbered = of === view.document ? given : new Map();
     const now = new Map<string, { at: number; text: string }>();
-    const told = <T>(name: string, { list }: { list: T[] | null }): Told<T> => {
+    const told = <T>(name: string, { list }: { list: T[] | null }): TrackList<T> => {
       const text = JSON.stringify(list);
       const old = before.get(name);
       const same = old?.text === text;

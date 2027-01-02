@@ -3,10 +3,10 @@ import { expect, test, vi } from "vitest";
 import { audioClip, BREAK, loops } from "../test/clipFixtures";
 import { project, view } from "../test/fixtures";
 import { outboxApp } from "../test/outboxHarness";
-import { slots, windowed } from "../test/summary";
+import { changedAt, windowed } from "../test/summary";
 import type { ClipId, View } from "../types";
 import type { Courier } from "./courier";
-import { clipsOf, clipSoundOf, soundClipIn, toggleClipLoop } from "./clips";
+import { clipSoundOf, soundClipIn, toggleClipLoop } from "./clips";
 import { UNREAD, whyNot, type Outcome } from "./refusal";
 import { believedOf, commandsRequest } from "./request";
 
@@ -32,7 +32,7 @@ const cut = (revision: number, open: ClipId): View => {
   const now = at(revision, open);
   const tracks = now.project.tracks.map((own) => ({
     ...own,
-    clips: slots(clipsOf(own).map((one) => one && { ...one, changed_at: one.id === 52 ? revision : 0 })),
+    clips: changedAt(own, 52, revision),
   }));
   return { ...now, project: { ...now.project, tracks } };
 };

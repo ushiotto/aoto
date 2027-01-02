@@ -36,7 +36,6 @@ export function desk(first: View) {
   const outbox = createOutbox({
     withClip: (view) => Promise.resolve(view),
     withLine: (view) => Promise.resolve(view),
-    withLists: (view) => Promise.resolve(view),
     execute: (request) => {
       sent.push(request);
       return new Promise((resolve) => {

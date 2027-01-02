@@ -85,6 +85,11 @@ test("the panel keeps the last view that has the content of the chosen clip, and
   expect(drawnIn(bare, second, seen)).toBeNull();
   expect(drawnIn({ ...bare, document: "a.9" }, first, seen)).toBeNull();
   expect(drawnIn(bare, null, seen)).toBeNull();
+  // スロットが分からないあいだは、閉じない。別の文書なら、前のものは見せない。
+  const tracks = seen.project.tracks.map((own) => ({ ...own, clips: { at: 9, list: null } }));
+  const unknown = { ...bare, project: { ...bare.project, tracks } };
+  expect(drawnIn(unknown, first, seen)).toEqual({ ...seen, kept: "lists" });
+  expect(drawnIn({ ...unknown, document: "a.9" }, first, seen)).toBeNull();
 });
 
 test("the song stays open through edits and choices, and another document opens on the session", () => {

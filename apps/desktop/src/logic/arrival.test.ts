@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 import { tick } from "../test/closeHarness";
 import { clip, note, project, track, view } from "../test/fixtures";
+import { present } from "../test/present";
 import { createSentLists, summarize, windowed } from "../test/summary";
 import { createOpenedLines, lineOf } from "../test/linesSent";
 import type { View } from "../types";
@@ -44,10 +45,10 @@ test("whatever arrives gets the song and the open clip it does not carry, and a 
   arrival.openClip.want(first, { track: LEAD.id, scene: 1 });
   await tick();
   expect(asked).toEqual(["show"]);
-  const last = drawn.at(-1) ?? null;
+  const last = drawn.at(-1);
   expect(last?.project.tracks[0]?.song?.list?.length).toBe(1);
   // スロットが分かるまで、どのクリップかは分からない。分かれば、画面がもう 1 度頼む。
-  arrival.openClip.want(last, { track: LEAD.id, scene: 1 });
+  arrival.openClip.want(present(last), { track: LEAD.id, scene: 1 });
   await tick();
   // どちらも、もう付いてこない。
   await expect(arrival.execute({ op: "audio_restart" })).resolves.toMatchObject({

@@ -4,7 +4,7 @@ import type { Revision } from "./Revision";
 /**
  * トラックの並び 1 つ。変わったときにだけ渡す ([`crate::Opened`])。
  */
-export type Told<T> = { 
+export type TrackList<T> = { 
 /**
  * 最後に変わった revision。同じ文書の同じトラックの同じ並びで、これが同じなら、中身も同じ。
  */

@@ -9,7 +9,7 @@ import { drawnDisk } from "./onDisk";
 import type { SentView, Track, TrackId, TrackSummary, View } from "../types";
 import { READ_TIMEOUT_MS, readAgainMs } from "./openPart";
 import type { SentOutcome } from "./refusal";
-import { filledFrom, lacksLists, withLists, type Lists } from "./toldLists";
+import { filledFrom, lacksLists, type Lists } from "./toldLists";
 import { isNewer } from "./viewOrder";
 
 /** 1 つのトラックの、いちばん新しい並び。 */
@@ -21,8 +21,6 @@ const newer = <T extends { at: number; list?: unknown }>(own: T | undefined, kno
 export interface HeldLists {
   /** 届いた表示に、並びを入れて返す。待たない。無い並びがあれば、読みはじめる。 */
   seen: (sent: SentView) => View;
-  /** 送る依頼の元にする表示 `view` に、`view` のときの並びを足す。もう読めなければ null。 */
-  forSending: (view: View) => Promise<View | null>;
 }
 
 export interface HeldListsDeps {
@@ -105,13 +103,5 @@ export function createHeldLists({ read, after, filled }: HeldListsDeps): HeldLis
     if (isShort && !asking) ask(0);
     return view;
   };
-  return {
-    seen,
-    async forSending(view) {
-      if (!lacksLists(view.project)) return view;
-      const outcome = await read();
-      const full = outcome.ok ? withLists(view, seen(outcome.view)) : view;
-      return lacksLists(full.project) ? null : full;
-    },
-  };
+  return { seen };
 }

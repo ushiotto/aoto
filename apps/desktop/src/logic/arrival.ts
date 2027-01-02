@@ -3,7 +3,7 @@
 import { isNewer } from "./viewOrder";
 import type { JobEnd, Refusal, Request, SentView, View } from "../types";
 import type { Courier } from "./courier";
-import { createHeldLists, type HeldLists } from "./heldLists";
+import { createHeldLists } from "./heldLists";
 import type { HeardEnd } from "./jobs";
 import { createOpenClip, type OpenClip } from "./openClip";
 import { createOpenLine, type OpenLine } from "./openLine";
@@ -31,7 +31,6 @@ export interface Arrival {
   seen: (sent: SentView) => View;
   /** 届いた仕事の終わりを、画面の形にする: 表示は {@link Arrival.seen} を通し、断りには画面の文を付ける。 */
   ended: (end: JobEnd) => HeardEnd;
-  lists: HeldLists;
   openClip: OpenClip;
   openLine: OpenLine;
 }
@@ -71,5 +70,5 @@ export function createArrival({ execute, readClip, readLine, after, opened, unre
     ...(view && { view: seen(view) }),
     ...(refusal && { refusal: told(refusal) }),
   });
-  return { execute: async (request) => through(await execute(request), seen), seen, ended, lists, openClip, openLine };
+  return { execute: async (request) => through(await execute(request), seen), seen, ended, openClip, openLine };
 }

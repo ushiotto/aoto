@@ -7,8 +7,8 @@ import type { Pad } from "./Pad";
 import type { PlacementSummary } from "./PlacementSummary";
 import type { Rack } from "./Rack";
 import type { Strip } from "./Strip";
-import type { Told } from "./Told";
 import type { TrackId } from "./TrackId";
+import type { TrackList } from "./TrackList";
 import type { TrackRole } from "./TrackRole";
 import type { TrackSend } from "./TrackSend";
 
@@ -19,11 +19,11 @@ export type TrackSummary = { id: TrackId, name: string, role: TrackRole, output:
 /**
  * シーンの順。空のスロットは `null`。
  */
-clips: Told<ClipSummary | null>, lfos?: Array<Lfo>, 
+clips: TrackList<ClipSummary | null>, lfos?: Array<Lfo>, 
 /**
  * 曲に配置があるときだけ。
  */
-song?: Told<PlacementSummary>, 
+song?: TrackList<PlacementSummary>, 
 /**
  * 曲の時間の線 ([`Track::lines`]) の先と、点の数。点そのものは送らない。線がなければ、項目ごと出ない。
  */

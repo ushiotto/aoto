@@ -124,8 +124,6 @@ export function songWorld() {
       truth.set(full.sequence, listsIn(full));
       return songs.send(full);
     },
-    forSending: owner.forSending,
-    arrive: owner.seen,
     hear(sent: SentView) {
       draw(owner.seen(sent));
     },

@@ -104,7 +104,6 @@ export function lineWorld<Item extends object>({
   const outbox = createOutbox({
     withClip: (base) => Promise.resolve(base),
     withLine: (base) => Promise.resolve(base),
-    withLists: (base) => Promise.resolve(base),
     execute: (request) => {
       const own = request.op === "dispatch" ? plain.get(request.command) : undefined;
       const aim = own ?? meant;

@@ -136,14 +136,14 @@ pub struct TrackSummary {
     pub pads: Vec<Pad>,
     pub strip: Strip,
     /// シーンの順。空のスロットは `null`。
-    pub clips: Told<Option<ClipSummary>>,
+    pub clips: TrackList<Option<ClipSummary>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Lfo>>", optional))]
     pub lfos: Vec<Lfo>,
     /// 曲に配置があるときだけ。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
-    pub song: Option<Told<PlacementSummary>>,
+    pub song: Option<TrackList<PlacementSummary>>,
     /// 曲の時間の線 ([`Track::lines`]) の先と、点の数。点そのものは送らない。線がなければ、項目ごと出ない。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<LineSummary>>", optional))]
@@ -163,7 +163,7 @@ pub struct LineSummary {
 /// トラックの並び 1 つ。変わったときにだけ渡す ([`crate::Opened`])。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-pub struct Told<T> {
+pub struct TrackList<T> {
     /// 最後に変わった revision。同じ文書の同じトラックの同じ並びで、これが同じなら、中身も同じ。
     pub at: Revision,
     /// この番号の並びを画面にもう渡してあれば、項目ごと出ない。
@@ -184,7 +184,7 @@ pub(crate) enum List {
 /// どのトラックの、どの並びか。
 pub(crate) type ListAt = (TrackId, List);
 
-impl<T> Told<T> {
+impl<T> TrackList<T> {
     /// 並び `at`。中身は、`sends` が選んだときだけ `all` から作る。
     fn of(
         at: ListAt,
@@ -399,14 +399,14 @@ impl TrackSummary {
             racks: racks.clone(),
             pads: pads.clone(),
             strip: *strip,
-            clips: Told::of((*id, List::Slots), changes, sends, {
+            clips: TrackList::of((*id, List::Slots), changes, sends, {
                 let of = |own: &Clip| ClipSummary::of(own, changes.of(own.id));
                 clips.iter().map(move |own| own.as_ref().map(of))
             }),
             lfos: lfos.clone(),
             song: (!song.is_empty()).then(|| {
                 let placed = song.iter().map(|own| PlacementSummary::of(own, changes));
-                Told::of((*id, List::Song), changes, sends, placed)
+                TrackList::of((*id, List::Song), changes, sends, placed)
             }),
             lines: lines_of(Host::Track(*id), lines, changes),
         }
