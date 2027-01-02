@@ -23,9 +23,10 @@
 #   visual    画面のスクリーンショット・機能地図・デザインの決まり (apps/desktop/visual)。画像を比べるのは Linux だけ
 #   map       機能地図だけ (画像は撮らない)。画面の部品を足した・消した・名前や送るものを変えたら、push の前に。中身は visual に含まれる
 #   pictures  画面の画像を撮るだけ (.github/workflows/pictures.yml)。基準の画像とは比べない。中身は visual に含まれる
-#   desktop   アプリ本体 (aoto-desktop) の clippy・コメントのリンク・テスト。macOS でだけ動く
+#   desktop   アプリ本体 (aoto-desktop) の clippy とテスト。macOS でだけ動く
 #   desktop-types  アプリ本体が、テストまで clippy を通るか (リンクも実行もしない)。origin/main から、アプリ本体の使う
 #             クレートを変えたブランチだけ。.githooks/pre-push が呼ぶ。中身は desktop に含まれる
+#   desktop-links  アプリ本体のコメントのリンク。CI ではマージのあとだけ (.github/workflows/desktop-arm64.yml): PR を 1 分待たせない
 #   bench     性能の計測が動くこと (scripts/bench.sh --smoke。時間は検査しない)
 # まとめ:
 #   rust      fmt clippy doc test types
@@ -237,13 +238,18 @@ run() {
       # Tauri は、フロントエンドの成果物の置き場がないとコンパイルできない。中身は要らない (画面のビルドは frontend が確かめる)。
       mkdir -p apps/desktop/dist
       cargo clippy -p aoto-desktop --all-targets --locked -- -D warnings
-      links -p aoto-desktop
       # 書き出した音のビット (migrated_audio) は OS と CPU ごとに記録してある。macOS の記録を確かめるのは、このジョブ
       # (Linux の記録は、test のジョブが確かめる)。1 度に頼む: 分けると、どちらも使うクレートを 2 度ビルドする。
       cargo test -p aoto-desktop -p aoto-harness --bin aoto-desktop --test migrated_audio --locked --no-fail-fast
       # 音のフォルダの、パスの書き方 (大文字と小文字、合成と分解、firmlink) と、Finder で隠したもの。macOS のボリュームでしか起きない側は、
       # Linux の test のジョブでは試せない。名前で絞る: durable を全部動かすと、分の単位になる。
       cargo test -p aoto-app -p aoto-file --test sounds --test durable --locked --no-fail-fast -- spell finder
+      ;;
+    desktop-links)
+      step "desktop-links"
+      # Tauri は、フロントエンドの成果物の置き場がないとコンパイルできない。中身は要らない。
+      mkdir -p apps/desktop/dist
+      links -p aoto-desktop
       ;;
     desktop-types)
       # 依頼の型に項目を足すと、アプリ本体のテストだけがコンパイルできなくなることがある。clippy と test は、アプリ本体を見ない。
@@ -268,7 +274,7 @@ run() {
       for name in ci rust deny frontend visual desktop bench; do run "$name"; done
       ;;
     *)
-      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy doc test test:<番号>/<数> fast types deny frontend lint visual map pictures desktop desktop-types bench rust all)" >&2
+      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy doc test test:<番号>/<数> fast types deny frontend lint visual map pictures desktop desktop-links desktop-types bench rust all)" >&2
       exit 2
       ;;
   esac

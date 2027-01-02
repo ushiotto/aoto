@@ -1006,9 +1006,10 @@ class Arm64(unittest.TestCase):
             workflow["jobs"],
             {self.script.JOB: {
                 "runs-on": "macos-latest", "timeout-minutes": desktop["timeout-minutes"],
-                "steps": [*desktop["steps"], jobs["bench"]["steps"][-1]],
+                "steps": [*desktop["steps"], jobs["bench"]["steps"][-1],
+                          {"name": "links", "run": "scripts/check.sh desktop-links"}],
             }},
-            "desktop-arm64.yml の手順は、ci.yml の desktop のものに、bench の計測を続けたものにしてください。時間の上限も同じに。",
+            "desktop-arm64.yml の手順は、ci.yml の desktop のものに、bench の計測と、コメントのリンク (links) を続けたものにしてください。時間の上限も同じに。",
         )
         # YAML の `on` は、読むと true になる。
         self.assertEqual(workflow["true"], {"push": {"branches": ["main"]}, "workflow_dispatch": None})
