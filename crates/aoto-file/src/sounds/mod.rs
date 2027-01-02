@@ -406,7 +406,8 @@ impl SoundHome {
             for other in folders.iter() {
                 // 同じフォルダに、別の書き方のパスで着くこともある。開けないものは、文字で比べるだけ。
                 let theirs = lineage(other).unwrap_or_default();
-                if *other == found || mine.first() == theirs.first() {
+                let same = mine.first().is_some_and(|own| theirs.first() == Some(own));
+                if *other == found || same {
                     return Err(SoundError::Listed {
                         path: other.clone(),
                     });
