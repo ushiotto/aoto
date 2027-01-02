@@ -26,3 +26,13 @@ test("sizes and lengths are written for people", () => {
     /^30001 秒になり、1 つの WAV に入る 22369 秒を超えます/u,
   );
 });
+
+const busy = (...places: string[]) => fileText({ name: "job_running", of: { kind: "import", places } });
+
+test("a job that is in the way is named with the drives it may wait for, and what goes on", () => {
+  const goesOn = "編集と演奏、同じ場所への保存は続けられます。待つか、下の帯でやめてください";
+  expect(busy()).toBe(`音声ファイルの取り込みが進んでいるので、始めていません。${goesOn}`);
+  expect(busy("/Volumes/a/kick.wav", "/songs/one.aoto")).toBe(
+    `音声ファイルの取り込みが進んでいるので、始めていません。終わらなければ、「kick.wav」か「one.aoto」のディスクが答えないのかもしれません。${goesOn}`,
+  );
+});

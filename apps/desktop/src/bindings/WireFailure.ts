@@ -17,7 +17,11 @@ why?: CommandError,
 /**
  * コマンドの理由ではないもの (ファイル、書き出し、プリセットなど) のうち、画面が言えるもの。
  */
-app?: AppReason, } | { "kind": "stale", message: string, } | { "kind": "unsaved", message: string, } | { "kind": "quitting", message: string, } | { "kind": "conflict", message: string, found?: FileIdentity, } | { "kind": "not_durable", message: string, } | { "kind": "locked", message: string, } | { "kind": "job_running", message: string, } | { "kind": "cancelled", message: string, 
+app?: AppReason, } | { "kind": "stale", message: string, } | { "kind": "unsaved", message: string, } | { "kind": "quitting", message: string, } | { "kind": "conflict", message: string, found?: FileIdentity, } | { "kind": "not_durable", message: string, } | { "kind": "locked", message: string, } | { "kind": "job_running", message: string, 
+/**
+ * どの仕事が、どこで進んでいるか。
+ */
+app?: AppReason, } | { "kind": "cancelled", message: string, 
 /**
  * 頼んだ人がやめたのでなければ、その理由。
  */

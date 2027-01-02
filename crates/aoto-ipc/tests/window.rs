@@ -248,7 +248,10 @@ fn failures() -> Vec<Failure> {
         },
         Failure::Unsaved { message: message() },
         Failure::Quitting { message: message() },
-        Failure::JobRunning { message: message() },
+        Failure::JobRunning {
+            message: message(),
+            app: None,
+        },
         Failure::Cancelled {
             message: message(),
             app: None,

@@ -79,7 +79,10 @@ pub(crate) fn failure(error: &Error) -> Failure {
             | Error::ManySearches
             | Error::ExportRunning { .. }
     ) {
-        Failure::JobRunning { message }
+        Failure::JobRunning {
+            message,
+            app: reasons::of(error).map(Box::new),
+        }
     } else if matches!(error, Error::Cancelled { .. }) {
         Failure::Cancelled {
             message,

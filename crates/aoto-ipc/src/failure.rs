@@ -73,7 +73,13 @@ pub enum Failure {
     Locked { message: String },
     /// 別の仕事が進んでいるので、仕事になる依頼を始めなかった (1 度に 1 つ)。何も変わっていない。
     #[error("{message}")]
-    JobRunning { message: String },
+    JobRunning {
+        message: String,
+        /// どの仕事が、どこで進んでいるか。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts", ts(optional))]
+        app: Option<Box<AppReason>>,
+    },
     /// 仕事をやめた (頼まれた、別のプロジェクトに替わった、別の場所に保存した、アプリを終える)。
     /// 参照も、書きかけも残っていない。
     #[error("{message}")]
@@ -291,7 +297,9 @@ impl From<&Failure> for Refusal {
                 _ => None,
             },
             app: match failure {
-                Failure::Rejected { app, .. } | Failure::Cancelled { app, .. } => app.clone(),
+                Failure::Rejected { app, .. }
+                | Failure::Cancelled { app, .. }
+                | Failure::JobRunning { app, .. } => app.clone(),
                 Failure::Audio { reason, .. } => Some(Box::new(AppReason::Audio { why: *reason })),
                 _ => None,
             },

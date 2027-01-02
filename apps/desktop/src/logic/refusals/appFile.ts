@@ -1,6 +1,7 @@
 // アプリ自身の断りのうち、ファイルとフォルダのもの (取り込み、開く、保存、書き出し、音のフォルダ) の文。
 import type { AppReason, DiskRefusal, SampleStatus } from "../../types";
 import { formatBytes } from "../bytes";
+import { JOB_NAMES } from "../jobNames";
 import { plain } from "../plainText";
 
 /** 名前を、カギ括弧に入れて。 */
@@ -56,6 +57,7 @@ const OUTPUT = [
   "sound_not_read",
   "sound_not_heard",
   "save_running",
+  "job_running",
   "saves_stuck",
   "place_not_answering",
   "saved_without_new_sounds",
@@ -70,6 +72,13 @@ const isInput = (why: AppReason): why is Input => among(INPUT, why);
 const isOutput = (why: AppReason): why is Output => among(OUTPUT, why);
 const isFolder = (why: AppReason): why is Folder => among(FOLDER, why);
 export const isOfFile = (why: AppReason): why is FileReason => isInput(why) || isOutput(why) || isFolder(why);
+
+/** 1 度に 1 つの仕事が、どこで進んでいるか。終わらないのは、そのディスクが答えないからかもしれない。 */
+function busyText({ kind, places }: Extract<Output, { name: "job_running" }>["of"]): string {
+  const at = places.map((path) => named(path)).join("か");
+  const waits = at === "" ? "" : `。終わらなければ、${at}のディスクが答えないのかもしれません`;
+  return `${JOB_NAMES[kind]}が進んでいるので、始めていません${waits}。編集と演奏、同じ場所への保存は続けられます。待つか、下の帯でやめてください`;
+}
 
 function outputText(why: Output): string {
   switch (why.name) {
@@ -99,6 +108,8 @@ function outputText(why: Output): string {
       return `${quoted(why.of.name)}を終わりまで読めないので、テンポは分かりません。${LOST[why.of.why] ?? "途中で読めなくなりました"}`;
     case "save_running":
       return `${named(why.of.path)}への前の保存が、まだ終わっていません。待つか、下の帯でやめるか、別の場所に保存してください`;
+    case "job_running":
+      return busyText(why.of);
     case "saves_stuck":
       return `答えないディスクへの保存が ${why.of.count} 個残っているので、始めていません。ディスクをつなぎ直すか、外してください`;
     case "place_not_answering":

@@ -567,7 +567,7 @@ impl Commit {
         matches!(self, Self::TableCut(None))
     }
 
-    fn kind(&self) -> JobKind {
+    pub(crate) fn kind(&self) -> JobKind {
         match self {
             Self::Bounce(_) => JobKind::Bounce,
             Self::TableCut(Some(_)) => JobKind::TableCut,
@@ -652,6 +652,26 @@ impl Running {
             self.stopped.get_or_insert(why);
         }
         stopping
+    }
+
+    /// 読み書きするところ: 依頼が書いたものと、プロジェクト。
+    pub(crate) fn places(&self) -> Vec<PathBuf> {
+        let named = match &self.request {
+            Request::AssetImport { path, .. }
+            | Request::AssetLocate { path, .. }
+            | Request::MidiRead { path }
+            | Request::SoundFolderRemove { path, .. } => Some(path),
+            Request::AssetsImport { order, .. } => order.files.first(),
+            Request::AssetCollect { folder, .. } => Some(folder),
+            Request::MidiImport { order, .. } => Some(&order.path),
+            Request::MidiExport { order } => Some(&order.out),
+            Request::Save { path, .. } => path.as_ref(),
+            Request::LibrarySet { folder, .. } => folder.as_ref(),
+            _ => None,
+        };
+        let mut places: Vec<PathBuf> = named.into_iter().chain(&self.path).cloned().collect();
+        places.dedup();
+        places
     }
 
     /// 覚えておくための、名前と進み具合。
