@@ -4,8 +4,8 @@
 import type { ClipId, ClipSummary, PlacedClipSummary, Project, Request, Scene, Track, TrackId, View } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import type { PadPlace } from "./foundPads";
-import { clipIn, isNoteClip } from "./clips";
-import { isSelected, slotAt, slotOf, type Slot } from "./slots";
+import { clipIn, clipsOf, isNoteClip, mayBeThere } from "./clips";
+import { isSelected, isSlotThere, type Slot, slotAt, slotOf } from "./slots";
 
 /** 置き方: 移す (元は空になる) か、写す (元も残る)。 */
 export type Way = "move" | "copy";
@@ -78,7 +78,12 @@ export function dragOver(hold: Hold, seen: Pointing): Hold {
   return { clip: hold.clip, from: hold.from, way: seen.copying ? "copy" : "move", over: seen.over };
 }
 
-const isAt = (project: Project, { clip, from }: Held) => slotAt(project, from)?.slot.clip?.id === clip;
+/** 掴んだスロットに、まだあるか。スロットの中身が分からないあいだは、まだあるとみなす: 分かったときに、また確かめる。 */
+function isAt(project: Project, { clip, from }: Held): boolean {
+  const track = project.tracks.find(({ id }) => id === from.track);
+  if (track && clipsOf(track) === null) return isSlotThere(project, from);
+  return slotAt(project, from)?.slot.clip?.id === clip;
+}
 
 /**
  * まだ掴んでいられるもの。掴んだクリップが、掴んだスロットからいなくなったら (消えた・動かされた・Undo された)、または、ポインターの下の
@@ -87,13 +92,13 @@ const isAt = (project: Project, { clip, from }: Held) => slotAt(project, from)?.
 export function liveHold(hold: Hold | null, project: Project): Hold | null {
   if (hold === null || !isAt(project, hold)) return null;
   const over = dragOf(hold)?.over ?? null;
-  return over === null || slotAt(project, over) !== null ? hold : null;
+  return over === null || isSlotThere(project, over) ? hold : null;
 }
 
 /** 持っているクリップのうち、`project` でもまだ使えるもの。切り取ったものは、同じスロットにあるあいだだけ (貼ったら、終わる)。 */
 export function stillLifted(lifted: Lifted | null, project: Project): Lifted | null {
   if (lifted === null) return null;
-  const there = lifted.way === "move" ? isAt(project, lifted) : clipIn(project, lifted.clip) !== null;
+  const there = lifted.way === "move" ? isAt(project, lifted) : mayBeThere(project, lifted.clip);
   return there ? lifted : null;
 }
 
@@ -235,7 +240,10 @@ export function landedAt(request: Request | undefined, { project }: View): Slot 
   if (command.type !== "clip_duplicate") return null;
   let newest: { clip: ClipId; at: Slot } | null = null;
   for (const track of project.tracks) {
-    for (const [index, clip] of track.clips.entries()) {
+    const clips = clipsOf(track);
+    // 分からないスロットがあれば、いちばん新しいとは言えない: 選択は、動かさない。
+    if (clips === null) return null;
+    for (const [index, clip] of clips.entries()) {
       const scene = project.scenes[index];
       if (clip && scene && clip.id > (newest?.clip ?? 0))
         newest = { clip: clip.id, at: { track: track.id, scene: scene.id } };

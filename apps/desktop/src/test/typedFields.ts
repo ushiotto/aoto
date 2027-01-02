@@ -17,7 +17,10 @@ export const SONG = project({
   ...WARPED,
   signatures: [change(16, 3)],
   tempos: [{ at: 8, bpm: 90 }],
-  tracks: [...WARPED.tracks.map((track) => Object.assign({ ...track }, { song: { at: 1, placements } })), KICK_TRACK],
+  tracks: [
+    ...WARPED.tracks.map((track) => Object.assign({ ...track }, { song: { at: 1, list: placements } })),
+    KICK_TRACK,
+  ],
   mappings: [
     {
       id: 95,

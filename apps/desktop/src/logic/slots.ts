@@ -17,7 +17,7 @@ import type {
   View,
 } from "../types";
 import type { Intent, ScreenCommand } from "./action";
-import { contentOf, hasClips, placementIn, takesNotes } from "./clips";
+import { clipsOf, contentOf, hasClips, knownClips, placementIn, takesNotes } from "./clips";
 
 /** デバイスのチェーンの持ち主の名前: トラック (リターン・グループも) の ID か、マスター。 */
 export type HostId = Host<TrackId>;
@@ -70,10 +70,14 @@ export const ROLE_NAMES: Readonly<Record<TrackRole, string>> = {
   group: "Group",
 };
 
-/** トラックのスロットを、シーンの順に。`track.clips` はシーンと同じ並び。リターンとグループには、スロットがない。 */
+/**
+ * トラックのスロットを、シーンの順に。リターンとグループには、スロットがない。中身がまだ分からないトラックのスロットも、出さない: 空のスロットと
+ * 見分けられず、押すと、そこにあるクリップを知らずに変えてしまう。スロットが「まだあるか」は {@link isSlotThere}。
+ */
 export function slotsOf(track: Track, scenes: readonly Scene[]): SlotView[] {
-  if (!hasClips(track)) return [];
-  return scenes.map((scene, index) => ({ scene, clip: track.clips[index] ?? null, number: index + 1 }));
+  const clips = clipsOf(track);
+  if (!hasClips(track) || clips === null) return [];
+  return scenes.map((scene, index) => ({ scene, clip: clips[index] ?? null, number: index + 1 }));
 }
 
 /** そのスロットが、選ばれているものか。 */
@@ -88,10 +92,14 @@ export function slotAt(project: Project, at: Slot): { track: Track; slot: SlotVi
   return track && slot ? { track, slot } : null;
 }
 
-/** クリップ `clip` のあるスロット。もう無ければ null。 */
+/** スロット `at` が、トラックもシーンも、まだあるか。中身が分からなくても、あれば真。 */
+export const isSlotThere = ({ tracks, scenes }: Project, at: Slot): boolean =>
+  tracks.some((track) => track.id === at.track && hasClips(track)) && scenes.some(({ id }) => id === at.scene);
+
+/** クリップ `clip` のあるスロット。もう無いか、分からなければ null。 */
 export function slotOf(project: Project, clip: ClipId): Slot | null {
   for (const track of project.tracks) {
-    const scene = project.scenes[track.clips.findIndex((one) => one?.id === clip)];
+    const scene = project.scenes[knownClips(track).findIndex((one) => one?.id === clip)];
     if (scene) return { track: track.id, scene: scene.id };
   }
   return null;
@@ -123,6 +131,13 @@ export function openClip(
   }
   const at = selected && slotAt(project, selected);
   return at?.slot.clip ? { track: at.track, clip: at.slot.clip } : null;
+}
+
+/** 選んでいるもののトラックはあるが、そのスロット (か配置) に何があるかが、まだ分からない。 */
+export function isUnknown({ tracks }: Project, selected: Chosen | null): boolean {
+  const track = selected && tracks.find(({ id }) => id === selected.track);
+  if (!track) return false;
+  return isPlaced(selected) ? track.song?.list === null : clipsOf(track) === null;
 }
 
 /** {@link openClip} の、中身の全部。まだ中身を読んでいなければ null。 */

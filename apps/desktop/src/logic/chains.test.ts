@@ -1,7 +1,9 @@
 // 答えより先に描かれた自分の結果を見て押した操作は、もとのつながりの続き。ほかの誰かの変更を見て押したものは、続きにしない。
 import { expect, test, vi } from "vitest";
 import { at, faster, ok, outboxApp as app, refused, tempo, undo } from "../test/outboxHarness";
+import { track, view } from "../test/fixtures";
 import type { Request } from "../types";
+import { createChains } from "./chains";
 
 // #243: ② が待っているあいだに、① の結果が、答えより先に届いた読みで描かれた。
 test("an action pressed on one's own result, seen before its answer, goes on after what was waiting", async () => {
@@ -93,4 +95,21 @@ test("a request without a revision proves nothing about what was seen", async ()
   await answer(refused("stale"));
   await all;
   expect(expectations()).toEqual([null, 6, 5]);
+});
+
+/** トラック 1 つの、番号 `number` のスロット。 */
+const lists = (list: null[] | null, number = 3) => ({
+  project: { ...view().project, tracks: [{ ...track(), clips: { at: number, list } }] },
+});
+
+test("what was read after the first press fills the lists that the chain did not have", () => {
+  const chains = createChains();
+  const own = chains.enter(at(4, lists(null)), false);
+  const known = () => own.base.project.tracks[0]?.clips.list;
+  expect(known()).toBeNull();
+  // 番号の違う並びは、別の中身。
+  expect(chains.enter(at(4, lists([null], 2)), false)).toBe(own);
+  expect(known()).toBeNull();
+  expect(chains.enter(at(4, lists([null])), false)).toBe(own);
+  expect([known(), own.base.revision]).toEqual([[null], 4]);
 });

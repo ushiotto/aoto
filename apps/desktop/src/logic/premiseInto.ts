@@ -1,10 +1,12 @@
 // 音の入る先が、押したときに見ていたままか (src/logic/premise.ts の一部)。
 import type { ImportTarget, SlotRef, Spread, View } from "../types";
+import { clipsOf } from "./clips";
 import { sameInstrument, samePad, sameSampler, sameSound, sameTable, trackIn } from "./premiseParts";
 import { freeNotes, freeScenes } from "./freeSpots";
 import { isEmptyFor, openBlank, slotAt } from "./slots";
 
-export const SLOT_TAKEN = "そのスロットは、もう空ではないか、無くなっています。何もしていません";
+const SLOT_TAKEN = "そのスロットは、もう空ではないか、無くなっています。何もしていません";
+const SLOT_UNREAD = "そのスロットに何があるかを、まだ読んでいます。何もしていません";
 const CLIP_GONE = "重ねるクリップが、もうありません。何もしていません";
 const SAMPLER_CHANGED = "そのサンプラーは、もう無いか、別の音に替わっています。何もしていません";
 const TABLE_CHANGED = "そのトラックは、もう無いか、音源か表が替わっています。何もしていません";
@@ -12,6 +14,12 @@ const PAD_CHANGED = "そのパッドは、もう無いか、別の音に替わ�
 const NOTE_TAKEN = "そのトラックは、もう無いか、音源が替わったか、そのノートのパッドができています。何もしていません";
 const SPOTS_CHANGED = "落としたところの空きが、見ていたときと変わっています。何もしていません";
 const NO_SCENE = "そのシーンは、もうありません。何もしていません";
+
+/** 空のスロットだと当てにして、そうでなかったわけ。 */
+export const slotTaken = ({ track }: SlotRef, { project }: View): string => {
+  const own = typeof track === "number" ? undefined : trackIn(project, track);
+  return own && clipsOf(own) === null ? SLOT_UNREAD : SLOT_TAKEN;
+};
 
 /** 依頼が指すスロットが、まだ空のスロットか。画面は、いつも ID で指す。 */
 export const emptyThere = ({ track, scene }: SlotRef, { project }: View) =>
@@ -35,7 +43,7 @@ const clipIn = ({ track, scene }: SlotRef, { project }: View) =>
 export function recordObjection(slot: SlotRef, seen: View, now: View): string | null {
   if (emptyThere(slot, now) || blankThere(slot, now)) return clipIn(slot, seen) === null ? null : CLIP_GONE;
   const own = clipIn(slot, now);
-  return own !== null && own === clipIn(slot, seen) ? null : SLOT_TAKEN;
+  return own !== null && own === clipIn(slot, seen) ? null : slotTaken(slot, now);
 }
 
 /** `count` 個を入れる先 `into` に入れられない理由。見せていたところと、1 つでも違えば、入れない。 */
@@ -60,7 +68,7 @@ export function intoObjection(into: ImportTarget, seen: View, now: View): string
   const between = { seen: seen.project, now: now.project };
   switch (into.type) {
     case "slot":
-      return emptyThere(into, now) ? null : SLOT_TAKEN;
+      return emptyThere(into, now) ? null : slotTaken(into, now);
     case "sampler": {
       const { track } = into;
       const same = typeof track !== "number" && sameSampler({ track }, between) && sameSound({ track }, between);

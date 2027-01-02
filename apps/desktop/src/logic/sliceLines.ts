@@ -2,7 +2,7 @@
 //
 // 打音や拍のどこに線が来るかは、アプリが答える (`clip_slice` の `dry_run`)。画面は、その答えを持って、手で足す・動かす・消すだけ。
 import type { ClipId, DocumentId, FrameSpan, Project, SliceBy, SliceCut, SliceReport, View } from "../types";
-import { clipIn, clipSoundOf, contentOf, isNoteClip, soundClipIn, type SoundClip } from "./clips";
+import { clipIn, clipSoundOf, contentOf, isNoteClip, mayBeThere, soundClipIn, type SoundClip } from "./clips";
 import type { Room } from "./warpRoom";
 
 /** 線 1 本。`fixed` は、いつも切れるところ (鳴り始めと、ループの頭)。 */
@@ -77,10 +77,14 @@ export function isCurrent(held: SliceLines, { document, project }: View): boolea
 export type HeldLines = ReadonlyMap<ClipId, SliceLines>;
 export const NO_LINES: HeldLines = new Map();
 
+/** そのクリップが見つからないが、まだ読んでいないところにあるかもしれない。 */
+const isUnread = ({ clip, document }: SliceLines, view: View): boolean =>
+  document === view.document && clipIn(view.project, clip) === null && mayBeThere(view.project, clip);
+
 /** 変わった・消えたクリップの線を捨てる。1 つも捨てなければ、同じもの。残らなければ null。 */
 export function liveLines(held: HeldLines, view: View | null): HeldLines | null {
   if (view === null) return null;
-  const kept = [...held].filter(([, lines]) => isCurrent(lines, view));
+  const kept = [...held].filter(([, lines]) => isUnread(lines, view) || isCurrent(lines, view));
   if (kept.length === held.size) return held;
   return kept.length === 0 ? null : new Map(kept);
 }

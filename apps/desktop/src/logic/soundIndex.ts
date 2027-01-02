@@ -4,7 +4,7 @@ import type { Asset, AssetId, AssetState, SampleState } from "../types";
 
 /**
  * 並びの中を、`keyOf` の値で引くもの。索引は、並びそのもの (同じオブジェクト) について覚える: 届く表示の並びは、いつも新しい。
- * だから、並びは書き換えない (型も `readonly`。src/logic/songContent.ts の `DrawnView`)。
+ * だから、並びは書き換えない (型も `readonly`。src/logic/toldLists.ts の `DrawnView`)。
  */
 function indexed<T>(
   keyOf: (one: T) => AssetId,

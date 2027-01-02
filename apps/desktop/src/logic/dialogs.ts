@@ -1,6 +1,6 @@
 // 選んでもらうダイアログの、いまの段をまとめたもの。どれも、文書が替わっても画面の状態に残る (閉じるかは、手順が決める)。
 import type { Project, TrackId } from "../types";
-import { slotAt, type Slot } from "./slots";
+import { isSlotThere, type Slot } from "./slots";
 import { NOT_CLOSING, type CloseState } from "./close";
 import { NO_CONFLICT, type ConflictState } from "./conflict";
 import { NOT_RECOVERING, type RecoveryState } from "./recovery";
@@ -97,5 +97,5 @@ export const stillOpen = (state: Open, project: Project, isSame: boolean): Open 
   assetList: isSame && state.assetList,
   exportOpen: isSame && state.exportOpen,
   bouncing: isSame && project.tracks.some(({ id }) => id === state.bouncing) ? state.bouncing : null,
-  placing: isSame && state.placing !== null && slotAt(project, state.placing) !== null ? state.placing : null,
+  placing: isSame && state.placing !== null && isSlotThere(project, state.placing) ? state.placing : null,
 });

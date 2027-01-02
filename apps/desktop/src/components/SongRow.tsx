@@ -73,7 +73,7 @@ export function SongRow({
         onDoubleClick={open}
         {...hold.handlers}
       >
-        <SongLane song={song === undefined ? NOTHING : song.placements} name={name} seen={seen} width={width} />
+        <SongLane song={song === undefined ? NOTHING : song.list} name={name} seen={seen} width={width} />
         <SongMarks {...{ view, track, performed, seen, width, chosen, lifted, moving }} />
       </div>
     </div>

@@ -1,7 +1,7 @@
 // バウンスの欄で選んだことと、それから作る依頼 (`aoto --live bounce` と同じもの)。React にも Tauri にも依存しない。
 import type { BounceOrder, BounceWhat, Job, SceneId, Track, TrackId, View } from "../types";
 import { BOUNCE_LIMITS } from "../parameters";
-import { hasClips } from "./clips";
+import { clipsOf, hasClips } from "./clips";
 import { formatLength } from "./exportReport";
 import { RATES } from "./exportOrder";
 import { stated, type Stated } from "./premiseFiles";
@@ -38,7 +38,7 @@ export const bounceable = (track: Track, { project }: View): Bounceable[] =>
     clip === null ? [] : [{ scene: scene.id, name: `${number} ${clip.name}`, beats: clip.length_beats }],
   );
 
-const songOf = ({ song }: Track) => song?.placements ?? [];
+const songOf = ({ song }: Track) => song?.list ?? [];
 
 /** バウンスできるトラックか。リターンとグループの音は、ほかのトラックから来る。 */
 export const canBounce = (track: Track): boolean => hasClips(track);
@@ -98,6 +98,7 @@ export function bounceUnready(choices: BounceChoices, track: Track, job: Job | n
   if (job !== null) return "ほかの仕事が進んでいます。終わるのを待つか、やめてから始めてください";
   if (choices.what === "song" && songOf(track).length === 0)
     return "このトラックは、曲に何も置いていません。クリップを曲に置くか、クリップを選んでください";
+  if (choices.what === "clip" && clipsOf(track) === null) return "このトラックのクリップを、まだ読んでいます";
   if (choices.what === "clip" && choices.scene === null) return "このトラックに、クリップがありません";
   return null;
 }

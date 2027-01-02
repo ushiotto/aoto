@@ -16,11 +16,11 @@ const own = (id: number, name: string, start: number, end: number) => {
 };
 const withSong = (id: number, name: string, ...placements: ReturnType<typeof own>[]) => {
   const { song: _, ...plain } = track({ id, name, clips: [clip({ id: id * 100, name: `Slot ${name}` }), null] });
-  return { ...plain, song: { at: 1, placements } };
+  return { ...plain, song: { at: 1, list: placements } };
 };
 const BASS = withSong(10, "Bass", own(60, "Intro", 0, 8), own(61, "Verse", 8, 16));
 const LEAD = withSong(11, "Lead", own(62, "Solo", 8, 32));
-const BASE_LENGTH = BASS.song.placements[1]?.clip.length_beats ?? 0;
+const BASE_LENGTH = BASS.song.list[1]?.clip.length_beats ?? 0;
 const SONG: Project = project({ tracks: [BASS, LEAD] });
 
 async function openSong(song = SONG) {
@@ -94,10 +94,7 @@ test("the arrows choose, Enter goes to the notes, Escape gives the choice up", a
 
 const without = (kept: Clip["id"][]): Project =>
   project({
-    tracks: [
-      { ...BASS, song: { at: 2, placements: BASS.song.placements.filter(({ clip: { id } }) => kept.includes(id)) } },
-      LEAD,
-    ],
+    tracks: [{ ...BASS, song: { at: 2, list: BASS.song.list.filter(({ clip: { id } }) => kept.includes(id)) } }, LEAD],
   });
 
 test("when the open placement is gone the panel closes and the focus is on the song", async () => {

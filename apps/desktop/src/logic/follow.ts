@@ -1,4 +1,5 @@
 // クリップのフォローアクション (決めた長さだけ鳴ったあとにすること) を、画面から変えるときの Command と、画面での読み方。DOM に依存しない。
+import { clipsOf, knownClips } from "./clips";
 import type {
   Clip,
   ClipId,
@@ -31,7 +32,7 @@ interface Option {
 /** すること。決まったもののあとに、同じトラックのクリップが、シーンの順に並ぶ。 */
 const optionsOf = (track: Track): Option[] => [
   ...PLAINS.map((type) => ({ value: type, label: PLAIN_LABELS[type], deed: { type } })),
-  ...track.clips.flatMap((clip, index): Option[] =>
+  ...knownClips(track).flatMap((clip, index): Option[] =>
     clip === null
       ? []
       : [
@@ -45,12 +46,23 @@ const optionsOf = (track: Track): Option[] => [
   ),
 ];
 
-/** 欄に出す選択肢と、その名前。 */
-export function deedChoices(track: Track): { options: DeedChoice[]; labels: Record<DeedChoice, string> } {
-  const all = optionsOf(track);
+/** `follow` が名指すクリップ。スロットが分からないあいだも、選んであるものが、選択肢から消えないように。 */
+const unreadOf = (track: Track, follow: FollowAction | undefined): Pick<Option, "value" | "label">[] =>
+  clipsOf(track) === null && follow !== undefined
+    ? [follow.a, follow.b].flatMap((deed) =>
+        deed.type === "clip" ? [{ value: choiceOf(deed), label: "→ 読んでいるクリップ" }] : [],
+      )
+    : [];
+
+/** 欄に出す選択肢と、その名前。`follow` は、いまの設定。 */
+export function deedChoices(
+  track: Track,
+  follow?: FollowAction,
+): { options: DeedChoice[]; labels: Record<DeedChoice, string> } {
+  const all = [...optionsOf(track), ...unreadOf(track, follow)];
   const labels: Record<DeedChoice, string> = { ...PLAIN_LABELS };
   for (const { value, label } of all) labels[value] = label;
-  return { options: all.map(({ value }) => value), labels };
+  return { options: [...new Set(all.map(({ value }) => value))], labels };
 }
 
 /** 欄がいま選んでいるもの。 */
@@ -81,7 +93,7 @@ const changed =
   ): Intent =>
   (project: Project) => {
     const track = project.tracks.find(({ id }) => id === target.track);
-    const clip = track?.clips.find((own) => own?.id === target.clip);
+    const clip = (track && knownClips(track))?.find((own) => own?.id === target.clip);
     const now = clip?.launch.follow ?? start;
     if (!track || !clip || now === undefined) return null;
     const fields = change(now, track);
@@ -131,7 +143,7 @@ export const stepFollowChance = (target: ClipTarget, direction: Direction): Inte
 export function followWords(track: Track, clip: Clip | ClipSummary): string {
   const { follow } = clip.launch;
   if (follow === undefined) return "";
-  const { labels } = deedChoices(track);
+  const { labels } = deedChoices(track, follow);
   const named = (deed: FollowDeed<ClipId>) => labels[choiceOf(deed)] ?? "";
   return wordsOf(follow, FOLLOW_UNIT_LABELS, [named(follow.a), named(follow.b)]);
 }

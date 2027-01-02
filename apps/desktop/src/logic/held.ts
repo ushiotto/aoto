@@ -4,7 +4,7 @@
 // 替わったら (Undo、CLI、ファイルの差し替え)、押したあとでも、打ちかけでも、もう当てない。
 import type { MacroId, Project, RackChainId, TrackId } from "../types";
 import { isClipKnob, type KnobParam } from "./chain";
-import { clipIn, clipSoundOf } from "./clips";
+import { clipIn, clipSoundOf, mayBeThere } from "./clips";
 import { findDevice } from "./devices";
 import { chainKey, clipOwner, macroKey, padOwner, sendKey, type Owner } from "./owner";
 import { padSound } from "./pads";
@@ -36,6 +36,11 @@ export const holdingMacro = (macro: MacroId): Held => ({ owner: macroKey(macro),
 export const sameHeld = (a: Held, b: Held, params: readonly KnobParam[]): boolean =>
   a.owner === b.owner && (a.sound === b.sound || !params.some((param) => isClipKnob(param) || isPlace(param)));
 
+/** クリップが見つからないが、まだ読んでいない並びにあるかもしれない。送るときに、また確かめる。 */
+const isUnread = (project: Project, owner: Owner): boolean => {
+  const clip = clipOwner(owner);
+  return clip !== null && clipIn(project, clip) === null && mayBeThere(project, clip);
+};
 /** `held` に対して決めた `params` の値が、`project` でも、見ていた音のものか。 */
 export const stillOn = (held: Held, params: readonly KnobParam[], project: Project): boolean =>
-  sameHeld(held, holding(project, held.owner), params);
+  sameHeld(held, holding(project, held.owner), params) || isUnread(project, held.owner);

@@ -83,7 +83,7 @@ const bandOver = (change: Parameters<typeof lfoAlong>[1], beats: number) => {
 
 test("a line of the song or of a placement is a line too, and outside the placement there is none", () => {
   const placed = placement(77, 4, 8);
-  const song = { at: 1, placements: [{ ...placed, clip: { ...placed.clip, lines: [PAN] } }] };
+  const song = { at: 1, list: [{ ...placed, clip: { ...placed.clip, lines: [PAN] } }] };
   const said = "LFO 1 が ±10 % 揺らしています";
   expect(bandOver({ lines: [{ at: 1, target: PAN, points: 2 }] }, 5)).toEqual([true, said]);
   expect(bandOver({ song }, 5)).toEqual([true, said]);

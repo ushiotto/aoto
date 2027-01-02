@@ -78,7 +78,7 @@ export function finderIn(project: Project) {
   };
   /** 曲の配置。名前は、中のクリップのもの。 */
   const placementNamed = (ref: PlacementRef): Named => {
-    const all = tracks.flatMap(({ song }) => song?.placements ?? []);
+    const all = tracks.flatMap(({ song }) => song?.list ?? []);
     const own = typeof ref === "number" ? undefined : all.find(({ clip }) => clip.id === ref.clip);
     return { noun: "配置", ref, known: own && quoted(own.clip.name) };
   };

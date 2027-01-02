@@ -36,7 +36,7 @@ export interface GroupLanding {
 export function membersOf(project: Project, chosen: readonly Placed[]): Member[] {
   const clips = new Set(chosen.map(({ clip }) => clip));
   return songTracks(project).flatMap(({ track }, row) =>
-    (track.song?.placements ?? []).filter(({ clip }) => clips.has(clip.id)).map((own) => ({ own, row })),
+    (track.song?.list ?? []).filter(({ clip }) => clips.has(clip.id)).map((own) => ({ own, row })),
   );
 }
 
@@ -71,7 +71,7 @@ export function groupLanding(project: Project, members: readonly Member[], by: B
   }
   const rows = songTracks(project).flatMap(({ track }, row) => {
     const on = places.get(row);
-    return on === undefined ? [] : [{ track, places: on, cuts: cutsBy(track.song?.placements ?? [], held, on) }];
+    return on === undefined ? [] : [{ track, places: on, cuts: cutsBy(track.song?.list ?? [], held, on) }];
   });
   return { by, rows };
 }

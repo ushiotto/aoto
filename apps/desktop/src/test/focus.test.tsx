@@ -7,7 +7,7 @@ import { external, renderApp, requests, serve } from "./appHarness";
 import { CHAIN, openChain, panel, settled } from "./chainHarness";
 import { clip, note, project, track, view } from "./fixtures";
 import { HALVES, show } from "./focusSweep";
-import { summariesOf } from "./summary";
+import { slots } from "./summary";
 import { partsIn } from "./sweepParts";
 
 vi.mock(import("../api"));
@@ -101,7 +101,7 @@ test("a name whose track goes away does not leave the next Backspace to the grid
 
 const BEAT = "Drums シーン1 Beat";
 const beatSong = (notes = [note({ id: 200, pitch: 48, start: 1 })]) =>
-  project({ tracks: [track(), { ...DRUMS, clips: summariesOf([clip({ id: 60, name: "Beat", notes }), null]) }] });
+  project({ tracks: [track(), { ...DRUMS, clips: slots([clip({ id: 60, name: "Beat", notes }), null]) }] });
 /** フォーカスを置く場所と、それが欄ごと無くなる中身。どれも、終わりには Beat がマス目で選ばれている。 */
 const PANELS = [
   {
@@ -116,7 +116,7 @@ const PANELS = [
   {
     what: "a note whose clip goes away and comes back",
     reach: () => Promise.resolve(screen.getByRole("button", { name: /拍目のノート/u })),
-    gone: project({ tracks: [track(), { ...DRUMS, clips: [null, null] }] }),
+    gone: project({ tracks: [track(), { ...DRUMS, clips: slots([null, null]) }] }),
   },
 ];
 test.each(PANELS)("$what does not leave the next Delete to the clip selected in the grid", async ({ reach, gone }) => {

@@ -1,19 +1,22 @@
-// トラックの曲の並びの持ち主 (src/logic/heldSongs.ts) のテストの土台: アプリ役と、読みと、時計。表示は、遅れて届くことも、届かないこともある。
-import { createHeldSongs } from "../logic/heldSongs";
+// トラックの並びの持ち主 (src/logic/heldLists.ts) のテストの土台: アプリ役と、読みと、時計。表示は、遅れて届くことも、届かないこともある。
+import { createHeldLists } from "../logic/heldLists";
 import type { SentOutcome } from "../logic/refusal";
 import { completed, isNewer } from "../logic/viewOrder";
 import type { SentView, View } from "../types";
 import { tick } from "./closeHarness";
 import { clip, project, track, view } from "./fixtures";
-import { createSentSongs, summarize } from "./summary";
+import { createSentLists, summarize } from "./summary";
 
 /** トラックごとの、配置の始まり。空なら、曲がない。 */
 type Songs = Readonly<Record<number, readonly number[]>>;
+/** トラックごとの、スロットのクリップの ID。書いていなければ、空のスロットが 1 つ。 */
+type Slots = Readonly<Record<number, readonly number[]>>;
 
 interface Role {
   document: number;
   sequence: number;
   songs: Songs;
+  slots: Slots;
 }
 
 const placed = (start: number) => ({
@@ -26,11 +29,11 @@ const placed = (start: number) => ({
 });
 
 /** アプリ役の状態の、並びのそろった表示。 */
-function whole({ document, sequence, songs }: Role): View {
+function whole({ document, sequence, songs, slots }: Role): View {
   const { song: _, ...bare } = track({ clips: [] });
   const tracks = Object.entries(songs).map(([id, starts]) =>
     Object.assign(
-      { ...bare, id: Number(id), clips: [] },
+      { ...bare, id: Number(id), clips: slots[Number(id)]?.map((own) => clip({ id: own })) ?? [null] },
       starts.length > 0 && { song: starts.map((start) => placed(start)) },
     ),
   );
@@ -45,15 +48,24 @@ function whole({ document, sequence, songs }: Role): View {
 const startsIn = (shown: View): Record<string, readonly number[] | null> =>
   Object.fromEntries(
     shown.project.tracks.flatMap(({ id, song }) =>
-      song === undefined ? [] : [[id, song.placements?.map(({ start }) => start) ?? null]],
+      song === undefined ? [] : [[id, song.list?.map(({ start }) => start) ?? null]],
     ),
   );
 
-/** `sent` の番号のまま、並びは付けずに、`as` の文書の表示にしたもの。 */
-export function withoutSongs(sent: SentView, { document, sequence }: SentView): SentView {
-  const tracks = sent.project.tracks.map(({ song, ...bare }) =>
-    song === undefined ? bare : Object.assign(bare, { song: { at: song.at } }),
+const idsIn = (shown: View): Record<string, readonly (number | null)[] | null> =>
+  Object.fromEntries(
+    shown.project.tracks.map(({ id, clips }) => [id, clips.list?.map((own) => own?.id ?? null) ?? null]),
   );
+/** 並びのすべて: 曲と、スロット。 */
+const listsIn = (shown: View) => ({ songs: startsIn(shown), slots: idsIn(shown) });
+
+/** `sent` の番号のまま、並びは付けずに、`as` の文書の表示にしたもの。 */
+export function withoutLists(sent: SentView, { document, sequence }: SentView): SentView {
+  const tracks = sent.project.tracks.map(({ clips, song, ...bare }) => ({
+    ...bare,
+    clips: { at: clips.at },
+    ...(song && { song: { at: song.at } }),
+  }));
   return { ...sent, document, sequence, project: { ...sent.project, tracks } };
 }
 
@@ -61,10 +73,10 @@ export function songWorld() {
   const problems: string[] = [];
   /** アプリが出して、まだ届いていない表示。 */
   const wire: SentView[] = [];
-  /** 通し番号ごとの、アプリの曲。 */
-  const truth = new Map<string, ReturnType<typeof startsIn>>();
-  let role: Role = { document: 1, sequence: 0, songs: { 1: [0, 4], 2: [8] } };
-  const songs = createSentSongs();
+  /** 通し番号ごとの、アプリの並び。 */
+  const truth = new Map<string, ReturnType<typeof listsIn>>();
+  let role: Role = { document: 1, sequence: 0, songs: { 1: [0, 4], 2: [8] }, slots: {} };
+  const songs = createSentLists();
   const reads: ((outcome: SentOutcome) => void)[] = [];
   const timers = new Set<{ ms: number; run: () => void }>();
   const counts = { read: 0, filled: 0 };
@@ -74,7 +86,7 @@ export function songWorld() {
     if (isNewer(own, shown)) shown = own;
     else if (shown !== null) shown = completed(shown, own);
   };
-  const owner = createHeldSongs({
+  const owner = createHeldLists({
     read: () => {
       counts.read += 1;
       return new Promise((resolve) => {
@@ -100,12 +112,16 @@ export function songWorld() {
     role: () => role,
     /** 出ている曲。無い並びは null。 */
     songs: () => shown && startsIn(shown),
+    /** 出ているスロットのクリップ。無い並びは null。 */
+    slots: () => shown && idsIn(shown),
+    /** 無い並びがある。 */
+    lacks: () => shown !== null && [startsIn(shown), idsIn(shown)].some((lists) => Object.values(lists).includes(null)),
     sequence: () => shown?.sequence,
     /** アプリが変わって、答えを出す (まだ届かない)。 */
     change(change: Partial<Role>): SentView {
       role = { ...role, ...change, sequence: role.sequence + 1 };
       const full = whole(role);
-      truth.set(full.sequence, startsIn(full));
+      truth.set(full.sequence, listsIn(full));
       return songs.send(full);
     },
     hear(sent: SentView) {
@@ -131,16 +147,19 @@ export function songWorld() {
     },
   };
   const check = () => {
-    const songsShown = world.songs();
-    if (shown === null || songsShown === null) return;
-    const wanted = truth.get(shown.sequence) ?? {};
-    if (Object.keys(songsShown).join() !== Object.keys(wanted).join()) problems.push("other tracks have songs");
-    const isMissing = Object.values(songsShown).includes(null);
-    for (const [id, starts] of Object.entries(songsShown))
-      if (starts !== null && JSON.stringify(starts) !== JSON.stringify(wanted[id]))
-        problems.push(`track ${id} is wrong`);
+    if (shown === null) return;
+    const now = listsIn(shown);
+    const wanted = truth.get(shown.sequence);
+    for (const name of ["songs", "slots"] as const) {
+      const all = wanted?.[name] ?? {};
+      if (Object.keys(now[name]).join() !== Object.keys(all).join()) problems.push(`other tracks have ${name}`);
+      for (const [id, list] of Object.entries(now[name]))
+        if (list !== null && JSON.stringify(list) !== JSON.stringify(all[id]))
+          problems.push(`the ${name} of track ${id} are wrong`);
+    }
+    const isMissing = world.lacks();
     if (isMissing) seen.missing += 1;
-    if (isMissing && reads.length + timers.size === 0) problems.push("a song is missing and nobody reads it");
+    if (isMissing && reads.length + timers.size === 0) problems.push("a list is missing and nobody reads it");
     if (timers.size > 1) problems.push("more than one read at a time");
   };
   /** アプリの曲を、でたらめに変える。 */
@@ -148,11 +167,12 @@ export function songWorld() {
     const id = pick(3) + 1;
     const { [id]: _, ...rest } = role.songs;
     const start = pick(6);
-    const which = pick(12);
+    const which = pick(16);
     if (which === 0) {
       seen.replaced += 1;
-      return { document: role.document + 1, songs: { 1: [start] } };
+      return { document: role.document + 1, songs: { 1: [start] }, slots: {} };
     }
+    if (which > 11) return { slots: { ...role.slots, [id]: which === 12 ? [] : [100 + start, 100 + which] } };
     if (which < 4) return {};
     if (which === 4) return { songs: rest };
     return { songs: { ...role.songs, [id]: which === 5 ? [] : [start, start + 9] } };
@@ -176,12 +196,12 @@ export function songWorld() {
   };
   /** 読みがどれも通るようになれば、そろう。 */
   const settle = async () => {
-    for (let turn = 0; turn < 20 && Object.values(world.songs() ?? {}).includes(null); turn += 1) {
+    for (let turn = 0; turn < 20 && world.lacks(); turn += 1) {
       if (reads.length === 0) world.wait();
       // oxlint-disable-next-line no-await-in-loop -- 答えは 1 つずつ届く
       await world.answer();
     }
-    if (Object.values(world.songs() ?? {}).includes(null)) problems.push("a song never came");
+    if (world.lacks()) problems.push("a list never came");
   };
   return { ...world, problems, seen, happen, settle };
 }

@@ -1,5 +1,6 @@
 // 続けて出した自分の依頼のつながり: 次の依頼が何を前提にするか。決まりの全体は src/logic/outbox.ts の `createOutbox`。
 import type { Request, View } from "../types";
+import { withLists } from "./toldLists";
 import { isNewer } from "./viewOrder";
 
 /**
@@ -34,6 +35,8 @@ export function createChains(): Chains {
     enter(seen, fresh) {
       const isApart = fresh || latest?.base.document !== seen.document || isNewer(seen, latest.base);
       if (latest === null || isApart) latest = { base: seen, alone: fresh };
+      // つながりの続きでも、始めたあとに読めた並びは足す (同じ番号なら、同じ中身)。足さないと、見えているものを「分からない」と断り続ける。
+      else latest.base = withLists(latest.base, seen);
       return latest;
     },
     advance(own, request, view, waiting) {

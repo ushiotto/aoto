@@ -17,7 +17,7 @@ const placed = (id: number, name: string, start: number, end: number, lines: Lan
 };
 const named = (id: number, name: string, placements: ReturnType<typeof placed>[], lines: Envelope[]): Track => {
   const { song: _, ...plain } = track({ id, name, filter: "lowpass", clips: [null, null] });
-  return { ...plain, song: { at: 1, placements }, lines: lines.map((line) => lineOf(line)) };
+  return { ...plain, song: { at: 1, list: placements }, lines: lines.map((line) => lineOf(line)) };
 };
 /** マスターに `devices` を挿し、`lines` を引いた {@link lined}。 */
 export const linedMaster = (lines: Envelope[] = [], devices: Device[] = []): Project => ({

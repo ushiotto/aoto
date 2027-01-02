@@ -151,8 +151,7 @@ fn the_window_is_given_the_content_of_the_clip_it_has_open_when_it_changed() {
         track: 1.into(),
         scene: 1.into(),
     };
-    let number =
-        |view: &serde_json::Value| view["project"]["tracks"][0]["clips"][0]["changed_at"].clone();
+    let number = |view: &serde_json::Value| view["project"]["tracks"][0]["clips"]["at"].clone();
     // CLI が読んでも、画面が開いたことにはならない。
     let clip = handle(&state, &detail).expect("read").clip_detail;
     let clip = serde_json::to_value(clip).expect("json");
@@ -165,7 +164,16 @@ fn the_window_is_given_the_content_of_the_clip_it_has_open_when_it_changed() {
         .as_object_mut()
         .expect("project")
         .remove("open");
-    assert_eq!(reading, before);
+    // 並びは、もう渡してあるので付かない。
+    let mut listless = before.clone();
+    for track in listless["project"]["tracks"]
+        .as_array_mut()
+        .expect("tracks")
+    {
+        let clips = track["clips"].as_object_mut().expect("clips");
+        assert!(clips.remove("list").is_some());
+    }
+    assert_eq!(reading, listless);
     // 関係のない編集では、番号も変わらず、中身も付かない。
     let tempo = told(&dispatch(Command::TempoSet { bpm: 99.0 }));
     assert_eq!(number(&tempo), number(&before));
@@ -208,7 +216,7 @@ fn the_window_is_given_a_song_once_and_the_command_line_does_not_count() {
     assert!(view.is_some());
     let (_reply, _view) = super::answers::reply_to_cli(&state, &Request::Show, |_| {});
     let first = told(&tempo);
-    assert_eq!(first["placements"].as_array().map(Vec::len), Some(1));
+    assert_eq!(first["list"].as_array().map(Vec::len), Some(1));
     let next = told(&tempo);
     assert_eq!(next, serde_json::json!({ "at": first["at"] }));
     assert_eq!(told(&Request::Show), first);
@@ -228,8 +236,7 @@ fn a_notice_that_is_late_does_not_turn_the_numbers_back() {
         let view = numbered(&state, &request).expect("edit");
         drop(state.for_window(view));
     }
-    let number =
-        |view: &serde_json::Value| view["project"]["tracks"][0]["clips"][0]["changed_at"].clone();
+    let number = |view: &serde_json::Value| view["project"]["tracks"][0]["clips"]["at"].clone();
     let told = |request: &Request| {
         serde_json::to_value(give(&state, request, None).expect("told")).expect("json")
     };

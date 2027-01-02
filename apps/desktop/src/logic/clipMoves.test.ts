@@ -206,3 +206,22 @@ test("the slot a copied clip has left is a place to land, and the slot it is in 
   expect(carryOf(moved, null, copied, at(10, 2))?.landing).toBeNull();
   expect(pasteClip(moved, copied, RIFF)).toMatchObject({ type: "clip_copy", to_scene: { id: 1 } });
 });
+
+/** どのトラックのスロットも、まだ分からない。 */
+const unknown = (from: Project): Project => ({
+  ...from,
+  tracks: from.tracks.map((own) => Object.assign({ ...own }, { clips: { at: 9, list: null } })),
+});
+
+test("a clip that is carried or cut is not let go while the slots of its track are not known", () => {
+  const held = drag({ over: at(11, 1) });
+  expect(liveHold(held, unknown(song()))).toBe(held);
+  for (const way of ["move", "copy"] as const) {
+    const cut: Lifted = { way, clip: 50, from: RIFF };
+    expect(stillLifted(cut, unknown(song()))).toBe(cut);
+    expect(stillLifted(cut, song([null, null]))).toBeNull();
+    // 置く先にも、まだならない: 何があるか分からない。
+    expect(pasteClip(unknown(song()), cut, at(10, 2))).toBeNull();
+  }
+  expect(liveHold(held, unknown({ ...song(), tracks: song().tracks.slice(1) }))).toBeNull();
+});

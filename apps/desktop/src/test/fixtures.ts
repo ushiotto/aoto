@@ -17,7 +17,7 @@ import type {
   View,
 } from "../types";
 import { SAMPLER, SYNTHS } from "./samplerFixture";
-import { summariesOf, summarize, type Clips } from "./summary";
+import { slots, summarize, type Clips } from "./summary";
 import { playhead, runtime, transport } from "./transportFixtures";
 
 export { audioDevice, audioLost, audioReport, audioStatus, stream } from "./audioFixtures";
@@ -60,7 +60,7 @@ const STRIP: Strip = { volume_db: 0, pan: 0, muted: false, soloed: false, armed:
  * デバイスの ID はトラックの ID の続き。音作りの値は、名前で上書きできる (`track({ gain_db: 3 })`)。
  * チェーンそのものを変えるときは `devices` を渡す。
  */
-type TrackParts = Partial<Omit<Track, "clips"> & Sound> & { clips?: Clips };
+type TrackParts = Partial<Omit<Track, "clips"> & Sound> & { clips?: Clips | Track["clips"] };
 export function track(overrides: TrackParts = {}): Track {
   const { id = 10, name = "Bass", clips = [null, null], devices, strip, ...rest } = overrides;
   const { role = "track", output = null, sends = [], racks, pads, ...values } = rest;
@@ -111,7 +111,7 @@ export function track(overrides: TrackParts = {}): Track {
     sends,
     devices: devices ?? chain,
     strip: strip ?? STRIP,
-    clips: summariesOf(clips),
+    clips: slots(clips),
     ...(racks === undefined ? {} : { racks }),
     ...(pads === undefined ? {} : { pads }),
   };

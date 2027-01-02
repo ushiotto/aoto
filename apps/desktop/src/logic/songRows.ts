@@ -26,7 +26,7 @@ interface Held {
 }
 
 const those = ({ song }: Track, clips: ReadonlySet<ClipId>): readonly PlacementSummary[] =>
-  clips.size === 0 ? [] : (song?.placements ?? []).filter(({ clip }) => clips.has(clip.id));
+  clips.size === 0 ? [] : (song?.list ?? []).filter(({ clip }) => clips.has(clip.id));
 
 /** 見えている行。`chosen` は、選んでいる配置のクリップ。 */
 export function songRows(

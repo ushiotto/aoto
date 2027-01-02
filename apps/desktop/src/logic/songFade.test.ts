@@ -122,7 +122,7 @@ test("the fades are laid over that one placement, and read back", () => {
     spot,
     undefined,
   ]);
-  expect(after[0]?.song?.placements?.[1]).toBe(tracks[0]?.song?.placements?.[1]);
+  expect(after[0]?.song?.list?.[1]).toBe(tracks[0]?.song?.list?.[1]);
   expect(after[1]).toBe(tracks[1]);
 });
 
