@@ -442,7 +442,7 @@ impl Plan {
                 };
                 let is_purge = purging.is_some();
                 if let Some(own) = purging {
-                    let mut held = own.kept().held();
+                    let mut held = own.kept().wait_for_held();
                     assets::may_purge(&task.files, &folder, &mut held, &references)?;
                 }
                 let survey = assets::prepare_survey(task, &folder, &references.keep, is_purge)?;

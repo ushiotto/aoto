@@ -21,6 +21,11 @@ impl Shared {
         self.kept.look(files, || self.of.find(files))
     }
 
+    /// [`Shared::look`] の、アプリの錠の中から待たないもの ([`Kept::look_now`])。
+    pub(crate) fn look_now(&self, files: &(impl Files + ?Sized)) {
+        self.kept.look_now(files, || self.of.find(files));
+    }
+
     pub(crate) fn kept(&self) -> &Kept {
         &self.kept
     }

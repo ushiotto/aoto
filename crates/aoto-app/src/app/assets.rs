@@ -85,7 +85,7 @@ impl App {
 
     fn reopen_assets(&self) {
         if let Some(keeping) = &self.keeping {
-            keeping.shared().look(&*self.files);
+            keeping.shared().look_now(&*self.files);
         }
     }
 

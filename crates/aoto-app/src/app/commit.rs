@@ -10,7 +10,7 @@ use crate::table_cuts::TableReady;
 use crate::{jobs, App, AssetWork, Error, Withheld};
 use aoto_core::{whole_beats, Command, SceneRef, TrackRef};
 use aoto_file::assets::{Located, Placed};
-use aoto_file::LeftFile;
+use aoto_file::{AssetError, FileError, LeftFile};
 use aoto_ipc::{AssetReport, View};
 use std::sync::Arc;
 
@@ -202,7 +202,10 @@ impl App {
                 let folder = self.asset_folder()?;
                 let (document, recovery) = (&self.document, &self.recovery);
                 let references = || references(document, recovery, &self.saves);
-                let held = &mut *self.kept()?.held();
+                let busy = "its folder is being looked at right now: try again in a moment";
+                let held = self.kept()?.held_now();
+                let mut held = held.ok_or_else(|| FileError::from(AssetError::not_purged(busy)))?;
+                let held = &mut *held;
                 let done = match document.path() {
                     Some(path) => {
                         aoto_file::purge_assets(survey, COMMIT_WAIT, path, held, references)?
