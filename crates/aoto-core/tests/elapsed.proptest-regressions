@@ -1,0 +1,11 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 49b3d689837d488eadafbaf49bb5a29838d0ca4915ad8db7e7b433414d535e13 # shrinks to bpm = 651.7966195361912, hz = 96000, places = { 1, }, since = 256517896, now = 234259, turn = None
+cc 64a8c0a7607f38dfcd045c7332f29664fbf4ffb6221c2f13a9885880ba9cfb2e # shrinks to bpm = 726.333684475019, hz = 192000, places = { 1, }, since = 80851387, now = 2435213, turn = Some( ( 2896624, 233042848, ), )
+cc 6ab3aa24822d6ad708caeac1bdce1f503ed514de780a1f9d200cce0a08609c12 # shrinks to bpm = 879.7771561883035, hz = 48000, places = { 1, }, since = 174037516, now = 58875, turn = None
+cc 46e0b70a47deacdfe9c07e699625428e7902cc8b18bc3384271c2dc8eee62786 # shrinks to bpm = 643.1357018779437, hz = 44100, places = { 1, }, since = 47414756, now = 20159, turn = None
+cc 0fab3d5a65ed94ae2caa6d7137966299cdd9bddbe4040e1066a4a5024922d53f # shrinks to bpm = 483.287010027921, hz = 48000, places = { 1, }, since = 47667950, now = 29355, turn = None
