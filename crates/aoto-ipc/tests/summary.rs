@@ -272,7 +272,7 @@ fn the_points_of_a_line_stay_out_of_the_summary_even_under_an_lfo() {
     );
     let told = shown(session.project(), None)["tracks"][0]["clips"][0]["envelopes"].clone();
     let lines = told.as_array().expect("lines");
-    assert!(!lines.is_empty());
+    assert_eq!(lines.len(), 2);
     for line in lines {
         let keys: Vec<&String> = line.as_object().expect("a line").keys().collect();
         assert_eq!(keys, ["sounds", "target"]);
