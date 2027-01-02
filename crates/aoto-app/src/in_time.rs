@@ -165,7 +165,7 @@ fn in_time(
     let listener = gather.to;
     let heard = |block: &[f32]| {
         // 計算しているあいだも、答えないディスクとは見なさせない。
-        pulse.rest();
+        pulse.work();
         if !pulse.is_cancelled() && listener.hear(block.as_chunks::<2>().0) {
             Ok(())
         } else {
