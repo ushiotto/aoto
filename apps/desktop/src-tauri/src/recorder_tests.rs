@@ -135,7 +135,7 @@ impl Studio {
         let path = self.dir.join("s");
         let server = aoto_ipc::serve(&path, {
             let state = Arc::clone(&state);
-            move |request: Request| super::answers::reply_to_cli(&state, &request, |_| {}).0
+            move |request: Request| super::answers::reply_to_cli(&state, &request, drop, |_| {})
         })
         .expect("serve");
         let response = aoto_ipc::call(&path, request).expect("an answer");

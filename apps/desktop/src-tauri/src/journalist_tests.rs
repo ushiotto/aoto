@@ -7,7 +7,7 @@ use aoto_app::Writing;
 use aoto_core::{Command, Session};
 use aoto_ipc::{Protection, Request};
 
-use super::answers::handle;
+use super::answers::{handle, reply_to_cli};
 use super::audio_devices::mock::Mock;
 use super::preferences::Preferences;
 use super::{jobs, AppState, Controller};
@@ -80,5 +80,28 @@ fn after_a_writing_is_lost_the_next_edit_begins_the_journal_again() {
         state.journal_through(next().expect("begun again"));
         let view = edit.join().expect("join").expect("the edit");
         assert_eq!(view.protection, Protection::Protected);
+    });
+}
+
+/// 画面に先に知らせる編集も、落ちても戻ると決まるまでは、知らせない。
+#[test]
+fn the_window_does_not_hear_of_an_edit_before_its_journal_is_safe() {
+    let (state, writings, _dir) = state("told");
+    let (told, heard) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let edit = scope.spawn(|| {
+            let tell = |view: aoto_ipc::Numbered| told.send(view).expect("heard");
+            drop(reply_to_cli(&state, &tempo(90.0), tell, |_| {}));
+        });
+        let writing = writings
+            .recv_timeout(Duration::from_secs(10))
+            .expect("begun");
+        let early = heard.recv_timeout(Duration::from_millis(500));
+        assert!(early.is_err(), "told before the journal was written");
+        state.journal_through(writing);
+        edit.join().expect("join");
+        let view = heard.try_recv().expect("told");
+        assert_eq!(view.protection, Protection::Protected);
+        assert!(heard.try_recv().is_err(), "told once");
     });
 }
