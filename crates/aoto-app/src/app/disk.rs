@@ -153,9 +153,12 @@ impl App {
         ready: Option<(Target, Ready<jobs::Disk>)>,
         mut left: Vec<LeftFile>,
     ) -> Result<Option<LeftBehind>, Error> {
-        // 書くのは、アプリ本体では、いつも別のスレッド ([`crate::saves`])。
-        let files = self.files.here().cloned();
-        let files = files.ok_or_else(|| Error::NoWorker("no thread saves files".to_owned()))?;
+        // 書くスレッドがあれば、いつもそちらが書く ([`crate::saves`])。なければ、ほかの仕事と同じく、ここで済ませる。
+        let files = if self.saves.has_thread() {
+            self.files.here().cloned().ok_or(Error::Overtaken)?
+        } else {
+            self.files.lent()
+        };
         let shown = self.asset_folder(&files).ok();
         let shown = shown.map_or_else(PathBuf::new, |folder| folder.path());
         let unsaved = self.document.path().is_none();

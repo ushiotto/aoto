@@ -166,9 +166,11 @@ impl App {
             _ => None,
         };
         let done = match asked {
-            // 読んでおいたものがなければ、ここで読む。
+            // 読んでおいたものがなければ、ここで読む。錠を持つアプリ本体では読まず、要る依頼は断る ([`Error::Overtaken`])。
             Asked::Request(request) => {
-                let fetched = self.ahead(request).map(Ahead::read);
+                let here = self.files.here().is_some();
+                let ahead = here.then(|| self.ahead(request)).flatten();
+                let fetched = ahead.map(Ahead::read);
                 self.request(request, None, fetched)
             }
             Asked::Fetched(request, fetched) => self.request(request, None, Some(*fetched)),

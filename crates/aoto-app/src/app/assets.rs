@@ -77,7 +77,7 @@ impl App {
         self.reopen_assets();
     }
 
-    /// いまの文書の音声ファイルのフォルダを、ここで開き直して押さえる。錠の中なので、ディスクに触る仕事の確定でだけ。
+    /// いまの文書の音声ファイルのフォルダを、開き直して押さえる。アプリ本体では、錠を放してから。
     pub(crate) fn hold_assets_anew(&mut self) {
         self.hold_assets();
         self.reopen_assets();
