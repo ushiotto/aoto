@@ -84,6 +84,10 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
             laps: *laps,
         }),
         Error::NoRoomForNotes => Some(AppReason::NoRoomForNotes),
+        Error::JobRunning { kind, places, .. } => Some(AppReason::JobRunning {
+            kind: *kind,
+            places: places.iter().map(|path| shown(path)).collect(),
+        }),
         Error::Cancelled { why } => stopped(*why),
         Error::Job(error) => of(error),
         // ほかの形で届く。
@@ -93,7 +97,6 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
         | Error::StaleDocument { .. }
         | Error::UnsavedChanges
         | Error::Quitting
-        | Error::JobRunning { .. }
         | Error::ScanRunning { .. }
         | Error::ExportRunning { .. }
         | Error::ManySearches

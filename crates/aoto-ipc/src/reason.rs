@@ -8,7 +8,7 @@
 use aoto_core::ClipParam;
 use serde::{Deserialize, Serialize};
 
-use crate::{AudioRefusalReason, KeyFault, KeyFixed, KeyHolder, SampleStatus};
+use crate::{AudioRefusalReason, JobKind, KeyFault, KeyFixed, KeyHolder, SampleStatus};
 
 /// ディスクが断った理由。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -109,6 +109,11 @@ pub enum AppReason {
     /// 同じ場所への前の保存が、まだ済んでいない。
     SaveRunning {
         path: String,
+    },
+    /// 仕事は 1 度に 1 つで、`kind` が、`places` を読み書きしている。種類は [`crate::Failure::JobRunning`]。
+    JobRunning {
+        kind: JobKind,
+        places: Vec<String>,
     },
     /// 返ってこない保存が、`count` 個残っている。
     SavesStuck {

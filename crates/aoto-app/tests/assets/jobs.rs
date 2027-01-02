@@ -965,10 +965,20 @@ fn one_job_runs_at_a_time_and_only_the_named_one_is_cancelled() {
     ] {
         let error = scene.app.execute(&request).map(drop).expect_err("refused");
         assert!(
-            matches!(error, Error::JobRunning { job } if job == id),
+            matches!(error, Error::JobRunning { job, .. } if job == id),
             "{request:?}: {error}"
         );
-        assert_eq!(aoto_app::refusal(&error).kind, FailureKind::JobRunning);
+        let refusal = aoto_app::refusal(&error);
+        assert_eq!(refusal.kind, FailureKind::JobRunning);
+        // 何が、どのドライブで進んでいるか。
+        let song = scene.app.view().path.expect("saved");
+        assert!(refusal.message.contains(&song), "{error}");
+        let why = refusal.app.expect("a reason");
+        assert!(
+            matches!(&*why, aoto_ipc::AppReason::JobRunning { places, .. }
+                if places.contains(&song)),
+            "{why:?}"
+        );
     }
     assert!(scene.works.try_recv().is_err());
     let other = Request::JobCancel {
