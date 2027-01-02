@@ -118,17 +118,26 @@ const answeredTo = (action: Action, show: Show): Show => {
   };
 };
 
+/** つまみの値を決めるときの元: 答えが届いて、まだ描かれていない自分の値の続き。`kept` なら、描かれているもの。 */
+const latestOf = (hand: Hand, view: View, kept: boolean) =>
+  withHand(hand, (kept ? null : hand.seen?.project) ?? view.project);
+
+/** 書き換え `edit` を、送る直前の中身 `base` から作り直した依頼。もう未確定でなければ null。 */
+function valueNow(hand: Hand, edit: Send["edit"], view: View, base: View, key: string) {
+  const latest = commandsNow(hand, edit, base.project);
+  return latest && checkedRequest(latest, view, base, key);
+}
+
+/** やめたドラッグのつまみを、線に返す依頼。値を戻したあとに送る (まとめては送れない: 線に返すのは、編集ではない)。 */
+const givingBack = (send: Send | null): readonly Build[] =>
+  (send?.back ?? []).map((command) => (base) => checkedRequest([command], base, base));
+
 export function createEditor({ outbox, after, now, changed, heardIn = () => () => null }: Wiring): Editor {
   let hand = EMPTY_HAND;
   let gesture: Gesture | null = null;
   const touches = createTouches(after);
   /** 最後につまみを動かしたときの、画面と、結果の見せ先。 */
   let last: { view: View; show: Show } | null = null;
-
-  const underIn =
-    (view: View): Under =>
-    (owner, param) =>
-      moving?.under(view, owner, param) ?? null;
 
   const apply = (event: HandEvent, view?: View): Send | null => {
     const { hand: next, send } = step(hand, event, view && heardIn(view));
@@ -149,10 +158,7 @@ export function createEditor({ outbox, after, now, changed, heardIn = () => () =
     const key = gesture?.key ?? "";
     touches.moved(key, now(), send);
     last = { view, show };
-    const build = (base: View) => {
-      const latest = commandsNow(hand, edit, base.project);
-      return touches.told(latest && checkedRequest(latest, view, base, key), base, key);
-    };
+    const build = (base: View) => touches.told(valueNow(hand, edit, view, base, key), base, key);
     const delivery = await outbox.replace(view, { same: key, touches: edit.touches }, build, kept);
     touches.settled(key);
     apply({ kind: "delivered", edit: edit.id, delivery });
@@ -180,12 +186,9 @@ export function createEditor({ outbox, after, now, changed, heardIn = () => () =
     return delivery;
   };
 
-  /** つまみの値を決めるときの元: 答えが届いて、まだ描かれていない自分の値の続き。`kept` なら、描かれているもの。 */
-  const latestOf = (view: View, kept: boolean) => withHand(hand, (kept ? null : hand.seen?.project) ?? view.project);
-
   /** つまみの値を決める操作。見ていた音がもう無ければ送らず、することが無ければ (端)、何も言わない。 */
   const decide = (view: View, action: KnobAction, show: Show, kept: boolean) => {
-    const { otherwise, setting } = settled(action, withHeard(hand, latestOf(view, kept), action, heardIn(view)));
+    const { otherwise, setting } = settled(action, withHeard(hand, latestOf(hand, view, kept), action, heardIn(view)));
     const send = setting && apply({ kind: "set", ...setting });
     if (send === null) void operate(view, () => otherwise, show, kept);
     else void post(view, send, show, kept);
@@ -198,7 +201,7 @@ export function createEditor({ outbox, after, now, changed, heardIn = () => () =
         return;
       }
       // つまみの値なら、送るのは、その絶対値。
-      const latest = latestOf(view, kept);
+      const latest = latestOf(hand, view, kept);
       const setting = settingIn(commandsOf(action, latest), latest);
       if (setting !== null) {
         void post(view, apply({ kind: "set", ...setting }), show, kept);
@@ -237,7 +240,7 @@ export function createEditor({ outbox, after, now, changed, heardIn = () => () =
     turn(view, event, show) {
       const send = apply(event, view);
       void post(view, send, show);
-      for (const command of send?.back ?? []) void operate(view, (base) => checkedRequest([command], base, base), show);
+      for (const build of givingBack(send)) void operate(view, build, show);
       tellLetGo();
     },
     ...listening(hear, () => gesture?.key),
