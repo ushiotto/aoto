@@ -1,7 +1,8 @@
 // 仕事 (音声ファイルを持っていく保存など、アプリが別のスレッドで進める長い準備)。その結果を待つところと、下の帯に出す文。
 // React にも Tauri にも時計にも依存しない。
+import { JOB_NAMES } from "./jobNames";
 import type { Refused } from "./refusals/command";
-import type { Job, JobEnd, JobId, JobKind, Request, Saving, View } from "../types";
+import type { Job, JobEnd, JobId, Request, Saving, View } from "../types";
 import { fileName } from "./cli";
 import type { After } from "./closeWait";
 import type { Delivery } from "./outbox";
@@ -114,34 +115,9 @@ export function createJobs({ execute, after }: JobDeps): Jobs {
   };
 }
 
-const NAMES: Readonly<Record<JobKind, string>> = {
-  import: "音声ファイルの取り込み",
-  locate: "音声ファイルの差し替え",
-  collect: "音声ファイルの収集",
-  verify: "音声ファイルの確認",
-  unused: "使われていない音声ファイルの確認",
-  purge: "使われていない音声ファイルの隔離",
-  restore: "隔離した音声ファイルの復元",
-  save: "音声ファイルごとの保存",
-  recover: "作業の取り戻し",
-  take: "録音したテイクの取り込み",
-  takes: "録音したテイクの一覧",
-  library: "ライブラリの読み書き",
-  preset: "プリセットの読み込み",
-  sounds: "音の索引の読み込み",
-  scan: "音のフォルダの確認",
-  outline: "音の波形の読み込み",
-  tempo: "音のテンポの推定",
-  export: "音の書き出し",
-  bounce: "トラックのバウンス",
-  table_cut: "音から切る表の作成",
-  table_ask: "音の切るところの確認",
-  midi: "MIDI ファイルの読み書き",
-};
-
 const MIB = 1024 * 1024;
 
-export const jobName = ({ kind }: Job): string => NAMES[kind];
+export const jobName = ({ kind }: Job): string => JOB_NAMES[kind];
 
 /** 長びいている保存の文。 */
 export const savingText = ({ path }: Saving): string => `${fileName(path)} に、まだ書いています…`;
@@ -152,7 +128,7 @@ export const savingHelp = ({ path }: Saving): string =>
 
 /** 進み具合の文 (`音声ファイルの取り込み 42% (430 / 1024 MiB)`)。合計が分からないあいだは、数を出さない。 */
 export function jobText({ kind, state, done_bytes: done, total_bytes: total }: Job): string {
-  const name = NAMES[kind];
+  const name = JOB_NAMES[kind];
   if (state === "cancelling") return `${name}をやめています…`;
   if (total === undefined || total === 0) return `${name}…`;
   const [read, all] = [done, total].map((bytes) => String(Math.floor(bytes / MIB)));

@@ -16,7 +16,7 @@ use aoto_file::library::LibraryError;
 use aoto_file::sounds::SoundError;
 use aoto_file::takes::TakeError;
 use aoto_file::{FileError, Unloaded};
-use aoto_ipc::{AudioRefusal, DiskRefusal, DocumentId, FileIdentity, JobId};
+use aoto_ipc::{AudioRefusal, DiskRefusal, DocumentId, FileIdentity, JobId, JobKind};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -103,10 +103,16 @@ pub enum Error {
     Quitting,
     /// 別の仕事が進んでいるので、始めなかった。何も変えていない。
     #[error(
-        "aoto is already working on the audio files (job {job}), and does one such job at a time. Nothing was started. \
-         Wait for it, or cancel it (`aoto --live job-cancel`)"
+        "aoto is already at a job ({}, job {job}){}, and does one such job at a time. Nothing was started. Editing, \
+         playing and saving in place go on. Wait for the job, or cancel it (`aoto --live job-cancel`)",
+        kind.name(), on_drives(places)
     )]
-    JobRunning { job: JobId },
+    JobRunning {
+        job: JobId,
+        kind: JobKind,
+        /// 仕事が読み書きするところ。終わらないのなら、そのドライブが答えないのかもしれない。
+        places: Vec<PathBuf>,
+    },
     /// 仕事をやめた。参照も書きかけも残っていない。
     #[error("the job was stopped before it changed anything: {why}")]
     Cancelled { why: Stopped },
@@ -385,4 +391,16 @@ fn laps_known(laps: u32) -> String {
         1 => "it has only one".to_owned(),
         _ => format!("they are numbered 1 to {laps}"),
     }
+}
+
+/// 仕事が、どこのドライブを待っているかもしれないか。なければ、何も言わない。
+fn on_drives(places: &[PathBuf]) -> String {
+    let named: Vec<_> = places.iter().map(|at| at.display().to_string()).collect();
+    if named.is_empty() {
+        return String::new();
+    }
+    format!(
+        ", which may be waiting for the drive of {}",
+        named.join(" or ")
+    )
 }
