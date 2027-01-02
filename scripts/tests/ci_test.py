@@ -1168,6 +1168,49 @@ echo table > "$TS_RS_EXPORT_DIR/TABLE.ts"
             done = self.generate(home, 'echo half > "$TS_RS_EXPORT_DIR/Same.ts"\nexit 1\n')
             self.assertNotEqual(done.returncode, 0)
             self.assertEqual([path.read_text() for path in bindings.iterdir()], ["old\n"])
+            # 同時に動かすものの、どれか 1 つだけが落ちても。
+            for one in ("--lib", "--test engine_tables", "--bin aoto"):
+                done = self.generate(home, f"""
+echo half > "$TS_RS_EXPORT_DIR/Same.ts"
+case "$*" in (*--no-run*) ;; (*"{one}"*export_bindings) exit 1 ;; esac
+""")
+                self.assertNotEqual(done.returncode, 0, one)
+                self.assertEqual([path.read_text() for path in bindings.iterdir()], ["old\n"], one)
+                self.assertEqual(list(Path(home, "target").iterdir()), [], "作りかけを残さない")
+
+    def test_every_export_is_in_a_test_that_the_script_runs(self):
+        found = []
+        for path in sorted([*ROOT.glob("crates/**/*.rs"), *ROOT.glob("apps/desktop/src-tauri/**/*.rs")]):
+            inside = path.relative_to(ROOT)
+            if "target" not in inside.parts and re.search(r"\bts\([^()]*\bexport\b|\bfn export_bindings", path.read_text(encoding="utf-8")):
+                found.append(str(inside))
+        self.assertGreater(len(found), 50)
+        self.assertEqual(
+            self.unreached(found), [],
+            "scripts/gen-types.sh が動かさないところに、書き出すものがあります。そのままでは、生成されません。types か tables に、"
+            "クレートと実行ファイルの名前を足してください",
+        )
+        for wrong in ("crates/aoto-core/tests/own.rs", "crates/aoto-engine/src/own.rs", "crates/aoto-harness/src/lib.rs",
+                      "crates/aoto-cli/tests/protocol.rs", "crates/aoto-ipc/tests/own/main.rs", "apps/desktop/src-tauri/src/own.rs"):
+            self.assertEqual(self.unreached([wrong]), [wrong])
+
+    def unreached(self, files):
+        script = re.sub(r"(?m)^\s*#.*$", "", (ROOT / "scripts/gen-types.sh").read_text(encoding="utf-8"))
+        # 関数ごとに、その中身と、書き出すときの呼び方。
+        calls = [
+            f"{body} {told} "
+            for name, body in re.findall(r"(?m)^(\w+)\(\) \{ cargo test (.*) \"\$@\"; \}$", script)
+            for told in re.findall(rf"(?m)^{name} (.*)export_bindings", script)
+        ]
+
+        def reached(file):
+            home, kind, name = re.fullmatch(r"(?:crates|apps/desktop)/([^/]+)/(src|tests)/([^/]+).*", file).groups()
+            binary = f"--test {name[:-3] if name.endswith('.rs') else name} "
+            if kind == "src":
+                binary = "--bin aoto " if home == "aoto-cli" else "--lib "
+            return any(f"-p {home} " in call and binary in call for call in calls)
+
+        return [file for file in files if not reached(file)]
 
 
 class ReleaseTests(unittest.TestCase):

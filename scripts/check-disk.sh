@@ -19,7 +19,7 @@ free=$(df -Pk . | awk 'NR == 2 { print int($4 / 1000000) }')
 
 used=0
 [ ! -d "$target" ] || used=$(du -sk "$target" | awk '{ print int($1 / 1000000) }')
-how="cargo clean --profile fast (最適化つきのビルドだけ。大きいのは、たいていこれ)、--profile dev (最適化なしだけ)、cargo clean (全部)。どれも、この作業場所の target/ だけを消し、次のビルドは初めからになる"
+how="まず scripts/trim-target.py --remove (古いビルドだけ。付けなければ、どれだけ空くかを言うだけ)。足りなければ cargo clean --profile fast (最適化つきのビルドだけ。大きいのは、たいていこれ)、--profile dev (最適化なしだけ)、cargo clean (全部)。どれも、この作業場所の target/ だけを消し、次のビルドは初めからになる"
 if [ "$free" -lt "$NEEDED" ]; then
   echo "error: ディスクの空きが $free GB しかありません ($NEEDED GB は要ります)。ビルドの途中でいっぱいになると、別の理由に見える落ち方をします。" >&2
   echo "       この作業場所の $target は $used GB です。空けるには: ${how}。" >&2
