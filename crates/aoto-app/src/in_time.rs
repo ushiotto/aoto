@@ -175,8 +175,12 @@ fn in_time(
     Ok(render_blocks(project, &runtime, rate.hz(), frames, export, heard).is_ok())
 }
 
+/// 弱起の長さの上限 (拍)。1 小節がこれより長くても、ここまで。音声スレッドは、待っているあいだ、この長さだけ先の曲を調べる: 64/1 の 1 小節 (256 拍) を
+/// 短いループで折り返すと、64 フレームのブロックの 27 % を使った。拍子によらない天井にする。
+const MOST_PICKUP: f64 = 32.0;
+
 /// 音の頭から、はじめの拍までの長さ (拍)。頭から鳴らすなら `None`: 拍が分からないか、ゆれているか、鳴らすのに使うテンポ `from` と合わないか、
-/// 1 小節 (`bar`) より後。
+/// 1 小節 (`bar`) か [`MOST_PICKUP`] より後。
 fn first_beat(found: &TempoEstimate, from: Bpm, rate: u32, bar: Beats) -> Option<f64> {
     let TempoEstimate::Known {
         bpm,
@@ -189,7 +193,8 @@ fn first_beat(found: &TempoEstimate, from: Bpm, rate: u32, bar: Beats) -> Option
     };
     #[expect(clippy::cast_precision_loss, reason = "音の長さには上限がある")]
     let beats = *first as f64 / f64::from(rate) * from.get() / 60.0;
-    (TempoMatch::of(from, *bpm) == TempoMatch::Same && beats <= bar.to_f64()).then_some(beats)
+    (TempoMatch::of(from, *bpm) == TempoMatch::Same && beats <= bar.to_f64().min(MOST_PICKUP))
+        .then_some(beats)
 }
 
 /// テンポ `song` での `beats` 拍の長さ (いちばん近いフレーム)。

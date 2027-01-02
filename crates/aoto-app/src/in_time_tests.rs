@@ -393,3 +393,18 @@ fn the_first_beat_of_an_unsteady_sound_is_not_used() {
     assert_eq!(first_beat(&found(true), bpm(150.0), RATE, bar), Some(1.0));
     assert_eq!(first_beat(&found(false), bpm(150.0), RATE, bar), None);
 }
+
+/// 弱起は、小節がどれだけ長くても、32 拍まで。
+#[test]
+fn a_pickup_is_never_longer_than_32_beats() {
+    let bar = Beats::from_f64(256.0).expect("a bar");
+    let found = |beats: u64| TempoEstimate::Known {
+        bpm: bpm(150.0),
+        half: bpm(75.0),
+        double: bpm(300.0),
+        first_frame: Some(beats * 19_200),
+        steady: true,
+    };
+    let beats = |beats| first_beat(&found(beats), bpm(150.0), RATE, bar);
+    assert_eq!((beats(32), beats(33)), (Some(32.0), None));
+}
