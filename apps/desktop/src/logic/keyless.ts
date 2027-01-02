@@ -61,7 +61,7 @@ export const KEYLESS = [
     "device_move",
     "デバイスを並べ替える (つまみをドラッグ)",
     ["device_move"],
-    "デバイスの中へ Tab で移り、⌘↑ / ⌘↓ (ラックの境を越えるなら ⇧⌘↑ / ⇧⌘↓)",
+    "デバイスの中へ Tab で移り、{device_shift_up} / {device_shift_down} (ラックの境を越えるなら {device_cross_up} / {device_cross_down})",
   ),
   pointer("device_remove", "デバイスをチェーンから消す", ["device_remove"], TAB_THEN_ENTER),
   pointer("device_bypass", "デバイスをバイパスする・戻す", ["device_set_bypass"], TAB_THEN_ENTER),
@@ -127,7 +127,7 @@ export const KEYLESS = [
     "clip_drag",
     "クリップを空のスロットへドラッグして移す (⌥ を押したまま離すと、写す)",
     ["clip_move", "clip_copy"],
-    "クリップを矢印で選んで {clip_cut} か {clip_lift}、行き先を矢印で選んで {clip_paste}",
+    "クリップを {slot_select_left} {slot_select_right} {slot_select_up} {slot_select_down} で選んで {clip_cut} か {clip_lift}、行き先を同じに選んで {clip_paste}",
   ),
   ...NOTE_POINTERS,
   // ---- Command ではない依頼を送るボタン ----

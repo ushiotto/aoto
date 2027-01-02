@@ -20,7 +20,7 @@ interface Props {
 /** ピアノロールのノート 1 つ。 */
 export function NoteButton({ note, clipBeats, lowest, chosen, moving, noteDrag, hand }: Props) {
   const { shortcutOf } = useKeyNames();
-  const keys = `${shortcutOf("note_nudge")} で動かす、${shortcutOf("note_delete")} で消す`;
+  const keys = `${shortcutOf("note_nudge_left", "note_nudge_right", "note_nudge_up", "note_nudge_down")} で動かす、${shortcutOf("note_delete")} で消す`;
   const { begin, handlers, remove } = noteDrag;
   return (
     <OpButton

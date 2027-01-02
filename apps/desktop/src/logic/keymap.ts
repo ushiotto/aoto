@@ -6,14 +6,13 @@
 //
 // Space (再生・停止) は、切り替えの Command 1 つを出す。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
 // 押したときに同じ向きを 2 度送る。キーを決める場所は、ここだけ。
-import { moveSelection } from "./keyActions";
-import { crossBorder, KNOB_COMMANDS, nudgeDevice, nudgeParam, resetFocused } from "./chainKeys";
-import { CLIP_KEYS } from "./keymapClips";
+import { CHAIN_KEYS } from "./keymapChain";
+import { CLIP_KEYS, SLOT_KEYS } from "./keymapClips";
 import { KEYLESS } from "./keyless";
 import { NOTE_KEYS } from "./keymapNotes";
 import { KEY_CHANGES, PART_KEYS, PLACE_KEYS, SCENE_KEYS, SCENES, SONG_KEYS, SONGS, TRACK_KEYS } from "./keymapParts";
 import { local } from "./localOps";
-import { ARROWS, cmd, DELETE, FINE_ARROWS, file, key, shiftCmd, type Operation } from "./keyPress";
+import { cmd, file, key, shiftCmd, type Operation } from "./keyPress";
 import { REDO, UNDO } from "./trackCommands";
 import { TOGGLE } from "./transport";
 
@@ -61,60 +60,14 @@ const TABLE = [
     produces: { kind: "actions", commands: ["transport_toggle"], build: () => [TOGGLE] },
   },
   ...CLIP_KEYS,
-  {
-    id: "slot_select",
-    label: "選ぶスロットを隣へ動かす",
-    chords: ARROWS,
-    areas: ["grid"],
-    repeat: true,
-    produces: { kind: "ui", reason: "選択は画面だけの状態 (CLI は、対象を番号か ID で直に指す)", build: moveSelection },
-  },
+  ...SLOT_KEYS,
   ...TRACK_KEYS,
   ...SCENE_KEYS,
   ...SONG_KEYS,
   ...PLACE_KEYS,
   ...NOTE_KEYS,
   ...PART_KEYS,
-  {
-    id: "param_step",
-    label: "フォーカスのあるつまみを 1 刻み動かす (EQ のハンドルは、←→ 周波数、↑↓ ゲイン)",
-    chords: ARROWS,
-    areas: ["chain", "clip"],
-    repeat: true,
-    produces: { kind: "actions", commands: KNOB_COMMANDS, build: nudgeParam(false) },
-  },
-  {
-    id: "param_step_fine",
-    label: "フォーカスのあるつまみを細かく動かす",
-    chords: FINE_ARROWS,
-    areas: ["chain", "clip"],
-    repeat: true,
-    produces: { kind: "actions", commands: KNOB_COMMANDS, build: nudgeParam(true) },
-  },
-  {
-    id: "param_reset",
-    label: "フォーカスのあるつまみを既定値に戻す",
-    chords: DELETE,
-    areas: ["chain", "clip"],
-    repeat: false,
-    produces: { kind: "actions", commands: KNOB_COMMANDS, build: resetFocused },
-  },
-  {
-    id: "device_shift",
-    label: "フォーカスのあるデバイスか、見出しにフォーカスのあるラックを、1 つ前・1 つうしろへ動かす",
-    chords: [cmd("ArrowUp"), cmd("ArrowDown")],
-    areas: ["chain"],
-    repeat: true,
-    produces: { kind: "actions", commands: ["device_move", "rack_move"], build: nudgeDevice },
-  },
-  {
-    id: "device_cross",
-    label: "フォーカスのあるデバイスを、ラックのチェーンへ入れる・次のチェーンへ移す・外へ出す",
-    chords: [shiftCmd("ArrowUp"), shiftCmd("ArrowDown")],
-    areas: ["chain"],
-    repeat: true,
-    produces: { kind: "actions", commands: ["device_move"], build: crossBorder },
-  },
+  ...CHAIN_KEYS,
   {
     id: "preferences",
     label: "音声の設定を開く・閉じる",

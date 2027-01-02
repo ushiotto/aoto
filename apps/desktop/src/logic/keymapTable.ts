@@ -1,35 +1,23 @@
 // 音から表を切る欄のキーとボタン (src/logic/keymap.ts の表の一部)。選ぶだけなら、画面だけのもの。切るのは、依頼 1 つ。
-import { key, request, screenOnly, shift, type Operation } from "./keyPress";
+import { request, screenOnly, type Operation, type Produces } from "./keyPress";
+import { turns } from "./keyTurns";
+import type { LocalOp } from "./localOp";
 import { local } from "./localOps";
 
 const HELD = "切るまで、範囲は画面だけのもの (CLI は aoto table-cut の --start と --end で直に言う)";
 const CUT_CLI = "aoto --live table-cut <TRACK> (--asset=<ASSET> | --file=<PATH>) [--dry-run]";
 
+const move = (op: LocalOp): Produces => ({ kind: "ui", reason: HELD, build: local(op) });
+
 export const TABLE_KEYS = [
-  {
-    id: "table_range_step",
-    label: "音から切る範囲の端を動かす (←→ 音の長さの 1/100)",
-    chords: [key("ArrowLeft"), key("ArrowRight")],
-    areas: ["table"],
-    repeat: true,
-    produces: {
-      kind: "ui",
-      reason: HELD,
-      build: (context) => local(context.key === "ArrowRight" ? "move_next" : "move_back")(context),
-    },
-  },
-  {
-    id: "table_range_fine",
-    label: "音から切る範囲の端を細かく動かす (←→ 1/1000)",
-    chords: [shift("ArrowLeft"), shift("ArrowRight")],
-    areas: ["table"],
-    repeat: true,
-    produces: {
-      kind: "ui",
-      reason: HELD,
-      build: (context) => local(context.key === "ArrowRight" ? "fine_next" : "fine_back")(context),
-    },
-  },
+  ...turns("table_range_step", { areas: ["table"] }, [
+    { way: "left", label: "音から切る範囲の端を、音の長さの 1/100 だけ前へ動かす", produces: move("move_back") },
+    { way: "right", label: "音から切る範囲の端を、音の長さの 1/100 だけうしろへ動かす", produces: move("move_next") },
+  ]),
+  ...turns("table_range_fine", { areas: ["table"], held: { shift: true } }, [
+    { way: "left", label: "音から切る範囲の端を、細かく (1/1000) 前へ動かす", produces: move("fine_back") },
+    { way: "right", label: "音から切る範囲の端を、細かく (1/1000) うしろへ動かす", produces: move("fine_next") },
+  ]),
 ] as const satisfies readonly Operation[];
 
 /** キーの無いもの。 */

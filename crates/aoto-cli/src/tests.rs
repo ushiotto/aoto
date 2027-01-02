@@ -2,6 +2,7 @@
 
 mod files;
 mod help;
+mod keys;
 mod lines;
 mod live;
 mod render;

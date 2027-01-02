@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import type { ChainDragging } from "../hooks/useChainDrag";
+import { useKeyNames } from "../hooks/useKeys";
 import type { Removal } from "../hooks/useRemoval";
 import type { Action } from "../logic/action";
 import { isSource, KIND_NAMES, toggleBypass } from "../logic/devices";
@@ -29,6 +30,7 @@ interface Props {
 /** デバイスの見出し: 並べ替えのつまみ、開くボタン、バイパス、消すボタン (その場で確かめる)。音源は、開くだけ。 */
 export function DeviceHead(props: Props) {
   const { device, prefix, number, open, withRack, dragging, run, onOpen, onPresets, removal, children } = props;
+  const { shortcutOf } = useKeyNames();
   if (removal.asking === device.id) {
     return (
       <HeadConfirm
@@ -52,7 +54,7 @@ export function DeviceHead(props: Props) {
           operation="device_move"
           className="device-grip"
           aria-label={`${prefix} を並べ替える`}
-          title="ドラッグで並べ替える (デバイスの中で ⌘↑ / ⌘↓ でも動く。ラックへの出し入れは ⇧⌘↑ / ⇧⌘↓)"
+          title={`ドラッグで並べ替える (デバイスの中で ${shortcutOf("device_shift_up", "device_shift_down")} でも動く。ラックへの出し入れは ${shortcutOf("device_cross_up", "device_cross_down")})`}
           onPointerDown={(e) => {
             dragging.begin(e, device);
           }}

@@ -1,17 +1,7 @@
 // ワープのマーカーの帯のキー (src/logic/keymap.ts の表の一部)。帯はフォーカスを 1 つだけ持ち、どれを選んでいるかは、その帯が言う。
 import type { Action } from "./action";
-import {
-  cmd,
-  DELETE,
-  key,
-  option,
-  shift,
-  pointer,
-  request,
-  TAB_THEN_ENTER,
-  type Context,
-  type Operation,
-} from "./keyPress";
+import { cmd, DELETE, pointer, request, TAB_THEN_ENTER, type Operation, type Produces } from "./keyPress";
+import { turns } from "./keyTurns";
 import { WAVE_KEYS } from "./keymapWave";
 import { local } from "./localOps";
 import type { Direction } from "./trackCommands";
@@ -21,46 +11,32 @@ const PICK = "選んでいるマーカーは、画面だけの状態 (CLI は、
 /** ワープの帯にある部品への行き方。 */
 const IN_WARP = `オーディオクリップを選び、下の欄の「ワープ」の段で、${TAB_THEN_ENTER}`;
 
-/** 選んだマーカーを、左右の矢印で動かす。続けて押せば、Undo の 1 段にまとまる。 */
-const nudge =
-  (step: (seen: SeenMarker, direction: Direction) => Action) =>
-  ({ key: pressed, focus: { marker } }: Context): readonly Action[] =>
-    marker ? [step(marker, pressed === "ArrowRight" ? 1 : -1)] : [];
+const MARKER = "選んだワープのマーカーを、音の中で";
+type Step = (seen: SeenMarker, direction: Direction) => Action;
+const coarse: Step = (seen, direction) => stepMarker(seen, direction, false);
+const fine: Step = (seen, direction) => stepMarker(seen, direction, true);
+
+/** 選んだマーカーを動かす。続けて押せば、Undo の 1 段にまとまる。 */
+const nudge = (direction: Direction, step: Step): Produces => ({
+  kind: "actions",
+  commands: ["warp_marker_move"],
+  build: ({ focus: { marker } }) => (marker ? [step(marker, direction)] : []),
+});
 
 export const WARP_KEYS = [
   ...WAVE_KEYS,
-  {
-    id: "warp_marker_step",
-    label: "選んだワープのマーカーを、音の中で動かす (←→ 10 ms。拍は変わらない)",
-    chords: [key("ArrowLeft"), key("ArrowRight")],
-    areas: ["warp"],
-    repeat: true,
-    produces: {
-      kind: "actions",
-      commands: ["warp_marker_move"],
-      build: nudge((seen, direction) => stepMarker(seen, direction, false)),
-    },
-  },
-  {
-    id: "warp_marker_step_fine",
-    label: "選んだワープのマーカーを、音の中で細かく動かす (←→ 1 ms)",
-    chords: [shift("ArrowLeft"), shift("ArrowRight")],
-    areas: ["warp"],
-    repeat: true,
-    produces: {
-      kind: "actions",
-      commands: ["warp_marker_move"],
-      build: nudge((seen, direction) => stepMarker(seen, direction, true)),
-    },
-  },
-  {
-    id: "warp_marker_hop",
-    label: "選んだワープのマーカーを、前・次の打音の頭へ動かす",
-    chords: [option("ArrowLeft"), option("ArrowRight")],
-    areas: ["warp"],
-    repeat: true,
-    produces: { kind: "actions", commands: ["warp_marker_move"], build: nudge(hopMarker) },
-  },
+  ...turns("warp_marker_step", { areas: ["warp"] }, [
+    { way: "left", label: `${MARKER}、10 ms 前へ動かす (拍は変わらない)`, produces: nudge(-1, coarse) },
+    { way: "right", label: `${MARKER}、10 ms うしろへ動かす (拍は変わらない)`, produces: nudge(1, coarse) },
+  ]),
+  ...turns("warp_marker_step_fine", { areas: ["warp"], held: { shift: true } }, [
+    { way: "left", label: `${MARKER}、細かく (1 ms) 前へ動かす`, produces: nudge(-1, fine) },
+    { way: "right", label: `${MARKER}、細かく (1 ms) うしろへ動かす`, produces: nudge(1, fine) },
+  ]),
+  ...turns("warp_marker_hop", { areas: ["warp"], held: { alt: true } }, [
+    { way: "left", label: "選んだワープのマーカーを、前の打音の頭へ動かす", produces: nudge(-1, hopMarker) },
+    { way: "right", label: "選んだワープのマーカーを、次の打音の頭へ動かす", produces: nudge(1, hopMarker) },
+  ]),
   {
     id: "warp_marker_remove",
     label: "選んだワープのマーカーを消す",
@@ -123,7 +99,7 @@ export const WARP = [
     "warp_marker_drag",
     "ワープのマーカーを、音の中で動かす (打音の頭に合う。⌘ で合わせない)",
     ["warp_marker_move"],
-    "マーカーの帯で選び、← →",
+    "マーカーの帯で選び、{warp_marker_step_left} と {warp_marker_step_right}",
   ),
   pointer(
     "warp_marker_beat",

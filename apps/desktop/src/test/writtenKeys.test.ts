@@ -2,15 +2,15 @@
 import { expect, test } from "vitest";
 import { OPERATIONS } from "../logic/keymap";
 import type { Operation } from "../logic/keyPress";
-import { fixedBy } from "../logic/keyRegister";
 import { guiSources } from "./sources";
 
-/** 替えられる操作のキーの、手で書いた形。矢印・Esc・Enter・⇧・⌥ だけのものは、替えられない行かポインターの話。 */
-const BY_HAND = /⌘[A-Z0-9/,]|⌘[←→] |⌥ ?Enter|\bF2\b|Delete で|\(Delete\)/u;
+/** 替えられる操作のキーの、手で書いた形。「矢印で選ぶ」は、選択欄が自分で使うもの。Esc・Enter・⇧・⌥ だけのものは、替えられない行かポインターの話。 */
+const BY_HAND =
+  /[⌘⌥⇧] ?[A-Z0-9/,←→↑↓]|\([←→↑↓]|[←→↑↓] ?[←→↑↓/]|[←→↑↓] (で|と)|⌥ ?Enter|\bF2\b|Delete で|\(Delete\)|矢印で(動|も)|と矢印/u;
 
 const isChord = (line: string) => /\b(key|cmd|shiftCmd|option)\(/u.test(line);
 const handWritten = (line: string) => BY_HAND.test(line) && !isChord(line);
-const isChangeable = (row: Operation) => row.chords.length > 0 && fixedBy(row) === null;
+const isChangeable = (row: Operation) => row.chords.length > 0 && row.fixed === undefined;
 const keysNamedBy = ({ produces }: Operation): string[] =>
   "how" in produces ? Array.from(produces.how.matchAll(/\{(\w+)\}/gu), (match) => match[1] ?? "") : [];
 

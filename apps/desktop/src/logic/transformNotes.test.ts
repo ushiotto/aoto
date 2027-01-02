@@ -25,7 +25,6 @@ const pressed = (how: NoteTransform, focus: Partial<Context["focus"]>) =>
   transformNotes(how)({
     state: { view: view({ project: having(A, B) }), selected: { track: 10, scene: 1 }, lifted: null },
     focus: { area: "roll", field: null, note: null, notes: null, local: [], ...focus },
-    key: "r",
   });
 
 test("the key acts on the choice, or on the focused note, or does nothing", () => {

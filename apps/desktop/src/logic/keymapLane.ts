@@ -2,70 +2,65 @@
 import type { Action } from "./action";
 import { bendPoints } from "./laneBendCommands";
 import { deletePoints, raisePoints, stepPoints } from "./laneCommands";
-import { ARROWS, cmd, DELETE, FINE_ARROWS, option, shiftCmd, type Context, type Operation } from "./keyPress";
+import { cmd, DELETE, shiftCmd, type Context, type Operation, type Produces } from "./keyPress";
+import { turns, type Arrow } from "./keyTurns";
+import type { PickedPoints } from "./lanePicked";
 import { local } from "./localOps";
+import type { Direction } from "./trackCommands";
 
-const nudgePoints =
-  (fine: boolean) =>
-  ({ key, focus: { picked } }: Context): readonly Action[] => {
-    if (!picked) return [];
-    const steps = {
-      ArrowLeft: stepPoints(picked, -1, fine),
-      ArrowRight: stepPoints(picked, 1, fine),
-      ArrowUp: raisePoints(picked, 1, fine),
-      ArrowDown: raisePoints(picked, -1, fine),
-    };
-    return Object.entries(steps).flatMap(([name, step]) => (name === key ? [step] : []));
+const step = (way: Arrow, fine: boolean): Produces => {
+  const moved = (picked: PickedPoints): Action => {
+    switch (way) {
+      case "left":
+        return stepPoints(picked, -1, fine);
+      case "right":
+        return stepPoints(picked, 1, fine);
+      case "up":
+        return raisePoints(picked, 1, fine);
+      case "down":
+        return raisePoints(picked, -1, fine);
+      default:
+        return way satisfies never;
+    }
   };
+  return {
+    kind: "actions",
+    commands: ["envelope_move_point", "envelope_set"],
+    build: ({ focus: { picked } }) => (picked ? [moved(picked)] : []),
+  };
+};
 
-const bendPicked =
-  (fine: boolean) =>
-  ({ key, focus: { picked } }: Context): readonly Action[] =>
-    picked ? [bendPoints(picked, key === "ArrowUp" ? 1 : -1, fine)] : [];
-
-const BENDS = [option("ArrowUp"), option("ArrowDown")];
-const FINE_BENDS = [
-  { key: "ArrowUp", alt: true, shift: true },
-  { key: "ArrowDown", alt: true, shift: true },
-] as const;
+const bend = (direction: Direction, fine: boolean): Produces => ({
+  kind: "actions",
+  commands: ["envelope_set_point", "envelope_set"],
+  build: ({ focus: { picked } }) => (picked ? [bendPoints(picked, direction, fine)] : []),
+});
 
 const removePicked = ({ focus: { picked } }: Context): readonly Action[] => (picked ? [deletePoints(picked)] : []);
 
 const PICK = "選んでいる点は、画面だけの状態 (CLI は、点を番号で直に指す)";
 
 export const LANE_KEYS = [
-  {
-    id: "envelope_step",
-    label: "選んだ点を動かす (←→ 16 分音符、↑↓ つまみの 1 刻み)",
-    chords: ARROWS,
-    areas: ["lane", "line"],
-    repeat: true,
-    produces: { kind: "actions", commands: ["envelope_move_point", "envelope_set"], build: nudgePoints(false) },
-  },
-  {
-    id: "envelope_step_fine",
-    label: "選んだ点を細かく動かす (←→ 1/100 拍)",
-    chords: FINE_ARROWS,
-    areas: ["lane", "line"],
-    repeat: true,
-    produces: { kind: "actions", commands: ["envelope_move_point", "envelope_set"], build: nudgePoints(true) },
-  },
-  {
-    id: "envelope_bend",
-    label: "選んだ点から次の点までの線を、上・下へ 5 % 曲げる",
-    chords: BENDS,
-    areas: ["lane", "line"],
-    repeat: true,
-    produces: { kind: "actions", commands: ["envelope_set_point", "envelope_set"], build: bendPicked(false) },
-  },
-  {
-    id: "envelope_bend_fine",
-    label: "選んだ点から次の点までの線を、細かく曲げる (1 %)",
-    chords: FINE_BENDS,
-    areas: ["lane", "line"],
-    repeat: true,
-    produces: { kind: "actions", commands: ["envelope_set_point", "envelope_set"], build: bendPicked(true) },
-  },
+  ...turns("envelope_step", { areas: ["lane", "line"] }, [
+    { way: "left", label: "選んだ点を、16 分音符だけ前へ動かす", produces: step("left", false) },
+    { way: "right", label: "選んだ点を、16 分音符だけうしろへ動かす", produces: step("right", false) },
+    { way: "up", label: "選んだ点を、つまみの 1 刻みだけ上げる", produces: step("up", false) },
+    { way: "down", label: "選んだ点を、つまみの 1 刻みだけ下げる", produces: step("down", false) },
+  ]),
+  ...turns("envelope_step_fine", { areas: ["lane", "line"], held: { shift: true } }, [
+    { way: "left", label: "選んだ点を、細かく (1/100 拍) 前へ動かす", produces: step("left", true) },
+    { way: "right", label: "選んだ点を、細かく (1/100 拍) うしろへ動かす", produces: step("right", true) },
+    { way: "up", label: "選んだ点を、細かく上げる", produces: step("up", true) },
+    { way: "down", label: "選んだ点を、細かく下げる", produces: step("down", true) },
+  ]),
+  ...turns("envelope_bend", { areas: ["lane", "line"], held: { alt: true } }, [
+    { way: "up", label: "選んだ点から次の点までの線を、上へ 5 % 曲げる", produces: bend(1, false) },
+    { way: "down", label: "選んだ点から次の点までの線を、下へ 5 % 曲げる", produces: bend(-1, false) },
+  ]),
+  ...turns("envelope_bend_fine", { areas: ["lane", "line"], held: { alt: true, shift: true } }, [
+    { way: "up", label: "選んだ点から次の点までの線を、細かく (1 %) 上へ曲げる", produces: bend(1, true) },
+    { way: "down", label: "選んだ点から次の点までの線を、細かく (1 %) 下へ曲げる", produces: bend(-1, true) },
+  ]),
   {
     id: "envelope_remove",
     label: "選んだ点を消す",

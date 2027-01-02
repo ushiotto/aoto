@@ -8,7 +8,7 @@ export const RACKS = [
     "rack_move",
     "ラックを、中のデバイスごと並べ替える (つまみをドラッグ)",
     ["rack_move"],
-    "ラックの見出しへ Tab で移り、⌘↑ / ⌘↓",
+    "ラックの見出しへ Tab で移り、{device_shift_up} / {device_shift_down}",
   ),
   pointer("rack_bypass", "ラックをまるごとバイパスする・戻す", ["rack_set_bypass"], TAB_THEN_ENTER),
   pointer("rack_remove", "ラックを、中のデバイスごと消す", ["rack_remove"], TAB_THEN_ENTER),
