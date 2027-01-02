@@ -166,6 +166,17 @@ impl Pulse {
         self.0.rest();
     }
 
+    /// 読み終えた音を作り直している。読まずに計算しているのを、ディスクが答えないのと取り違えない。
+    pub(crate) fn work(&self) {
+        self.0.answer();
+    }
+
+    /// 休んだ回数 ([`Pulse::rest`])。増えていれば、音をもう入れられないところまで、ためてある。
+    #[must_use]
+    pub fn rests(&self) -> u64 {
+        self.0.rests()
+    }
+
     /// 終わった読み書きと、休んだ回数。増えていれば、読んでいるスレッドは進んでいる。
     #[must_use]
     pub fn answers(&self) -> u64 {
