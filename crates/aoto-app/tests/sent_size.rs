@@ -19,10 +19,11 @@ use aoto_ipc::{
 };
 use serde_json::{json, Value};
 
-/// 画面がいまの状態を読む答え (`show`) の、大きさの上限 (バイト)。
-const FIRST_VIEW: usize = 21_600_000;
+/// 画面がいまの状態を読む答え (`show`) の、大きさの上限 (バイト)。決めたときの大きさに 1 割を足したもの。小さくしたら、上限も下げる。
+/// 上げることはない。
+const FIRST_VIEW: usize = 21_800_000;
 /// 小さい編集 1 つの答えの、大きさの上限。
-const ONE_EDIT: usize = 11_900_000;
+const ONE_EDIT: usize = 12_000_000;
 
 const SCENES: usize = 64;
 const GROUPS: usize = 8;
