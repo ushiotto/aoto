@@ -1852,6 +1852,7 @@ impl Scene {
         for (at_step, (frames, bpm, turn)) in self.steps.iter().enumerate() {
             studio.run(&[tempo(*bpm)]);
             steps.push(out.len());
+            let last = at_step + 1 == self.steps.len();
             // 移った直後は、前の音と混ぜている途中。次の区切りをまたいでも続く。
             let sought = seeks
                 .last()
@@ -1908,6 +1909,10 @@ impl Scene {
                 loop {
                     let n = ((*next - beat) / stride).round();
                     if n >= *frames as f64 {
+                        // 出力のすぐあとに来るものは、1 フレーム早く鳴れば、いちばん終わりに聞こえる。次の区切りは、もう数えない。
+                        if last && n < (*frames + slack) as f64 {
+                            expected.push(out.len() + whole(n));
+                        }
                         // テンポが変わらなければ、すぐに来るはずだったもの。
                         if n < (*frames + 700) as f64 {
                             nearly.push((out.len() + whole(n), out.len() + frames));
@@ -2453,6 +2458,43 @@ fn a_low_hit_inside_the_rise_after_a_seek_is_on_its_beat() {
     let early: Vec<f64> = (0..out.len()).map(early).collect();
     assert!(scene.judge(&late, &lists, slack).is_err(), "late");
     assert!(scene.judge(&early, &lists, slack).is_err(), "early");
+}
+
+/// 出力の終わりの 1 フレームあとに来る打音は、1 フレーム早く、いちばん終わりに鳴ってよい。拍は 7,664.5006 フレームめで、四捨五入した
+/// フレームは、もう出力の外。終わりがどこでも、そこまでの音は同じで、続きを見れば、打音は 1 度だけ。
+#[test]
+fn a_hit_due_right_after_the_end_may_be_heard_on_the_last_frame() {
+    let long = |more: usize| Scene {
+        gaps: vec![5_606],
+        source_bpm: 188.589_757_091_525_8,
+        semitones: 7.897_479,
+        cents: 0.0,
+        region: (0.0, 1.0),
+        looped: Some((0.492_612_675_798_840_7, 0.685_720_491_897_272_1)),
+        fade: 0.0,
+        steps: vec![
+            (
+                1,
+                91.099_514_022_927_98,
+                Some(Turn::Seek(4.902_883_140_276_094)),
+            ),
+            (1, 76.693_893_610_424_94, None),
+        ],
+        snap: vec![Some(1), Some(more)],
+        blocks: vec![1],
+    };
+    let scene = long(0);
+    let (out, due, slack) = scene.play();
+    assert_eq!((out.len(), due.expected.last()), (7_665, Some(&7_665)));
+    assert!(out[7_664] > 0.5, "{}", out[7_664]);
+    scene.judge(&out, &due, slack).expect("one frame early");
+    let (further, ..) = long(1_000).play();
+    assert_eq!(out, further[..out.len()]);
+    long(1_000).check().expect("once");
+    // 終わりの山は、山の幅 (1 フレーム) のぶんだけ、ゆるく見る。それより早ければ、落ちる。
+    let mut early = out[..2_000].to_vec();
+    early.extend(&further[2_002..out.len() + 2]);
+    assert!(scene.judge(&early, &due, slack).is_err(), "early");
 }
 
 /// 打音のところで速いテンポへ替わり、しばらくして遅くなっても、あとの打音は拍から 1 フレーム以内: 替わるときに 2 度鳴らさない
