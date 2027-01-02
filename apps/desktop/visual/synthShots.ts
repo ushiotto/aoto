@@ -4,9 +4,11 @@ import type { Shot } from "./shots";
 export const SYNTH_SHOTS: Shot[] = [
   {
     name: "chain-fm",
-    shows: "FM の音源のつまみ: 比と深さ、深さの包絡、音量の包絡",
+    shows:
+      "FM の音源のつまみ: 比と深さ、深さの包絡、音量の包絡。深さは、ノートごとの LFO が揺らしていて、帯だけで印はない",
     script: "chain_fm",
     chain: { track: "Bass", device: "1 Source" },
+    seen: { ".device.open .swing-band": 1, ".lfo-start": 1 },
   },
   {
     name: "chain-wavetable",

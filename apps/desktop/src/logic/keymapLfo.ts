@@ -60,6 +60,12 @@ export const LFOS = [
   pointer("lfo_add", "LFO を足す (1 小節のサイン)", ["lfo_add"], IN_LFO),
   pointer("lfo_remove", "LFO を消す", ["lfo_remove"], IN_LFO),
   pointer("lfo_shape", "LFO の形を選ぶ", ["lfo_set_shape"], "LFO の段の選択欄へ Tab で移り、矢印で選ぶ"),
+  pointer(
+    "lfo_start",
+    "LFO を、トラックで 1 つ揺らすか、ノートごとに揺らすかを選ぶ",
+    ["lfo_set_start"],
+    "LFO の段の選択欄へ Tab で移り、矢印で選ぶ",
+  ),
   pointer("lfo_rate", "LFO の速さを選ぶか、打ち込む", ["lfo_set_rate"], "LFO の段の選択欄へ Tab で移り、矢印で選ぶ"),
   pointer(
     "lfo_seed",

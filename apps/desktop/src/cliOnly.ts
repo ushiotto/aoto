@@ -11,8 +11,6 @@ export const cliOnly: Partial<Record<Command["type"], string>> = {
   asset_replace: BY_FILE,
   follow_set_seed:
     "決まった演奏をもう一度聞くための、確かめと書き出しの道具。画面からの演奏では、値を選ぶ場面がない (書き出しの種は aoto render --seed)",
-  lfo_set_start:
-    "ノートの頭から始まる LFO は、音と CLI を先に入れた。画面の選び方は、次の PR で LFO の段に入れて、この行を消す",
   mapping_add:
     "画面では、部品を選んでつまみを動かす (midi_learn)。出どころの番号を手で書くのは、つまみが手元にないとき (台本や、AI からの操作)",
 };

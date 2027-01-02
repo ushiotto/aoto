@@ -4,6 +4,7 @@ import { applies } from "./devices";
 import { laneKey, partIn, storedIn, UNUSED, valuesOf } from "./laneValues";
 import { scaleOf, type KnobTarget } from "./laneScale";
 import { depthOf } from "./lfo";
+import { byNote, swaysWithNotes } from "./lfoStart";
 import type { LineHost } from "./lineHost";
 import { targetText } from "./mapWords";
 import { homeOf } from "./racks";
@@ -16,13 +17,14 @@ export interface LfoOption {
   map: string;
   moved: boolean;
 }
-/** `lfo` が動かせる、同じ持ち主の値のすべて。線の引ける値 (`linear`) だけ。いまの音源が使わない値は、もう動かしているものだけ。 */
+/** `lfo` が動かせる、同じ持ち主の値のすべて。線の引ける値 (`linear`) だけ。ノートごとの LFO なら、ノートが別々に聞ける値だけ。いまの音源が使わない値は、もう動かしているものだけ。 */
 export const targetGroups = (project: Project, track: LineHost, lfo: Lfo) =>
   valuesOf(project, track, (automation) => automation === "linear")
     .map(({ label, options }) => ({
       label,
       options: options.flatMap(({ key, target, label: name, used }): LfoOption[] => {
         const moved = depthOf(lfo, key) !== undefined;
+        if (byNote(lfo) && !swaysWithNotes(target)) return [];
         return used || moved ? [{ key, target, label: name, map: targetText(partIn(track.id, target)), moved }] : [];
       }),
     }))

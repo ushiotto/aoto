@@ -98,6 +98,17 @@ test("a rate in Hz has its mark by the seconds played, wherever the song is, and
   expect(bandAt(hz, 0, moment(1))).toMatchObject({ low: 0.25, high: 0.75, mark: null });
 });
 
+test("an LFO by note has its band, but no one place where it is now", () => {
+  const mixed = swingOf([pan(0.1), pan(0.2, { start: "note" })]);
+  const band = bandAt(mixed, 0, moment(1, 1));
+  expect([band?.low, band?.high, band?.mark].map((height) => height?.toFixed(3))).toEqual([
+    "0.200",
+    "0.800",
+    undefined,
+  ]);
+  expect(swingText(mixed)).toBe("LFO 1、2 (ノートごと) が ±30 % 揺らしています");
+});
+
 test("the text of a band becomes its styles", () => {
   expect(bandStyles(bandText({ low: 0.25, high: 0.75, mark: 0.5 }))).toEqual({
     band: { left: "25.0%", width: "50.0%" },

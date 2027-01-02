@@ -355,8 +355,9 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoRate | combobox | `LFO 1 の速さ` | 選択 | `lfo_set_rate` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoRate | combobox | `LFO 1 の速さ` | 「Hz で…」を選んで入力、Enter | `lfo_set_rate` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow | button | `LFO 1 を消す` | クリック | `lfo_remove` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoDial | slider | `LFO 1 の始まり` | 左右にドラッグ | `lfo_set_phase` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoDial | slider | `LFO 1 の始まり` | ダブルクリックか Enter で入力、Enter | `lfo_set_phase` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoStart › LfoDial | slider | `LFO 1 の始まり` | 左右にドラッグ | `lfo_set_phase` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoStart › LfoDial | slider | `LFO 1 の始まり` | ダブルクリックか Enter で入力、Enter | `lfo_set_phase` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoStart | combobox | `LFO 1 の揺れ方` | 選択 | `lfo_set_start` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › ValueInput | textbox | `LFO 1 の種` | 入力して Enter | `lfo_set_seed` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoTargets › LfoDial | slider | `LFO 1 が <target> を動かす量` | 左右にドラッグ | `lfo_set_depth` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoTargets › LfoDial | slider | `LFO 1 が <target> を動かす量` | ダブルクリックか Enter で入力、Enter | `lfo_set_depth` |
