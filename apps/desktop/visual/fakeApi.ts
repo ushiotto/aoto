@@ -154,6 +154,13 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
 function performed(request: Request): Promise<Outcome> {
   const current = stage();
   if (request.op === "show") return Promise.resolve({ ok: true, view: given(current.view) });
+  if (request.op === "clip_tempo") {
+    // 少しずつ読む音のもの。押したときだけ、仕事として頼まれる。
+    current.received.push(request);
+    const tempo = readBy(current, request)?.clip_tempo;
+    if (tempo === undefined) return refuse("rejected", "文書の台本に無いクリップのテンポです。");
+    return Promise.resolve({ ok: true, view: { ...given(current.view), clip_tempo: tempo } });
+  }
   if (isOwnRead(request)) return refuse("rejected", `${request.op} は、read で送ってください。`);
   // 開いたときに 1 度、ひとりでに読む。操作が送ったものには数えない。
   if (request.op !== "keys") current.received.push(request);

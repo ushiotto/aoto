@@ -192,6 +192,51 @@ fn the_tempo_of_a_clip_is_printed() {
     assert!(without["clip_tempo"].is_null(), "{without}");
 }
 
+/// 上限に入らない音なら、仕事が終わるまで待って、同じ形で書き出す。使い方は出さない。
+#[test]
+fn the_tempo_of_a_streamed_clip_is_waited_for_and_printed() {
+    let workspace = Workspace::new();
+    let sound = workspace.dir.join("Loop 174bpm.wav");
+    std::fs::write(&sound, wav(3)).expect("wav");
+    let (asked, loads) = std::sync::mpsc::channel();
+    let (reader, reads) = std::sync::mpsc::channel::<aoto_app::Read>();
+    let app = App::with_recovery(Session::default(), &workspace.dir.join("recovery"), |_| {});
+    let app = app.with_loader(asked, 1).with_reader(reader);
+    let live = LiveApp::with_works(workspace.dir.join("app.sock"), app);
+    let run = |arguments: &[&str]| {
+        run_with(&cli(&["--live"], &words(arguments)), &live.socket)
+            .map(|output| serde_json::from_str::<serde_json::Value>(&output).expect("json"))
+    };
+    run(&["asset-import", &sound.to_string_lossy()]).expect("import");
+    run(&["audio-track-add", "T"]).expect("track");
+    run(&["scene-add", "S"]).expect("scene");
+    run(&["clip-set-audio", "1", "1", "1"]).expect("clip");
+    while let Ok(load) = loads.try_recv() {
+        live.app().loaded(load.run());
+    }
+    let ask = Request::ClipTempo {
+        track: 1.into(),
+        scene: 1.into(),
+    };
+    let mut begun = None;
+    let answer = crate::live::run_live(&live.socket, &ask, &mut |progress| {
+        if let crate::live::Progress::Begun(job) = progress {
+            begun = Some(job);
+            let read = reads.try_recv().expect("a read");
+            assert_eq!(read.job(), job);
+            live.app().execute(read.run()).expect("heard");
+        }
+    });
+    assert!(begun.is_some(), "仕事にならなかった");
+    let told = serde_json::to_value(answer.expect("an answer")).expect("json");
+    let told = &told["clip_tempo"];
+    assert_eq!(told["estimate"]["why"]["reason"], "too_short", "{told}");
+    assert_eq!(
+        (&told["streamed"], &told["offers"]),
+        (&true.into(), &serde_json::json!([]))
+    );
+}
+
 #[test]
 fn the_outline_of_a_loaded_sound_is_printed() {
     let workspace = Workspace::new();
