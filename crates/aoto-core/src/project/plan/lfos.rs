@@ -4,7 +4,7 @@ use crate::change::Change;
 use crate::command::family::Lfos;
 use crate::command::CommandError;
 use crate::ids::{Host, HostRef, IdAllocator, LfoId, LfoRef, TrackId};
-use crate::lfo::{Lfo, LfoError, MAX_LFOS_PER_TRACK};
+use crate::lfo::{Lfo, LfoError, LfoStart, MAX_LFOS_PER_TRACK};
 use crate::project::find::position_of;
 use crate::project::Project;
 
@@ -26,6 +26,7 @@ impl Project {
                     id,
                     shape: *shape,
                     rate: *rate,
+                    start: LfoStart::Track,
                     phase: 0.0,
                     // 足すたびに違う、でたらめでない種。
                     seed: u32::try_from(id.get() & u64::from(u32::MAX)).unwrap_or(0),
@@ -56,6 +57,16 @@ impl Project {
                 own.rate = *rate;
                 Ok(())
             }),
+            Lfos::LfoSetStart { track, lfo, start } => {
+                if *track == Host::Master && *start == LfoStart::Note {
+                    self.lfo_position(*track, *lfo)?;
+                    return Err(LfoError::NoNotes.into());
+                }
+                self.retune(*track, *lfo, |own| {
+                    own.start = *start;
+                    Ok(())
+                })
+            }
             Lfos::LfoSetPhase { track, lfo, phase } => self.retune(*track, *lfo, |own| {
                 // -0.0 は 0.0 にする (`crate::ParamDescriptor::canonical` と同じ理由)。
                 own.phase = phase + 0.0;

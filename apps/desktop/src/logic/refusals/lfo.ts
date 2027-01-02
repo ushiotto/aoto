@@ -21,6 +21,10 @@ export function lfoText(why: LfoError, names: Names): string {
       return `LFO の${LFO_NAMES.depth}は -100 から 100 % です。${refusedValue(shareText(why.of.found))}`;
     case "not_linear":
       return `${names.target(why.of.target)}は、LFO では動かせません。段で切り替わるか、次のノートから効く値です`;
+    case "not_of_notes":
+      return `${names.target(why.of.target)}は、ノートの頭から始まる LFO では動かせません。動かせるのは、鳴っている音にも効く音源の値だけです`;
+    case "no_notes":
+      return "マスターにはノートがないので、LFO はノートの頭から始められません";
     case "too_many":
       return `LFO は、トラック 1 本 (マスターも) に ${LIMITS.lfos} 個までです`;
     case "too_many_targets":

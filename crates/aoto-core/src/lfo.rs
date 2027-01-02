@@ -29,6 +29,18 @@
 //!   テンポが変わっても、同じ拍では同じ位相。止めているあいだは、止めた位置の値のまま。
 //! - 秒の速さ ([`LfoRate::Hz`]) の位相は、**再生を始めてから鳴らした長さだけ** で決まる: 始めるたびに、周の頭から。頭出しにも、
 //!   折り返しにも、テンポにもよらない。止めているあいだは、止まる。
+//!
+//! # ノートの頭から
+//!
+//! [`LfoStart::Note`] の LFO は、上の時計を読まない: 周は、ノート 1 つずつの頭から始まり、そのノートが鳴っているあいだだけ進む。同じ和音でも、
+//! あとから弾いたノートは、自分の頭から揺れる。頭出しにも、折り返しにも、停止にもよらず、余韻のあいだも続く。拍の速さなら、鳴っているあいだの
+//! テンポで進む。
+//!
+//! 先は、**鳴っている音にも効く音源の値** だけ ([`Automated::sways_with_notes`]): ほかの値は、トラックに 1 つしかない。足す順は、あと:
+//! トラックの LFO まで足して範囲に収めた値に、ノートの LFO の和を足して、もう 1 度だけ収める。だから、ノートごとの揺れは、トラックの
+//! どのノートにも同じに聞こえる 1 つの値のまわりで動く。
+//!
+//! [`LfoShape::SampleHold`] の並びは、どのノートでも、頭から同じ。
 
 use std::fmt;
 use std::str::FromStr;
@@ -75,6 +87,23 @@ pub enum LfoShape {
     SampleHold,
 }
 
+/// 周を、どこから数えるか。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[cfg_attr(
+    feature = "cli",
+    derive(clap::ValueEnum),
+    value(rename_all = "snake_case")
+)]
+#[serde(rename_all = "snake_case")]
+pub enum LfoStart {
+    /// トラックの時計から。どのノートも、同じフレームでは同じ値を聞く。
+    #[default]
+    Track,
+    /// ノート 1 つずつの頭から。
+    Note,
+}
+
 /// 速さ。CLI では、1 周の拍数 (`4`、`0.25`) か、1 秒に回る数 (`0.5hz`)。
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -104,6 +133,10 @@ pub struct Lfo {
     pub id: LfoId,
     pub shape: LfoShape,
     pub rate: LfoRate,
+    /// 周をどこから数えるか。トラックの時計からなら、JSON には現れない。
+    #[serde(default, skip_serializing_if = "LfoStart::is_track")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<LfoStart>", optional))]
+    pub start: LfoStart,
     /// 周のどこから始めるか (1 周を 1 とした割合)。
     pub phase: f32,
     /// [`LfoShape::SampleHold`] の値を決める種。
@@ -143,6 +176,12 @@ pub enum LfoError {
     /// あいだの値がないか、次のノートからしか効かない値。
     #[error("an LFO cannot move {target}: it has no values in between, or only takes effect on the next note")]
     NotLinear { target: Automated },
+    /// ノートごとの値を持たないもの。
+    #[error("an LFO that starts at the head of each note can only move the values of the instrument that act on sounding notes, not {target}")]
+    NotOfNotes { target: Automated },
+    /// マスターには、ノートがない。
+    #[error("the master has no notes, so its LFOs can only run on the clock of the song")]
+    NoNotes,
     #[error("a track (or the master) can have at most {MAX_LFOS_PER_TRACK} LFOs, found {found}")]
     TooMany { found: usize },
     #[error("an LFO can move at most {MAX_LFO_TARGETS} values, found {found}")]
@@ -181,11 +220,13 @@ impl PartialEq for Lfo {
             id,
             shape,
             rate,
+            start,
             phase,
             seed,
             targets,
         } = self;
-        (*id, *shape, *rate, *seed) == (other.id, other.shape, other.rate, other.seed)
+        (*id, *shape, *rate, *start, *seed)
+            == (other.id, other.shape, other.rate, other.start, other.seed)
             && phase.same_bits(&other.phase)
             && *targets == other.targets
     }
@@ -232,6 +273,23 @@ impl LfoShape {
     }
 }
 
+impl LfoStart {
+    /// トラックの時計からか。
+    #[must_use]
+    pub const fn is_track(&self) -> bool {
+        matches!(self, Self::Track)
+    }
+}
+
+impl fmt::Display for LfoStart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Track => "track",
+            Self::Note => "note",
+        })
+    }
+}
+
 impl fmt::Display for LfoShape {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
@@ -269,6 +327,9 @@ impl Lfo {
             let target = *target;
             if target.automation() != Automation::Linear {
                 return Err(LfoError::NotLinear { target });
+            }
+            if self.start == LfoStart::Note && !target.sways_with_notes() {
+                return Err(LfoError::NotOfNotes { target });
             }
             if !(-1.0..=1.0).contains(depth) {
                 return Err(LfoError::Depth { found: *depth });
@@ -315,6 +376,7 @@ impl Lfo {
             self.rate != after.rate,
             !self.phase.same_bits(&after.phase),
             self.seed != after.seed,
+            self.start != after.start,
         ];
         let differs = fields.into_iter().chain(turned).zip(0..);
         Some(differs.fold(0, |all, (differs, bit)| all | (u16::from(differs) << bit)))
@@ -348,6 +410,10 @@ fn check_all(
 impl Master {
     /// LFO が、決まりに合っているか ([`check_lfos`] と同じ)。
     pub(crate) fn check_lfos(&self) -> Result<(), (usize, LfoError)> {
+        let of_notes = |own: &Lfo| !own.start.is_track();
+        if let Some(index) = self.lfos.iter().position(of_notes) {
+            return Err((index + 1, LfoError::NoNotes));
+        }
         check_all(&self.lfos, |target| self.stored(target))
     }
 }

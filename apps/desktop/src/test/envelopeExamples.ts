@@ -50,6 +50,7 @@ export const ENVELOPE_EXAMPLES: Command[] = [
   { type: "lfo_remove", track: { id: 7 }, lfo: { id: 30 } },
   { type: "lfo_set_shape", track: 1, lfo: 2, shape: "sample_hold" },
   { type: "lfo_set_rate", track: { id: 7 }, lfo: { id: 30 }, rate: { hz: 0.5 } },
+  { type: "lfo_set_start", track: { id: 7 }, lfo: { id: 30 }, start: "note" },
   { type: "lfo_set_phase", track: { id: 7 }, lfo: { id: 30 }, phase: 0.75 },
   { type: "lfo_set_seed", track: { id: 7 }, lfo: { id: 30 }, seed: 12_345 },
   {

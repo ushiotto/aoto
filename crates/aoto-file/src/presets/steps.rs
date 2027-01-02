@@ -5,7 +5,7 @@ use serde_json::Value;
 use super::{broken, PresetError};
 
 /// 版 `n` (1 始まり) を `n + 1` として読めるか確かめる手順の並び。出したことのある手順は書き換えない。
-pub(super) const STEPS: [Step; 8] = [
+pub(super) const STEPS: [Step; 9] = [
     without_lfos,
     without_racks,
     without_macros,
@@ -14,6 +14,7 @@ pub(super) const STEPS: [Step; 8] = [
     without_moving_sources,
     without_own_tables,
     without_bypassed_racks,
+    without_note_lfos,
 ];
 
 pub(super) type Step = fn(&Value) -> Result<(), PresetError>;
@@ -106,6 +107,16 @@ fn without_bypassed_racks(payload: &Value) -> Result<(), PresetError> {
     let mut racks = racks.into_iter().flatten();
     if racks.any(|own| own.get("bypassed").is_some()) {
         return Err(broken("a rack has an unknown field \"bypassed\""));
+    }
+    Ok(())
+}
+
+/// 版 9 → 10: LFO が、ノート 1 つずつの頭から始められるようになった。書き換えるところはない。版 9 にはないので、あれば壊れている。
+fn without_note_lfos(payload: &Value) -> Result<(), PresetError> {
+    let lfos = payload.get("lfos").and_then(Value::as_array);
+    let mut lfos = lfos.into_iter().flatten();
+    if lfos.any(|own| own.get("start").is_some()) {
+        return Err(broken("an LFO has an unknown field \"start\""));
     }
     Ok(())
 }

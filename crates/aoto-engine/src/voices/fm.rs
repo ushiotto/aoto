@@ -11,9 +11,10 @@ use aoto_core::{DeviceSettings, FmShape, SampleRate};
 
 use super::amp::{Amp, Loudness, BATCH};
 use super::envelope::{Contour, Envelope};
-use super::moving::{detune, Bending};
+use super::moving::{detune, Bending, Own};
 use super::sampler::frames;
 use super::source::Fade;
+use super::sway::Sweep;
 use crate::synth::osc::MAX_PHASE_INCREMENT;
 
 /// オペレーターの数。0 が音になり、`n + 1` が `n` を変調する。
@@ -125,19 +126,44 @@ impl Fm {
         self.amp.is_done()
     }
 
-    /// `out` に足す。`moves` があれば、そのフレームごとの値を聞く。足したフレーム数 (鳴り終わるか、`fade` が消えきるまで) を返す。
+    /// `out` に足す。`moves` があれば、そのフレームごとの値を、`sweep` で揺らして聞く。足したフレーム数 (鳴り終わるか、`fade` が消えきるまで) を返す。
     pub(super) fn render(
         &mut self,
         fade: Option<&mut Fade>,
-        moves: Option<Bending<'_>>,
+        (moves, sweep): (Option<Bending<'_>>, Option<Sweep<'_>>),
         out: &mut [f64],
     ) -> usize {
+        if let (Some(moves), Some(sweep)) = (moves, sweep) {
+            return self.swaying(fade, (moves, sweep), out);
+        }
         let mut amp = self.amp;
         let written = amp.render(fade, out, |range| {
             let count = range.len();
             self.waves(moves.map(|own| own.part(range)), count)
         });
         self.amp = amp;
+        written
+    }
+
+    /// 自分の揺れのある発音の [`render`](Self::render)。揺れないノートの道に、この計算を混ぜない (混ぜると、揺れのない曲が 2〜4 % 重くなる)。
+    #[inline(never)]
+    fn swaying(
+        &mut self,
+        mut fade: Option<&mut Fade>,
+        (moves, mut sweep): (Bending<'_>, Sweep<'_>),
+        out: &mut [f64],
+    ) -> usize {
+        let mut written = 0;
+        for chunk in out.chunks_mut(BATCH) {
+            let mut own = Own::default();
+            let moves = moves.part(written..written + chunk.len());
+            let moves = moves.swung(&sweep.next(chunk.len()), &mut own);
+            let count = self.render(fade.as_deref_mut(), (Some(moves), None), chunk);
+            written += count;
+            if count < chunk.len() {
+                break;
+            }
+        }
         written
     }
 
@@ -229,7 +255,7 @@ mod tests {
 
     fn play(voice: &mut Fm, frames: usize) -> Vec<f64> {
         let mut out = vec![0.0; frames];
-        voice.render(None, None, &mut out);
+        voice.render(None, (None, None), &mut out);
         out
     }
 
@@ -306,8 +332,10 @@ mod tests {
         let moves = Bending {
             ratio: &[1.0; 240],
             index: &index,
+            plain: &[],
+            fine: &[],
         };
-        voice.render(None, Some(moves), &mut heard);
+        voice.render(None, (Some(moves), None), &mut heard);
         heard.extend(play(&mut voice, 760));
         let told = play(&mut Fm::at(&to, hz, 1.0, 1_000), 1_000);
         assert!(furthest(&heard[240..], &told[240..]) < 1e-6);
@@ -325,12 +353,14 @@ mod tests {
         let moves = Bending {
             ratio: &[2.0; 100],
             index: &[8.0; 100],
+            plain: &[],
+            fine: &[],
         };
         let heard = |mut voice: Voice, moves| {
             let mut mono = [0.0; 100];
             let mut sides = crate::chain::Sides::new(0);
-            let mut bus = Bus::new(&mut mono, &mut [], (&mut sides, 0), moves);
-            voice.render_fading(&mut Fade::over(200), &mut bus);
+            let mut bus = Bus::new(&mut mono, &mut [], (&mut sides, 0), (moves, None));
+            voice.render_fading((&mut Fade::over(200), None), &mut bus);
             mono
         };
         let told = Voice::Fm(Fm::at(&patch(2.0, 8.0), 110.0 / RATE, 1.0, 0));
@@ -351,9 +381,11 @@ mod tests {
         let moves = Bending {
             ratio: &[3.0; 500],
             index: &[4.0; 500],
+            plain: &[],
+            fine: &[],
         };
         let mut heard = vec![0.0; 500];
-        Fm::at(&patch(1.0, 9.0), hz, 1.0, 777).render(None, Some(moves), &mut heard);
+        Fm::at(&patch(1.0, 9.0), hz, 1.0, 777).render(None, (Some(moves), None), &mut heard);
         assert_eq!(
             heard,
             play(&mut Fm::at(&patch(3.0, 4.0), hz, 1.0, 777), 500)
@@ -371,7 +403,7 @@ mod tests {
             let own = Patch { shape: FmShape::Smooth, ..own };
             let mut first = Fm::at(&own, hz / RATE, 0.8, 0);
             let mut whole = vec![0.0; age + 2_000];
-            first.render(None, None, &mut whole);
+            first.render(None, (None, None), &mut whole);
             let rest = whole.split_off(age);
             let mut late = Fm::at(&own, hz / RATE, 0.8, age as u64);
             let far = furthest(&play(&mut late, 2_000), &rest);
@@ -393,7 +425,7 @@ mod tests {
                         (0..frames).map(|at| from + at as f64 * 1e-3).collect()
                     };
                     let (ratio, index) = (trail(own.ratio), trail(own.index));
-                    let moves = Bending { ratio: &ratio, index: &index };
+                    let moves = Bending { ratio: &ratio, index: &index, plain: &[], fine: &[] };
                     let mut done = 0;
                     let mut fade = (stolen && part == 1).then(|| Fade::over(48));
                     let mut own = vec![0.0; frames];
@@ -405,7 +437,7 @@ mod tests {
                         let (now, later) = rest.split_at_mut((*cut).min(rest.len()));
                         let moves = moves.part(done..done + now.len());
                         done += now.len();
-                        voice.render(fade.as_mut(), (part == 1).then_some(moves), now);
+                        voice.render(fade.as_mut(), ((part == 1).then_some(moves), None), now);
                         rest = later;
                     }
                     out.extend(own.iter().map(|own: &f64| own.to_bits()));

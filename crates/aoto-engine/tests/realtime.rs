@@ -1092,6 +1092,26 @@ fn many_plans_between_two_callbacks_cost_the_callback_no_allocation_and_no_free(
     }
 }
 
+/// トラック 1 の音源を替えたもの。
+fn played_by(own: &Session, instrument: aoto_core::Instrument) -> Session {
+    let mut own = own.clone();
+    own.dispatch(&Command::tune(1, ParamId::Instrument, instrument))
+        .expect("an instrument");
+    own
+}
+
+/// トラック 1 の LFO を、ノート 1 つずつの頭から揺らしたもの。
+fn by_note(own: &Session) -> Session {
+    let mut own = own.clone();
+    own.dispatch(&Command::LfoSetStart {
+        track: 1.into(),
+        lfo: 1.into(),
+        start: aoto_core::LfoStart::Note,
+    })
+    .expect("by note");
+    own
+}
+
 /// 発音が始まるとき、横取りされるとき、鳴り終わるとき、計画が替わって離すときも、コールバックは確保も解放もしない。
 /// 上限より多いノートを、少しずつずらして鳴らし続ける (横取りが続き、鳴らさないノートも出る)。
 #[test]
@@ -1140,21 +1160,9 @@ fn voices_starting_stealing_and_ending_cost_the_callback_no_allocation_and_no_fr
     stopped
         .dispatch(&Command::TrackStop { track: 1.into() })
         .expect("stop");
-    let mut hats = s.clone();
-    hats.dispatch(&Command::tune(
-        1,
-        ParamId::Instrument,
-        aoto_core::Instrument::Hat,
-    ))
-    .expect("hat");
+    let hats = played_by(&s, aoto_core::Instrument::Hat);
     // FM の音源と、つまみを回し、LFO で揺らした計画 (鳴っている音が、新しい深さへ動く)。
-    let mut fm = s.clone();
-    fm.dispatch(&Command::tune(
-        1,
-        ParamId::Instrument,
-        aoto_core::Instrument::Fm,
-    ))
-    .expect("fm");
+    let fm = played_by(&s, aoto_core::Instrument::Fm);
     let mut turned = fm.clone();
     turned
         .dispatch(&Command::tune(1, ParamId::FmIndex, 40.0))
@@ -1178,14 +1186,7 @@ fn voices_starting_stealing_and_ending_cost_the_callback_no_allocation_and_no_fr
     }
 
     // ウェーブテーブルと、鳴っているあいだに表を替え、位置とワープを揺らした計画。
-    let mut waves = turned.clone();
-    waves
-        .dispatch(&Command::tune(
-            1,
-            ParamId::Instrument,
-            aoto_core::Instrument::Wavetable,
-        ))
-        .expect("wavetable");
+    let waves = played_by(&turned, aoto_core::Instrument::Wavetable);
     let mut other = waves.clone();
     other
         .dispatch(&Command::tune(
@@ -1206,14 +1207,7 @@ fn voices_starting_stealing_and_ending_cost_the_callback_no_allocation_and_no_fr
     }
 
     // アナログと、鳴っているあいだにフィルターを替え、カットオフを揺らした計画。
-    let mut analog = waves.clone();
-    analog
-        .dispatch(&Command::tune(
-            1,
-            ParamId::Instrument,
-            aoto_core::Instrument::Analog,
-        ))
-        .expect("analog");
+    let analog = played_by(&waves, aoto_core::Instrument::Analog);
     let mut ladder = analog.clone();
     for (param, value) in [
         (ParamId::AnFilter, aoto_core::AnalogFilter::Ladder.into()),
@@ -1239,10 +1233,12 @@ fn voices_starting_stealing_and_ending_cost_the_callback_no_allocation_and_no_fr
     let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
     let mut engine = Engine::new(48_000);
     let mut out = vec![0.0f32; 257 * 2];
+    let [fms, tables, ladders] = [&turned, &other, &ladder].map(by_note);
     let plans = [
-        &s, &hats, &fm, &turned, &waves, &other, &waves, &analog, &ladder, &analog, &stopped, &s,
+        &s, &hats, &fm, &turned, &fms, &waves, &tables, &other, &waves, &analog, &ladders, &ladder,
+        &analog, &stopped, &s,
     ];
-    for round in 0..360 {
+    for round in 0..30 * plans.len() {
         if round % 30 == 0 {
             sender.send(plan(plans[round / 30]));
         }

@@ -6,6 +6,7 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::command::CommandError;
+use crate::devices::DeviceKind;
 use crate::ids::{
     driven_device, DeviceId, DeviceRef, InvalidSelector, MacroId, MacroRef, TrackId, TrackRef,
 };
@@ -204,6 +205,16 @@ impl<M: Spelled> FromStr for EnvelopeTarget<DeviceRef, TrackRef, M> {
             },
             _ => return Err(wrong()),
         })
+    }
+}
+
+impl Automated {
+    /// ノート 1 つずつが、別々の値を聞けるか: 鳴っている音にも効く、音源の値だけ。
+    #[must_use]
+    pub fn sways_with_notes(self) -> bool {
+        matches!(self, Self::DeviceParam { param, .. }
+            if DeviceKind::Instrument.params().contains(&param)
+                && param.descriptor().automation == Automation::Linear)
     }
 }
 

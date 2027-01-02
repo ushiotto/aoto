@@ -1,0 +1,10 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 0a01c55a96bd4b0548a89a1e9ea56fc2c471678598efbf807cebf5f21cd4ec2b # shrinks to lfos = (Fm, [Own { shape: Sine, rate: Beats(0.0625), phase: 0.0, start: Note, depths: [(FmIndex, 0.0)] }]), pitch = 40, start = 0, from = 1, tempos = None
+cc 361296e9cc91fea726bda18b64fcbd6438933b0095fdacd55a1a3c67417028e0 # shrinks to (face, lfos) = ((Fm, [FmRatio, FmFine, FmIndex]), [Own { shape: SampleHold, rate: Beats(0.0625), phase: 0.0, start: Note, depths: [(FmRatio, -0.16771978)] }]), keys = {40: (0, 1), 41: (0, 1)}, cuts = [1]
+cc d2f45b278b2ea42b3a60c58f819beb8c29b566e0b88128ee601f256c5a0d854a # shrinks to lfos = (Fm, [Own { shape: SawDown, rate: Beats(0.0625), phase: 0.0, start: Note, depths: [(FmIndex, -0.49673018)] }]), pitch = 40, start = 0, from = 345, tempos = Some((4436, 150.6955352687405))
+cc f6944fc7ceea767bbf54cc6899e4398267598ce561f22da45659654d723f1afa # shrinks to (instrument, lfos) = (Fm, [Own { shape: Sine, rate: Hz(3.0), phase: 0.0, start: Note, depths: [(FmIndex, 0.56646234)] }]), pitch = 40, start = 0, from = 1

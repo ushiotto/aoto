@@ -32,10 +32,10 @@ use std::collections::BTreeSet;
 
 use aoto_core::{
     check_pad_plans, check_plan, AssetId, AssetSlot, AssetSource, Automation, ChainPart, Device,
-    DeviceKind, DeviceSettings, Identity, Instrument, LfoError, LfoRate, LfoShape, MacroAim,
-    MacroPlan, Pad, PadError, PadPlan, ParamError, ParamId, ParamValue, RackError, RackLane,
-    RackPlan, Range, WaveTable, MAX_EFFECTS_PER_TRACK, MAX_LFOS_PER_TRACK, MAX_LFO_TARGETS,
-    MAX_PADS_PER_TRACK,
+    DeviceKind, DeviceSettings, Identity, Instrument, LfoError, LfoRate, LfoShape, LfoStart,
+    MacroAim, MacroPlan, Pad, PadError, PadPlan, ParamError, ParamId, ParamValue, RackError,
+    RackLane, RackPlan, Range, WaveTable, MAX_EFFECTS_PER_TRACK, MAX_LFOS_PER_TRACK,
+    MAX_LFO_TARGETS, MAX_PADS_PER_TRACK,
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -52,8 +52,11 @@ pub const FORMAT: &str = "aoto-preset";
 /// 読める、いちばん新しい版。
 pub const CURRENT_VERSION: u64 = STEPS.len() as u64 + 1;
 
-/// `preset` を書く版。バイパスしたラックがあるものだけ 9、音声ファイルから作った表を選んだものだけ 8、音源を動かす LFO があるものだけ 7、チェーンを名指しするパッドがあるものだけ 6、パッドがあるものだけ 5。ほかは、ラックがなければ 2、マクロがなければ 3 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
+/// `preset` を書く版。ノートの頭から始まる LFO があるものだけ 10、バイパスしたラックがあるものだけ 9、音声ファイルから作った表を選んだものだけ 8、音源を動かす LFO があるものだけ 7、チェーンを名指しするパッドがあるものだけ 6、パッドがあるものだけ 5。ほかは、ラックがなければ 2、マクロがなければ 3 のまま: 前の aoto が書いたものと 1 バイトも違わず、前の aoto でも読める。
 fn needed(preset: &Preset) -> u64 {
+    if preset.lfos().iter().any(|own| !own.start.is_track()) {
+        return 10;
+    }
     if preset.racks().iter().any(|own| own.bypassed) {
         return 9;
     }
@@ -103,6 +106,7 @@ pub enum Preset {
 pub struct PresetLfo {
     pub shape: LfoShape,
     pub rate: LfoRate,
+    pub start: LfoStart,
     pub phase: f32,
     pub seed: u32,
     /// 1 つはある。
@@ -462,6 +466,7 @@ fn encode_lfo(lfo: &PresetLfo) -> Value {
     let PresetLfo {
         shape,
         rate,
+        start,
         phase,
         seed,
         targets,
@@ -470,7 +475,12 @@ fn encode_lfo(lfo: &PresetLfo) -> Value {
         .iter()
         .map(|own| json!({ "device": own.device, "param": own.param.name(), "depth": own.depth }));
     let targets: Vec<Value> = targets.collect();
-    json!({ "shape": shape, "rate": rate, "phase": phase, "seed": seed, "targets": targets })
+    let mut own =
+        json!({ "shape": shape, "rate": rate, "phase": phase, "seed": seed, "targets": targets });
+    if let (Some(own), false) = (own.as_object_mut(), start.is_track()) {
+        own.insert("start".to_owned(), json!(start));
+    }
+    own
 }
 
 fn encode_device(device: &PresetDevice) -> Value {
@@ -731,6 +741,9 @@ fn decode_lfo(value: Value, devices: &[PresetDevice]) -> Result<PresetLfo, Prese
     let shape = fields.take("shape")?;
     let shape =
         LfoShape::deserialize(&shape).map_err(|_| newer(format!("an LFO of the shape {shape}")))?;
+    let start = fields.maybe("start").map_or(Ok(LfoStart::Track), |own| {
+        LfoStart::deserialize(&own).map_err(|_| newer(format!("an LFO that starts from {own}")))
+    })?;
     let Value::Array(targets) = fields.take("targets")? else {
         return Err(broken("the targets of an LFO are not a list"));
     };
@@ -750,6 +763,11 @@ fn decode_lfo(value: Value, devices: &[PresetDevice]) -> Result<PresetLfo, Prese
         let param = param_of(own.settings.kind(), &name)?;
         if param.descriptor().automation != Automation::Linear {
             return Err(broken(format!("an LFO cannot move {param}")));
+        }
+        if start == LfoStart::Note && param.device() != DeviceKind::Instrument {
+            return Err(broken(format!(
+                "an LFO that starts at the head of each note cannot move {param}"
+            )));
         }
         if !(-1.0..=1.0).contains(&depth) {
             return Err(LfoError::Depth { found: depth }.into());
@@ -772,6 +790,7 @@ fn decode_lfo(value: Value, devices: &[PresetDevice]) -> Result<PresetLfo, Prese
     let own = PresetLfo {
         shape,
         rate: part(&mut fields, "rate")?,
+        start,
         phase: part(&mut fields, "phase")?,
         seed: part(&mut fields, "seed")?,
         targets: pulls,

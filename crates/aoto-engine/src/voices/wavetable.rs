@@ -9,9 +9,10 @@ use aoto_pcm::Table;
 
 use super::amp::{Amp, Loudness, BATCH};
 use super::envelope::{Contour, Envelope};
-use super::moving::Waving;
+use super::moving::{Own, Waving};
 use super::sampler::frames;
 use super::source::Fade;
+use super::sway::Sweep;
 use super::tables::Shared;
 use crate::synth::osc::MAX_PHASE_INCREMENT;
 use crate::synth::wavetable::Steps;
@@ -120,19 +121,44 @@ impl Wave {
         self.amp.is_done()
     }
 
-    /// `out` に足す。`moves` があれば、そのフレームごとの値を聞く。足したフレーム数 (鳴り終わるか、`fade` が消えきるまで) を返す。
+    /// `out` に足す。`moves` があれば、そのフレームごとの値を、`sweep` で揺らして聞く。足したフレーム数 (鳴り終わるか、`fade` が消えきるまで) を返す。
     pub(super) fn render(
         &mut self,
         fade: Option<&mut Fade>,
-        moves: Option<Waving<'_>>,
+        (moves, sweep): (Option<Waving<'_>>, Option<Sweep<'_>>),
         out: &mut [f64],
     ) -> usize {
+        if let (Some(moves), Some(sweep)) = (moves, sweep) {
+            return self.swaying(fade, (moves, sweep), out);
+        }
         let mut amp = self.amp;
         let written = amp.render(fade, out, |range| {
             let count = range.len();
             self.waves(moves.map(|own| own.part(range)), count)
         });
         self.amp = amp;
+        written
+    }
+
+    /// 自分の揺れのある発音の [`render`](Self::render)。揺れないノートの道に、この計算を混ぜない (混ぜると、揺れのない曲が 2〜4 % 重くなる)。
+    #[inline(never)]
+    fn swaying(
+        &mut self,
+        mut fade: Option<&mut Fade>,
+        (moves, mut sweep): (Waving<'_>, Sweep<'_>),
+        out: &mut [f64],
+    ) -> usize {
+        let mut written = 0;
+        for chunk in out.chunks_mut(BATCH) {
+            let mut own = Own::default();
+            let moves = moves.part(written..written + chunk.len());
+            let moves = moves.swung(&sweep.next(chunk.len()), &mut own);
+            let count = self.render(fade.as_deref_mut(), (Some(moves), None), chunk);
+            written += count;
+            if count < chunk.len() {
+                break;
+            }
+        }
         written
     }
 
@@ -226,7 +252,7 @@ mod tests {
 
     fn play(voice: &mut Wave, frames: usize) -> Vec<f64> {
         let mut out = vec![0.0; frames];
-        voice.render(None, None, &mut out);
+        voice.render(None, (None, None), &mut out);
         out
     }
 
@@ -308,7 +334,7 @@ mod tests {
             warp: &warp,
         };
         let mut heard = vec![0.0; 1_000];
-        voice.render(None, Some(moves), &mut heard);
+        voice.render(None, (Some(moves), None), &mut heard);
         heard.extend(play(&mut voice, 1_000));
         let told = play(&mut Wave::at(&to, increment, 1.0, 0), 2_000);
         assert_eq!(heard, told);

@@ -152,6 +152,22 @@ pub(crate) fn envelopes() -> Vec<(Request, bool)> {
             shape: aoto_core::LfoShape::Sine,
             rate: aoto_core::LfoRate::Hz(200.0),
         }),
+        ok(Command::LfoSetStart {
+            track: Host::Track(track),
+            lfo: 1.into(),
+            start: aoto_core::LfoStart::Note,
+        }),
+        no(Command::LfoSetDepth {
+            track: Host::Track(track),
+            lfo: 1.into(),
+            target: "track_mix/pan".parse().expect("target"),
+            depth: 0.5,
+        }),
+        ok(Command::LfoSetStart {
+            track: Host::Track(track),
+            lfo: 1.into(),
+            start: aoto_core::LfoStart::Track,
+        }),
         ok(Command::LfoAdd {
             track: Host::Master,
             shape: aoto_core::LfoShape::Sine,
