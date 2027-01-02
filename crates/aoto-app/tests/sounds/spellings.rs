@@ -1,5 +1,6 @@
 //! 同じ場所の、違う書き方: 大文字と小文字、Unicode の合成と分解、firmlink、リンク。どの書き方で頼んでも、誤って断らず、同じ音を 2 度並べない
-//! (#202)。大文字と小文字を分けないボリューム (macOS のふつうのもの) で試す。
+//! (#202)。大文字と小文字・合成と分解を分けないこと、firmlink があることは、macOS のふつうのボリュームだけのこと: Linux では、どこでも着く書き方だけを
+//! 試し、分けるボリュームで、隣り合う別のものを混ぜないことを確かめる。
 
 use super::*;
 
@@ -22,8 +23,14 @@ fn spellings(path: &Path) -> Vec<(&'static str, PathBuf)> {
         .replace('が', "か\u{3099}");
     assert_ne!(apart, name(path), "分けても同じ名前では、試せない");
     let below = path.strip_prefix("/").expect("an absolute path");
-    let all = vec![
+    let mut all = vec![
         ("as it is", path.to_owned()),
+        (
+            "dots",
+            parent.join("..").join(name(parent)).join(name(path)),
+        ),
+    ];
+    let folded = [
         ("other case", parent.join(name(path).to_uppercase())),
         (
             "other case of the folder",
@@ -31,11 +38,10 @@ fn spellings(path: &Path) -> Vec<(&'static str, PathBuf)> {
         ),
         ("apart", parent.join(apart)),
         ("firmlink", Path::new("/System/Volumes/Data").join(below)),
-        (
-            "dots",
-            parent.join("..").join(name(parent)).join(name(path)),
-        ),
     ];
+    if cfg!(target_os = "macos") {
+        all.extend(folded);
+    }
     for (how, other) in &all {
         assert!(other.exists(), "{how}: {} に着かない", other.display());
     }
@@ -191,6 +197,7 @@ fn a_sound_is_used_however_it_is_spelled_and_a_changed_one_never() {
 
 /// 足したあと・調べたあとに、フォルダの名前の大文字と小文字だけを替えても、同じ場所: 並んだ音はそのまま使え、調べ直しても、
 /// いまの書き方で外しても、断らない。
+#[cfg(target_os = "macos")]
 #[test]
 fn a_folder_whose_case_was_changed_is_still_the_same_folder() {
     let workspace = Workspace::new("spelled-case");
@@ -217,4 +224,44 @@ fn a_folder_whose_case_was_changed_is_still_the_same_folder() {
     use_it(&mut app, "after a scan", Path::new(&after.path), &after);
     let left = folders(&run(&mut app, &remove(&now)));
     assert_eq!(left.len(), 0, "{left:?}");
+}
+
+/// 大文字と小文字を分けるボリュームでは、大文字と小文字だけが違う隣は、別のフォルダで、別の音。どちらも足せて、片方のしるしで、もう片方は使えない。
+/// 分けないボリュームでは、作れないので、試さない。
+#[test]
+fn neighbours_that_differ_only_in_case_stay_apart() {
+    let workspace = Workspace::new("spelled-apart");
+    let other = workspace.dir.join("SAMPLES");
+    if other.exists() {
+        return;
+    }
+    std::fs::create_dir(&other).expect("dir");
+    let kick = workspace.samples().join("Kick.wav");
+    for twin in [workspace.samples().join("KICK.wav"), other.join("Kick.wav")] {
+        std::fs::copy(&kick, twin).expect("copy");
+    }
+    let mut app = workspace.app();
+    run(&mut app, &add(&workspace.samples()));
+    assert_eq!(folders(&run(&mut app, &add(&other))).len(), 2);
+    run(&mut app, &SCAN);
+    let found = run(&mut app, &search("kick"));
+    let sounds = &report(&found).page.as_ref().expect("a page").sounds;
+    assert_eq!(sounds.len(), 3, "{sounds:?}");
+    for sound in sounds {
+        for to in sounds {
+            let path = PathBuf::from(&to.path);
+            let seen = sound.seen.clone();
+            let drawn = app.execute(&Request::SoundOutline { path, seen });
+            assert_eq!(
+                drawn.is_ok(),
+                to.path == sound.path,
+                "{}: {}",
+                sound.path,
+                to.path
+            );
+        }
+    }
+    let left = folders(&run(&mut app, &remove(&other)));
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(Path::new(&left[0].path), workspace.samples());
 }

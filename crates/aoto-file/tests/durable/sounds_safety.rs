@@ -279,6 +279,8 @@ fn a_folder_whose_root_was_swapped_is_not_read() {
 
 /// 調べているあいだに、フォルダの名前の大文字と小文字だけが替わっても、同じ場所 (#202): 動いたことにせず、音を 1 つずつ並べ、
 /// そのまま使える。並べる書き方は、見たときのもので、次に調べると、いまのものになる。
+/// 大文字と小文字を分けるボリュームでは、別の場所になるので、macOS だけで試す。
+#[cfg(target_os = "macos")]
 #[test]
 fn a_folder_whose_case_changes_during_a_scan_has_not_moved() {
     let shelf = Shelf::new("sound-case");
