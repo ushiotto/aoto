@@ -1,12 +1,13 @@
 // 線が動かしているつまみ: 鳴っている値を見せ、しまってある値に印を置く。
 import { act, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
-import { answering, DOC, renderApp, serve, tellMoving } from "./appHarness";
+import { answering, DOC, renderApp, serve } from "./appHarness";
 import { chainApp } from "./chainHarness";
 import { playhead, slotState, view } from "./fixtures";
 import type { Playhead } from "../types";
 import { lfoAlong } from "./lfoFixtures";
 import { openStrip } from "./lfoScreens";
+import { tellMoving } from "./movingScreens";
 
 vi.mock(import("../api"));
 

@@ -5,18 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, vi } from "vitest";
 import * as api from "../api";
 import { App } from "../App";
-import type {
-  AudioReport,
-  AudioStatus,
-  Job,
-  JobEnd,
-  Meters,
-  MovingChange,
-  Protection,
-  Refusal,
-  Request,
-  View,
-} from "../types";
+import type { AudioReport, AudioStatus, Job, JobEnd, Meters, Protection, Refusal, Request, View } from "../types";
 import {
   advance,
   answerTo,
@@ -161,14 +150,6 @@ export async function tellMeters(meters: Meters) {
     expect(api.onMeters).toHaveBeenCalled();
   });
   act(() => vi.mocked(api.onMeters).mock.lastCall?.[0](meters));
-}
-
-/** アプリから、線が動かしている値が届く。 */
-export async function tellMoving(change: MovingChange) {
-  await waitFor(() => {
-    expect(api.wantMoving).toHaveBeenCalled();
-  });
-  act(() => vi.mocked(api.onMoving).mock.lastCall?.[0](change));
 }
 
 /** 画面が、デバイスの一覧を読んだ回数。 */

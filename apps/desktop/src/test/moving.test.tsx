@@ -18,10 +18,11 @@ it("線が動かしている部品だけが、値の変わったときにだけ�
       <Part track={2} />
     </Moving>,
   );
-  const put = (change: Parameters<typeof feed.put>[0]) =>
+  const put = (change: Parameters<typeof feed.put>[0]) => {
     act(() => {
       feed.put(change);
     });
+  };
   put({ document: "a", list: 1, targets: [{ track: 1, target: PAN }], values: [0.5] });
   expect(screen.getAllByRole("status").map((own) => own.textContent)).toEqual(["0.5", "null"]);
   put({ document: "a", list: 1, values: [0.5] });
