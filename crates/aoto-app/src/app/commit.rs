@@ -66,7 +66,7 @@ impl App {
             self.take_back(sounds, named);
             return done;
         }
-        let kept = |own| Settled::kept(own, self.keeping.as_ref(), &self.files);
+        let kept = |own| Settled::kept(own, self.keeping.as_ref());
         let kept = sounds.map(kept).map(Box::new);
         self.leaving.extend(kept.map(Leaving::Sounds));
         done

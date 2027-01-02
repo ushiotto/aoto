@@ -77,7 +77,7 @@ impl<F: Files> Ready<F> {
             put: Vec::new(),
             writing,
             left,
-            _held: held,
+            held,
         };
         let done = placed.fill(&pieces, folder);
         (placed, done)
@@ -95,10 +95,15 @@ pub struct Placed<F: Files> {
     // 手放す順: 名前 (`Drop`)、書きかけと排他、押さえ。
     writing: Option<Writing<F>>,
     left: Vec<LeftFile>,
-    _held: Held,
+    held: Held,
 }
 
 impl<F: Files> Placed<F> {
+    /// 仕事の押さえ。文書が引き継ぐ ([`super::Kept::take_over`])。
+    pub fn take_held(&mut self) -> Held {
+        std::mem::take(&mut self.held)
+    }
+
     /// 書きかけ `pieces` に、中身の名前を付ける。
     fn fill(&mut self, pieces: &[Piece], folder: &AssetFolder) -> Result<(), FileError> {
         let Some(writing) = &mut self.writing else {

@@ -14,10 +14,9 @@
 
 use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::Arc;
 
 use aoto_core::{AssetId, Project};
-use aoto_file::assets::{Away, Going, Placed, Ready};
+use aoto_file::assets::{Away, Going, Held, Placed, Ready};
 use aoto_file::{Identity, LeftFile};
 use aoto_ipc::JobId;
 
@@ -119,23 +118,24 @@ impl Drop for Laid {
 /// 確定したか、しなかった仕事の音。手放すと、残すと決めなかったものを取り下げ、フォルダの排他と押さえを外す。アプリの錠を放してから
 /// ([`crate::keeping::Leaving`])。
 pub(crate) struct Settled {
-    /// 参照を足した文書のフォルダ。仕事の押さえを外す前に、文書のものとして押さえる。
-    holds: Option<(Shared, Disk)>,
+    /// 参照を足した文書のフォルダと、仕事の押さえ。外さずに、文書のものにする。
+    holds: Option<(Shared, Held)>,
     away: Option<Away>,
     placed: Option<Placed<Disk>>,
 }
 
 impl Settled {
     /// 参照を足した。残す。
-    pub(crate) fn kept(mut laid: Laid, keeping: Option<&Keeping>, files: &Disk) -> Self {
+    pub(crate) fn kept(mut laid: Laid, keeping: Option<&Keeping>) -> Self {
         let mut placed = laid.placed.take();
-        if let Some(placed) = &mut placed {
+        let held = placed.as_mut().map(|placed| {
             placed.keep();
-        }
+            placed.take_held()
+        });
         // 復旧した文書の押さえは、これから作る: そこで押さえる。
         let now = keeping.filter(|keeping| *keeping.of() == laid.of);
         Self {
-            holds: now.map(|keeping| (keeping.shared(), Arc::clone(files))),
+            holds: now.map(Keeping::shared).zip(held),
             away: None,
             placed,
         }
@@ -156,8 +156,8 @@ impl Settled {
 
 impl Drop for Settled {
     fn drop(&mut self) {
-        if let Some((shared, files)) = &self.holds {
-            shared.look(&**files);
+        if let Some((shared, held)) = self.holds.take() {
+            shared.kept().take_over(held);
         }
         // 排他を外すのは、また指せるようになってから: 排他を待っていた次の取り込みが、片付いた音を指せない、とは断られないように。
         if let Some(placed) = &mut self.placed {

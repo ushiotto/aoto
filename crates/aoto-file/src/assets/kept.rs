@@ -191,6 +191,15 @@ impl Kept {
         }
     }
 
+    /// 仕事が押さえていた `own` を引き継ぐ: 仕事が作ったフォルダを、文書がまだ押さえていないとき。もう押さえていれば、`own` は手放す。
+    /// 移すだけなので、フォルダを探しも開きもしない。見直しの途中なら待つので、呼ぶ側の錠の外で。
+    pub fn take_over(&self, own: Held) {
+        let mut held = self.wait_for_held();
+        if !held.holds() && !self.has_left() {
+            *held = own;
+        }
+    }
+
     /// 文書が、別の行き先に移った。このあとの見直しは、何も持ち替えない。ディスクには触らない。
     pub fn leave(&self) {
         self.left.store(true, Ordering::SeqCst);
