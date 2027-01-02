@@ -154,6 +154,10 @@ name = "aoto-cases"
 version = "0.1.0"
 dependencies = [
  "proptest",
+ "rustix",
+ "serde",
+ "serde_json",
+ "syn 3.0.10",
 ]
 
 [[package]]

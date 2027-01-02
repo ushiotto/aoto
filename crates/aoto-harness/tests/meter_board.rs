@@ -5,14 +5,69 @@
 
 #![cfg(test)]
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use aoto_core::{Command, Generation, Session, TrackId, MAX_TRACKS};
 use aoto_engine::meters::{Board, Follower, Level};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::Engine;
 
-const WRITES: usize = if cfg!(miri) { 50 } else { 20_000 };
+const WRITES: usize = if cfg!(miri) { 50 } else { 2_000 };
+
+/// 書く側と読む側の待ち合わせ。アプリの書き手は、1 ブロックに 1 度だけ書くので、読み手には必ず間がある。ここでも、数回続けて書いたら、
+/// 1 度読めるまで書かない。間を置かずに書き続けると、ほとんど読めず、混ざらないことも確かめられない (#592)。
+#[derive(Default)]
+struct Turns {
+    /// まるごと読めた回数。
+    reads: AtomicUsize,
+    /// 書き終えた。
+    written: AtomicBool,
+    /// 読む側がやめた (落ちたときも)。もう待たない。
+    left: AtomicBool,
+}
+
+impl Turns {
+    /// [`WRITES`] 回書く。続けて書くのは 1〜3 回: 読んでいる途中に書き始めることも、書いている途中に読み始めることもある。
+    fn write(&self, mut write: impl FnMut(usize)) {
+        let (mut burst, mut left_in_burst) = (1, 1);
+        for round in 0..WRITES {
+            let seen = self.reads.load(Ordering::Acquire);
+            write(round);
+            left_in_burst -= 1;
+            if left_in_burst == 0 {
+                burst = burst % 3 + 1;
+                left_in_burst = burst;
+                while self.reads.load(Ordering::Acquire) == seen {
+                    if self.left.load(Ordering::Acquire) {
+                        return;
+                    }
+                    std::thread::yield_now();
+                }
+            }
+        }
+        self.written.store(true, Ordering::Release);
+    }
+
+    /// 書き終わるまで読む。`read` は、まるごと読めたら `true`。返すのは、読めた回数。
+    fn read(&self, mut read: impl FnMut() -> bool) -> usize {
+        /// 途中で落ちても、書く側を待たせたままにしない。
+        struct Leaving<'a>(&'a AtomicBool);
+        impl Drop for Leaving<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let _leaving = Leaving(&self.left);
+        while !self.written.load(Ordering::Acquire) {
+            if read() {
+                self.reads.fetch_add(1, Ordering::Release);
+            }
+            // コアが足りないときに、待っている書く側へ譲る。
+            std::thread::yield_now();
+        }
+        self.reads.load(Ordering::Acquire)
+    }
+}
 
 /// トラックを上限まで持つプロジェクトを、マスターの音量 `volume_db` で鳴らしたエンジン。
 fn engine(volume_db: f32) -> (Engine, Vec<TrackId>) {
@@ -57,28 +112,25 @@ fn a_reading_taken_while_the_audio_side_writes_is_never_torn() {
     let differing = a.iter().zip(&b).filter(|(a, b)| a != b).count();
     assert!(differing >= 3, "見分けのつく値");
 
-    let board = Board::default();
-    let done = AtomicBool::new(false);
+    let (board, turns) = (Board::default(), Turns::default());
     let reads = std::thread::scope(|scope| {
-        let (board, done) = (&board, &done);
+        let (board, turns) = (&board, &turns);
         // エンジンは、アプリと同じように、書く側のスレッドへ渡す。
         scope.spawn(move || {
-            for round in 0..WRITES {
+            turns.write(|round| {
                 let engine = if round % 2 == 0 { &quiet } else { &loud };
                 engine.publish_meters(board);
-            }
-            done.store(true, Ordering::Release);
+            });
         });
-        let mut reads = 0usize;
-        while !done.load(Ordering::Acquire) {
-            if let Some(now) = levels(board) {
-                assert!(now == a || now == b, "前の値と、次の値が混ざっています");
-                reads += 1;
+        turns.read(|| {
+            let now = levels(board);
+            if let Some(now) = &now {
+                assert!(*now == a || *now == b, "前の値と、次の値が混ざっています");
             }
-        }
-        reads
+            now.is_some()
+        })
     });
-    assert!(reads > 0 || cfg!(miri), "1 度も読めていません");
+    assert!(reads >= WRITES / 3, "{reads} 度しか読めていません");
     assert_eq!(levels(&board), Some(b));
 }
 
@@ -91,18 +143,13 @@ fn a_follower_never_sees_silence_or_a_smaller_count_while_the_audio_side_keeps_w
     loud.publish_meters(&board);
     let expected = board.read().expect("written");
     assert!(expected.master().over > 0, "0 dB を超えている");
-    let done = AtomicBool::new(false);
-    std::thread::scope(|scope| {
-        let (board, done) = (&board, &done);
-        scope.spawn(move || {
-            for _ in 0..WRITES {
-                loud.publish_meters(board);
-            }
-            done.store(true, Ordering::Release);
-        });
+    let turns = Turns::default();
+    let reads = std::thread::scope(|scope| {
+        let (board, turns) = (&board, &turns);
+        scope.spawn(move || turns.write(|_| loud.publish_meters(board)));
         let mut follower = Follower::default();
         let mut started = false;
-        while !done.load(Ordering::Acquire) {
+        turns.read(|| {
             match follower.read(board, Generation::FIRST) {
                 Ok(now) => {
                     let now = now.expect("書かれているのに、無音に見えました");
@@ -112,6 +159,8 @@ fn a_follower_never_sees_silence_or_a_smaller_count_while_the_audio_side_keeps_w
                 }
                 Err(missing) => assert!(!started, "前に読めたのに {missing:?}"),
             }
-        }
+            started
+        })
     });
+    assert!(reads >= WRITES / 3, "{reads} 度しか読めていません");
 }
