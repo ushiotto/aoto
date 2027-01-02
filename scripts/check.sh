@@ -225,6 +225,9 @@ run() {
       # 書き出した音のビット (migrated_audio) は OS と CPU ごとに記録してある。macOS の記録を確かめるのは、このジョブ
       # (Linux の記録は、test のジョブが確かめる)。1 度に頼む: 分けると、どちらも使うクレートを 2 度ビルドする。
       cargo test -p aoto-desktop -p aoto-harness --bin aoto-desktop --test migrated_audio --locked --no-fail-fast
+      # 音のフォルダの、パスの書き方 (大文字と小文字、合成と分解、firmlink) と、Finder で隠したもの。macOS のボリュームでしか起きない側は、
+      # Linux の test のジョブでは試せない。名前で絞る: durable を全部動かすと、分の単位になる。
+      cargo test -p aoto-app -p aoto-file --test sounds --test durable --locked --no-fail-fast -- spell finder
       ;;
     desktop-types)
       # 依頼の型に項目を足すと、アプリ本体のテストだけがコンパイルできなくなることがある。clippy と test は、アプリ本体を見ない。
