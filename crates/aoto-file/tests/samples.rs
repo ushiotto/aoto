@@ -4,13 +4,15 @@
 
 use std::cell::RefCell;
 use std::fs::File;
+use std::ops::Range;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use aoto_audiofile::{Format, WavWriter};
 use aoto_core::{asset_file_name, AssetSource};
 use aoto_file::{AssetFolder, Disk, Files, Identify, Identity, Progress, Unloaded};
-use aoto_pcm::{Pcm, Piece, Survey, PAD_FRAMES, PIECE_FRAMES};
+use aoto_pcm::{Beat, NoBeat, Pcm, Piece, Survey, PAD_FRAMES, PIECE_FRAMES};
 use aoto_props::{Op, Over};
 
 struct Folder {
@@ -406,4 +408,104 @@ fn a_change_or_a_failure_in_the_middle_gives_no_wrong_piece() {
         progress.bytes(),
         (source.content.bytes(), Some(source.content.bytes()))
     );
+}
+
+/// 120 BPM の打音と、左右で違う小さな雑音。塊 10 個ぶんほど。
+fn beats(channels: u16) -> Vec<f32> {
+    let mut state = 7_u32;
+    let frames = 0..10 * PIECE_FRAMES + 1_234;
+    let samples = frames.flat_map(|frame| (0..channels).map(move |_| frame));
+    samples
+        .map(|frame| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let noise = f32::from((state >> 16) as u16) / 65_536.0 - 0.5;
+            if frame % 24_000 < 2_000 {
+                noise * 1.5
+            } else {
+                noise * 0.001
+            }
+        })
+        .collect()
+}
+
+type Heard = Result<Result<Beat, NoBeat>, Unloaded>;
+
+fn beat(
+    folder: &Folder,
+    files: &impl Files,
+    (source, survey, part): (&AssetSource, &Survey, &Range<usize>),
+    progress: &Arc<Progress>,
+) -> Heard {
+    let of = AssetFolder::of_project(&Disk, &folder.root.join("song.aoto")).expect("folder");
+    of.beat(files, source, (survey, part), progress)
+}
+
+/// 塊ごとに読んで聞いた拍は、まるごと置いた音のものと同じ。どこからどこまででも。進み具合は、聞くぶんの終わりに届く。
+#[test]
+fn the_beat_heard_piece_by_piece_is_the_beat_of_the_whole() {
+    for channels in [1, 2] {
+        let folder = Folder::new(&format!("beat-{channels}"));
+        let source = folder.put(&beats(channels), channels, 48_000, Format::F32);
+        let whole = folder.load(&source).expect("whole");
+        let survey = folder.survey_with(&Disk, &source).expect("survey");
+        let frames = whole.frames();
+        let parts = [
+            0..frames,
+            0..frames + 999,
+            PIECE_FRAMES..9 * PIECE_FRAMES,
+            PIECE_FRAMES - 1..8 * PIECE_FRAMES + 1,
+            12_345..frames - 54_321,
+            100..200,
+            5..5,
+        ];
+        let mut found = 0;
+        for part in parts {
+            let progress = Arc::new(Progress::default());
+            let own = beat(&folder, &Disk, (&source, &survey, &part), &progress);
+            let expected = whole.beat(&part);
+            found += usize::from(expected.is_ok());
+            assert_eq!(own, Ok(expected), "{part:?}");
+            let (done, total) = progress.bytes();
+            assert_eq!(done, total.unwrap_or(0), "{part:?}");
+            assert!(done <= source.content.bytes());
+        }
+        assert!(found >= 4, "拍の見つかる範囲が {found} しかない");
+    }
+}
+
+/// 途中で中身が変わっても、読めなくなっても、やめると言われても、答えない。やめたあとは、次の塊を読まない。
+#[test]
+fn a_beat_is_not_told_of_a_sound_that_goes_wrong_half_way() {
+    let folder = Folder::new("beat-harm");
+    let source = folder.put(&beats(1), 1, 48_000, Format::F32);
+    let survey = folder.survey_with(&Disk, &source).expect("survey");
+    let path = folder.at(&source);
+    let good = std::fs::read(&path).expect("read");
+    let part = 0..survey.frames();
+    let progress = Arc::new(Progress::default());
+    let rewrite = || {
+        let mut other = good.clone();
+        other[44..].fill(0);
+        std::fs::write(&path, other)
+    };
+    let remove = || std::fs::remove_file(&path);
+    let fail = || Err(std::io::Error::other("the disk failed"));
+    let cancel = || {
+        assert!(progress.cancel());
+        Ok(())
+    };
+    let harms: [(&dyn Fn() -> std::io::Result<()>, Unloaded); 4] = [
+        (&rewrite, Unloaded::Damaged),
+        (&remove, Unloaded::Missing),
+        (&fail, Unloaded::Unreadable),
+        (&cancel, Unloaded::Cancelled),
+    ];
+    for (harm, expected) in harms {
+        std::fs::write(&path, &good).expect("write");
+        let files = Meddling(RefCell::new((12, harm)));
+        let heard = beat(&folder, &files, (&source, &survey, &part), &progress);
+        assert_eq!(heard, Err(expected));
+    }
+    let (done, total) = progress.bytes();
+    assert!(done < total.expect("a total") * 4, "途中で止まっていない");
 }

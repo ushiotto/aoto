@@ -47,6 +47,7 @@ const REQUESTS: Record<Exclude<AsideRequest["op"], "dispatch" | "monitor_listen"
   sound_play_set: null,
   sound_outline: null,
   sound_tempo: null,
+  clip_tempo: null,
   sound_scan: null,
   sound_search: null,
   sound_folders: null,

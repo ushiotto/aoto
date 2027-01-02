@@ -16,9 +16,14 @@ export type ClipTempo = { asset: AssetId,
  */
 content: Identity, 
 /**
- * 聞いた範囲: クリップの鳴らす区間 (ファイルのフレーム)。
+ * クリップの鳴らす区間 (ファイルのフレーム)。
  */
 span: FrameSpan, 
+/**
+ * 区間を終わりまで聞いていないときだけ: 聞いたところの終わり (ファイルのフレーム)。聞くのは、区間の頭から [`MOST_HEARD_SECONDS`] 秒まで
+ * で、`estimate` は (`steady` も)、そこまでのこと。
+ */
+heard_until?: number, 
 /**
  * `1 秒 = sample_rate フレーム`。
  */
@@ -35,4 +40,8 @@ estimate: TempoEstimate, beside_name?: TempoMatch,
  * 使うなら、どれか 1 つを、そのまま 1 つの `batch` にする。名前のテンポが先。拍を 3 つ以上のマーカーで決めてあるクリップには、
  * ない: 人が合わせたものを動かさない。
  */
-offers: Array<TempoOffer>, };
+offers: Array<TempoOffer>, 
+/**
+ * 鳴らしながら少しずつ読む音。ワープには、音のまるごとがメモリに要るのに、入らない: だから `offers` は、いつも空。
+ */
+streamed?: boolean, };

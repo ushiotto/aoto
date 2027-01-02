@@ -1,10 +1,10 @@
 //! 鳴らす音の読み込みと、試し聴きに渡すもの。
 
-use crate::app::asset_state;
+use crate::app::{asset_state, Reply};
 use crate::later::{Drawing, Drawn, Listening, Picture};
 use crate::plays::{Beside, HearError, Play};
 use crate::samples::Loaded;
-use crate::tempos::Hand;
+use crate::tempos::{About, Hand, LongListening};
 use crate::{App, AudioAsk, Error};
 use aoto_core::{
     asset_file_name, BandSwitch, Beats, Bpm, ClipContent, ClipRef, CommandError, FrameSpan,
@@ -186,19 +186,19 @@ impl App {
         Ok(self.passed(request, None, &AssetWork::default()))
     }
 
-    /// [`Request::ClipTempo`]
+    /// [`Request::ClipTempo`]。まるごと置いてある音なら、すぐに答える。少しずつ読む音なら、読む仕事になる ([`crate::reads`])。
     pub(crate) fn clip_tempo(
         &mut self,
         request: &Request,
         track: TrackRef,
         scene: ClipRef,
-    ) -> Result<View, Error> {
+    ) -> Result<Reply, Error> {
         let project = self.document.session().project();
         let (_, clip) = project.clip(track, scene)?;
         let audio = clip.audio();
         let audio = audio.ok_or(CommandError::NotAnAudioClip { track, scene })?;
         let asset = project.asset(audio.asset.into())?;
-        let sound = self.document.samples().get(&asset.source);
+        let sound = Drawn::of(self.document.samples(), &asset.source);
         let sound = sound.ok_or(Error::NoSoundToHear(asset.id))?;
         let frames = sound.frames();
         let FrameSpan { start, end } = audio.region;
@@ -206,15 +206,30 @@ impl App {
         let span = spans
             .ok_or(Error::NoSuchPart { start, end, frames })?
             .region;
-        // 聞くのは、錠を放してから。
-        self.picture = Some(Picture::Tempo(Listening {
+        let about = About {
             named: (asset.id, asset.source.content),
             named_bpm: Bpm::in_file_name(&asset.source.name),
-            sound: sound.clone(),
             span,
+            rate: asset.source.sample_rate,
             hand: Hand::of(project, clip, audio),
-        }));
-        Ok(self.passed(request, None, &AssetWork::default()))
+        };
+        match sound {
+            // 聞くのは、錠を放してから。
+            Drawn::Whole(sound) => {
+                self.picture = Some(Picture::Tempo(Listening { about, sound }));
+                let view = self.passed(request, None, &AssetWork::default());
+                Ok(view.into())
+            }
+            Drawn::Pieces(record) => {
+                let long = LongListening {
+                    about,
+                    from: self.sound_files(),
+                    source: asset.source.clone(),
+                    record,
+                };
+                Ok(self.read_clip(request, long)?.into())
+            }
+        }
     }
 
     /// [`Request::MidiLearn`]

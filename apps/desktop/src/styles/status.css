@@ -160,6 +160,14 @@ body.mapping [data-map],
   font-size: 11px;
 }
 
+/* 長い音が鳴らなかったわけ。1 つずつ、省かずに出す (入らなければ、折り返す)。 */
+.prefs-notices {
+  display: grid;
+  gap: 2px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
 .prefs-state .dim {
   flex: none;
 }

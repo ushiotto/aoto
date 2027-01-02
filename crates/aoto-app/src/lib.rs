@@ -310,6 +310,8 @@ struct AssetWork {
     presets: Option<Box<PresetReport>>,
     /// 音のフォルダの依頼の答え。
     sounds: Option<Box<SoundReport>>,
+    /// 少しずつ読むクリップの、テンポ。
+    clip_tempo: Option<Box<aoto_ipc::ClipTempo>>,
     /// キーの依頼の答え。
     keys: Option<Box<KeyReport>>,
     /// 書き出しの結果。
