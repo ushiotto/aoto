@@ -28,12 +28,17 @@ const APART: &[&str] = &["aoto-cases", "aoto-desktop", "aoto-props"];
 /// クレート (名前と版) → その feature の組。マクロの側と本体の側で違えば、2 つ以上ある。
 type Features = BTreeMap<String, BTreeSet<String>>;
 
-/// `cargo tree` の答え。どの OS で動かしても、`target/` が育つ macOS のものを見る。
+/// テストまで入れた `cargo tree` の答え。
 fn tree(selection: &[&str]) -> Features {
+    tree_over("normal,build,dev", selection)
+}
+
+/// `edges` の依存だけをたどった `cargo tree` の答え。どの OS で動かしても、`target/` が育つ macOS のものを見る。
+fn tree_over(edges: &str, selection: &[&str]) -> Features {
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = Command::new(cargo)
         .args(["tree", "--locked", "--target", "aarch64-apple-darwin"])
-        .args(["--edges", "normal,build,dev", "--prefix", "none"])
+        .args(["--edges", edges, "--prefix", "none"])
         .args(["--format", "{p}|{f}"])
         .args(selection)
         .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -97,4 +102,24 @@ fn every_crate_alone_builds_its_dependencies_as_the_workspace_does() {
          aoto-* なら、そのクレートの [dev-dependencies] で、ほかと同じ feature を求めてください",
         problems.join("\n")
     );
+}
+
+/// ディスクに触ったところを書き付ける口 (`aoto_file::watched`) は、テストにだけある。
+#[test]
+fn the_products_do_not_note_what_touches_the_disk() {
+    let on = |features: &Features| {
+        let file = features
+            .iter()
+            .find(|(package, _)| package.starts_with("aoto-file "));
+        let (_, sets) = file.expect("aoto-file を使っている");
+        sets.iter()
+            .any(|set| set.split(',').any(|own| own == "watched"))
+    };
+    for product in ["aoto-cli", "aoto-desktop"] {
+        assert!(
+            !on(&tree_over("normal,build", &["-p", product])),
+            "{product} の製品に watched が入っています。aoto-file に求めてよいのは [dev-dependencies] だけです"
+        );
+    }
+    assert!(on(&tree(&["-p", "aoto-app"])), "テストでは入っている");
 }

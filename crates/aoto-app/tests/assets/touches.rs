@@ -1,24 +1,25 @@
 //! どの依頼が、アプリの錠の中で、利用者のファイルのあるディスクに触るか。答えないドライブでは、触ったところで、アプリ全体が止まる。
 //!
-//! 数え方は [`aoto_props::Told`]。aoto 自身の復旧用のフォルダは、利用者のドライブにはないので、別にする。依頼ではないもの (録り終えた
+//! 数え方は [`aoto_props::Locked`]。aoto 自身の復旧用のフォルダは、利用者のドライブにはないので、別にする。依頼ではないもの (録り終えた
 //! テイクが、ひとりでに入るところ) は、`tests/recording.rs`。
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::mpsc::channel;
 
-use aoto_app::{App, Error, Exported, Exporting, LibraryHome, Order, Withheld};
+use aoto_app::{Ahead, App, Error, Exported, Exporting, LibraryHome, Order, Withheld, Work};
 use aoto_core::{Command, Session, TakeEnd, TakeSummary, TakeTurn};
 use aoto_file::recovery::Folder;
 use aoto_file::takes::About;
+use aoto_file::watched::Touch;
 use aoto_file::{AssetFolder, Disk, SoundHome};
 use aoto_ipc::strategies::{aim, any_request};
 use aoto_ipc::{
     AssetState, AssetStatus, BounceOrder, BounceWhat, ExportFormat, ExportOrder, ExportTail,
-    ExportWhat, FailureKind, ImportTarget, MidiExportOrder, MidiOrder, MidiWhat, PresetSeen,
+    ExportWhat, FailureKind, ImportTarget, JobId, MidiExportOrder, MidiOrder, MidiWhat, PresetSeen,
     Request, SliceBy, SliceOrder, SlotRef, TableCutOrder, View,
 };
-use aoto_props::{Told, Touched};
+use aoto_props::Locked;
 use proptest::prelude::*;
 
 use crate::jobs::{Kind, Scene};
@@ -133,7 +134,7 @@ pub fn allowed(request: &Request) -> Allowed {
 }
 
 /// 1 つの場面: 依頼と、それを通せる状態のアプリ。
-type Setting = (&'static str, Kind, fn(&mut Scene<Told>) -> Request);
+type Setting = (&'static str, Kind, fn(&mut Scene<Disk>) -> Request);
 
 const SETTINGS: [Setting; 42] = [
     ("Show", Kind::Import, |_| Request::Show),
@@ -162,10 +163,7 @@ const SETTINGS: [Setting; 42] = [
             App::new(Session::default(), |_| {}),
         ));
         let (works, received) = channel();
-        scene.app = scene
-            .workspace
-            .app_on(scene.files.clone())
-            .with_worker(works);
+        scene.app = scene.workspace.app_on(scene.files).with_worker(works);
         scene.works = received;
         recover_first(&scene.app)
     }),
@@ -422,7 +420,7 @@ pub fn export(out: PathBuf) -> ExportOrder {
 }
 
 /// 依頼を、仕事になるなら最後まで進める。
-fn finish(scene: &mut Scene<Told>, request: &Request) -> View {
+fn finish(scene: &mut Scene<Disk>, request: &Request) -> View {
     let view = run(&mut scene.app, request);
     match scene.works.try_recv() {
         Ok(work) => scene.app.execute(work.run()).expect("done"),
@@ -431,7 +429,7 @@ fn finish(scene: &mut Scene<Told>, request: &Request) -> View {
 }
 
 /// プリセット「Warm」を保存して、その印を見る。
-fn warm(scene: &mut Scene<Told>) -> PresetSeen {
+fn warm(scene: &mut Scene<Disk>) -> PresetSeen {
     with_sampler(scene);
     finish(scene, &preset_save());
     let listed = finish(scene, &Request::PresetList);
@@ -441,7 +439,7 @@ fn warm(scene: &mut Scene<Told>) -> PresetSeen {
 }
 
 /// 1 番めのトラックとシーンに、ノートのあるクリップを置く。
-fn notes(scene: &mut Scene<Told>) {
+fn notes(scene: &mut Scene<Disk>) {
     for command in [
         Command::TrackAdd { name: "N".into() },
         Command::SceneAdd { name: "S".into() },
@@ -464,14 +462,14 @@ fn notes(scene: &mut Scene<Told>) {
 }
 
 /// `song.mid` を書く。
-fn write_midi(scene: &mut Scene<Told>) {
+fn write_midi(scene: &mut Scene<Disk>) {
     notes(scene);
     let request = midi_export(&scene.workspace);
     finish(scene, &request);
 }
 
 /// 1 番めのトラックを、取り込んだ音を鳴らすサンプラーにする。
-fn with_sampler(scene: &mut Scene<Told>) {
+fn with_sampler(scene: &mut Scene<Disk>) {
     notes(scene);
     let (track, asset) = (1.into(), 1.into());
     run(
@@ -481,7 +479,7 @@ fn with_sampler(scene: &mut Scene<Told>) {
 }
 
 /// 取り込んだ音を、新しいトラックの 1 番めのシーンに置く。返すのは、そのトラックの番号。
-fn with_clip(scene: &mut Scene<Told>) -> usize {
+fn with_clip(scene: &mut Scene<Disk>) -> usize {
     let project = scene.project();
     if project.scenes.is_empty() {
         run(
@@ -542,17 +540,16 @@ fn leave_a_take(workspace: &Workspace) {
 /// 依頼の始まりと、仕事の確定で、それぞれ触ったところ。どちらも通る。
 struct Seen {
     request: Request,
-    start: Vec<PathBuf>,
-    commit: Vec<PathBuf>,
+    start: Vec<Touch>,
+    commit: Vec<Touch>,
     /// 済んだあとの様子。
     after: Box<View>,
 }
 
-/// 場面のとおりにしたアプリと、触ったところを聞く口と、依頼。
-fn set((name, kind, ask): Setting) -> (Scene<Told>, Touched, Request) {
-    let (files, mut told) = Told::new();
-    let mut scene = Scene::on(kind, 5_000, files);
-    told.spare(&scene.workspace.at("recovery"));
+/// 場面のとおりにしたアプリと、錠の中を包むものと、依頼。
+fn set((name, kind, ask): Setting) -> (Scene<Disk>, Locked, Request) {
+    let mut scene = Scene::on(kind, 5_000, Disk);
+    let locked = Locked::sparing(&scene.workspace.at("recovery"));
     let at = |name: &str| scene.workspace.at(name);
     let library = LibraryHome::chosen_in(&at("library.json"), at("library"));
     let sounds = SoundHome::at(&at("app"));
@@ -561,32 +558,30 @@ fn set((name, kind, ask): Setting) -> (Scene<Told>, Touched, Request) {
         .with_sounds(Ok(sounds));
     let request = ask(&mut scene);
     assert_eq!(request.name(), name);
-    (scene, told, request)
+    (scene, locked, request)
 }
 
 /// アプリ本体と同じに、読むものを錠の外で読んでから、依頼を実行する。返すのは、答えと、錠の中で触ったところ。
 fn ask(
     app: &mut App,
-    told: &Touched,
+    locked: &Locked,
     request: &Request,
-) -> (Withheld<Result<View, Error>>, Vec<PathBuf>) {
-    drop(told.since());
-    let ahead = app.ahead(request);
-    let mut touched = told.since();
-    let fetched = ahead.map(|ahead| told.apart(|| ahead.read()));
-    let answer = app.execute_apart(Order::with(request, fetched));
-    touched.extend(told.since());
+) -> (Withheld<Result<View, Error>>, Vec<Touch>) {
+    let (ahead, mut touched) = locked.run(|| app.ahead(request));
+    let fetched = ahead.map(Ahead::read);
+    let (answer, more) = locked.run(|| app.execute_apart(Order::with(request, fetched)));
+    touched.extend(more);
     (answer, touched)
 }
 
 fn see(setting: Setting) -> Seen {
     let name = setting.0;
-    let (mut scene, told, request) = set(setting);
+    let (mut scene, locked, request) = set(setting);
     let (exporter, waiting) = channel();
     let (given, stores) = channel();
     scene.app = scene.app.with_exporter(exporter).with_storer(given);
-    let (answer, start) = ask(&mut scene.app, &told, &request);
-    let answer = told.apart(|| answer.wait());
+    let (answer, start) = ask(&mut scene.app, &locked, &request);
+    let answer = answer.wait();
     // 音を鳴らす側のないアプリでは、鳴らすところで断られる。フォルダを探すのは、その前。
     let is_silent = matches!(
         (&request, &answer),
@@ -594,24 +589,23 @@ fn see(setting: Setting) -> Seen {
     );
     assert!(answer.is_ok() || is_silent, "{name}: {:?}", answer.err());
     let work = scene.works.try_recv().ok();
-    let finished = work.map(|work| told.apart(|| work.run()));
+    let finished = work.map(Work::run);
     let export = waiting.try_recv().ok();
-    let written: Option<Exported> = export.map(|export: Exporting| told.apart(|| export.run()));
-    let answer = match (finished, written) {
+    let written: Option<Exported> = export.map(Exporting::run);
+    let (answer, mut commit) = locked.run(|| match (finished, written) {
         (Some(finished), None) => Some(scene.app.execute_apart(finished)),
         (None, Some(written)) => Some(scene.app.execute_apart(written)),
         _ => None,
-    };
-    let mut commit = told.since();
+    });
     if let Some(answer) = answer {
-        told.apart(|| answer.wait()).expect(name);
+        answer.wait().expect(name);
     }
     // 保存は、写し終えてから始まることもある。
     if let Ok(store) = stores.try_recv() {
-        let written = told.apart(|| store.run());
-        let answer = scene.app.execute_apart(written);
-        commit.extend(told.since());
-        told.apart(|| answer.wait()).expect(name);
+        let written = store.run();
+        let (answer, confirm) = locked.run(|| scene.app.execute_apart(written));
+        commit.extend(confirm);
+        answer.wait().expect(name);
     }
     Seen {
         request,
@@ -653,14 +647,101 @@ fn what_touches_the_disk_under_the_lock_is_exactly_what_has_a_reason() {
     );
 }
 
+/// 曲のそばに残った、中身のある書きかけ。
+fn drafts(workspace: &Workspace) -> Vec<PathBuf> {
+    let mut folders = vec![workspace.at("songs")];
+    let mut found = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).expect("list") {
+            let entry = entry.expect("entry");
+            let about = entry.metadata().expect("look");
+            let is_draft = entry.file_name().to_string_lossy().contains(".aoto-tmp-");
+            if about.is_dir() {
+                folders.push(entry.path());
+            } else if is_draft && about.len() > 0 {
+                found.push(entry.path());
+            }
+        }
+    }
+    found
+}
+
+/// 仕事を、準備のあと、どうやって確定させないか。
+const STOPS: [fn(JobId) -> Request; 3] = [
+    |job| Request::JobCancel { job: Some(job) },
+    |_| Request::New { expected: ANY },
+    |_| Request::Quit {
+        discard: true,
+        expected: ANY,
+    },
+];
+
+/// 準備が済んでからやめた仕事は、書きかけを残さず、消すのは錠を放してから。確定では触ってよい依頼も、ここに例外はない。
+#[test]
+fn a_stopped_job_lets_go_of_what_it_prepared_after_the_lock() {
+    let mut let_go = BTreeSet::new();
+    for setting in SETTINGS {
+        for stop in STOPS {
+            let (mut scene, locked, request) = set(setting);
+            let (answer, _) = ask(&mut scene.app, &locked, &request);
+            let started = answer.wait().ok().and_then(|view| view.started);
+            let Some((job, work)) = started.zip(scene.works.try_recv().ok()) else {
+                // 仕事にしない依頼。
+                break;
+            };
+            let finished = work.run();
+            let asked = stop(job);
+            // 確定のあいだはやめられない、と断る仕事がある。文書が替われば、それでも確定しない。
+            if scene.app.execute(&asked).is_err() && matches!(asked, Request::JobCancel { .. }) {
+                continue;
+            }
+            let (answer, seen) = locked.run(|| scene.app.execute_apart(finished));
+            assert_eq!(seen, [], "{} ({:?})", setting.0, stop(job));
+            let ((), after) = locked.run(|| drop(answer.wait()));
+            if after.iter().any(|touch| touch.what == "remove") {
+                let_go.insert(setting.0);
+            }
+            let left = drafts(&scene.workspace);
+            assert!(left.is_empty(), "{} left {left:?}", setting.0);
+        }
+    }
+    for name in [
+        "AssetImport",
+        "AssetsImport",
+        "AssetLocate",
+        "AssetCollect",
+        "Bounce",
+        "TableCut",
+        "TakeRecover",
+    ] {
+        assert!(
+            let_go.contains(name),
+            "{name} は、消すところまで来ていません"
+        );
+    }
+}
+
+/// 別の場所への保存を断っても、そのために開いたフォルダを閉じるのは、錠を放してから。
+#[test]
+fn a_refused_save_closes_the_folders_it_opened_after_the_lock() {
+    let mut scene = Scene::on(Kind::Import, 5_000, Disk);
+    let locked = Locked::sparing(&scene.workspace.at("recovery"));
+    let request = save(Some(scene.workspace.at("nowhere/two.aoto")));
+    let (answer, seen) = ask(&mut scene.app, &locked, &request);
+    assert_eq!(seen, []);
+    let (refused, after) = locked.run(|| answer.wait().is_err());
+    assert!(refused);
+    assert!(after.iter().any(|touch| touch.what == "close"), "{after:?}");
+}
+
 /// 音を写す保存も、始まりでも、写し終えたところでも、確かめるところでも触らない。書いたことも確かめる: 何もしなければ、触らないのは当たり前。
 #[test]
 fn a_save_that_copies_sounds_elsewhere_never_touches_the_disk_under_the_lock() {
     let mut song = None;
     for setting in SETTINGS.iter().filter(|(name, ..)| *name == "Save") {
         let seen = see(*setting);
-        assert_eq!(seen.start, Vec::<PathBuf>::new());
-        assert_eq!(seen.commit, Vec::<PathBuf>::new());
+        assert_eq!(seen.start, []);
+        assert_eq!(seen.commit, []);
         if let Request::Save { path: Some(_), .. } = seen.request {
             song = Some(seen.after);
         }
@@ -676,16 +757,15 @@ proptest! {
     /// どの依頼を、どの順に実行しても、同じ。例外にできるのは、[`SETTINGS`] に場面のある依頼だけ。
     #[test]
     fn no_request_touches_the_disk_under_the_lock_without_a_reason(
-        steps in prop::collection::vec((any_request(vec!["/nowhere/one.aoto".into()]), 0..4_u8), 1..12),
+        steps in prop::collection::vec((any_request(vec!["/nowhere/one.aoto".into()]), 0..4_u8, any::<bool>()), 1..12),
     ) {
-        let (files, mut told) = Told::new();
-        let mut scene = Scene::on(Kind::Import, 5_000, files);
-        told.spare(&scene.workspace.at("recovery"));
+        let mut scene = Scene::on(Kind::Import, 5_000, Disk);
+        let locked = Locked::sparing(&scene.workspace.at("recovery"));
         // 書き出しは、進めない: 書き先は、テストを動かしたフォルダ。
         let (exporter, _exports) = channel();
         let (given, stores) = channel();
         scene.app = scene.app.with_exporter(exporter).with_storer(given);
-        for (request, place) in steps {
+        for (request, place, stop) in steps {
             match place {
                 0 => drop(scene.app.execute(&Request::New { expected: ANY })),
                 1 => drop(scene.app.execute(&open(scene.workspace.at("songs/one.aoto")))),
@@ -698,27 +778,27 @@ proptest! {
                     || SETTINGS.iter().any(|(name, ..)| *name == request.name()),
                 "{} には、場面がありません", request.name()
             );
-            let (answer, start) = ask(&mut scene.app, &told, &request);
+            let (answer, start) = ask(&mut scene.app, &locked, &request);
             prop_assert!(own.start.is_some() || start.is_empty(), "start of {:?}: {:?}", request, start);
             drop(answer);
             if let Ok(work) = scene.works.try_recv() {
-                let finished = told.apart(|| work.run());
-                let answer = scene.app.execute_apart(finished);
-                let commit = told.since();
-                prop_assert!(own.commit.is_some() || commit.is_empty(), "commit of {:?}: {:?}", request, commit);
+                let job = Some(work.job());
+                let finished = work.run();
+                let stopped = stop && scene.app.execute(&Request::JobCancel { job }).is_ok();
+                let (answer, commit) = locked.run(|| scene.app.execute_apart(finished));
+                prop_assert!(
+                    (own.commit.is_some() && !stopped) || commit.is_empty(),
+                    "commit of {:?} (stopped: {}): {:?}", request, stopped, commit
+                );
                 drop(answer);
             }
-            drop(told.since());
             while let Ok(store) = stores.try_recv() {
-                let written = told.apart(|| store.run());
-                let answer = scene.app.execute_apart(written);
-                let confirm = told.since();
+                let written = store.run();
+                let (answer, confirm) = locked.run(|| scene.app.execute_apart(written));
                 prop_assert!(confirm.is_empty(), "confirm of {:?}: {:?}", request, confirm);
                 drop(answer);
-                drop(told.since());
             }
-            scene.app.flush();
-            let flushed = told.since();
+            let ((), flushed) = locked.run(|| scene.app.flush());
             prop_assert!(flushed.is_empty(), "while flushing: {:?}", flushed);
         }
     }
@@ -744,7 +824,7 @@ fn a_song_whose_folder_is_gone_is_refused_by_the_job_in_the_same_words() {
         if !kinds.contains(&setting.0) {
             continue;
         }
-        let (mut scene, _told, request) = set(setting);
+        let (mut scene, _locked, request) = set(setting);
         // 外の音を切るところを尋ねるだけなら、曲のフォルダは要らない。
         if matches!(&request, Request::TableCut { order, .. } if order.dry_run) {
             continue;
