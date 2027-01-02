@@ -417,6 +417,24 @@ fn a_sound_is_made_for_the_tempo_where_it_starts() {
     assert_eq!(song(&rig), 80.0);
 }
 
+/// 鳴り始めたことを、制御側がまだ見ていなくても、鳴っている音を切って作り直さない。
+#[test]
+fn a_sound_that_has_just_begun_is_not_made_again() {
+    let rig = rolling();
+    first(&rig, BLOCK);
+    rig.play_and_read(&two_sounds(&rig).0);
+    first(&rig, BLOCK);
+    // 刻みなしで、境界を少し過ぎるまで。
+    for _ in 2..=BAR / BLOCK {
+        rig.pump(BLOCK);
+    }
+    assert_eq!(rig.sound_now().state, waiting_at(2, 1), "まだ見ていない");
+    rig.run(&dispatch(Command::TempoSet { bpm: 90.0 }));
+    assert!(rig.errand().is_none());
+    let rest: Vec<f32> = (0..5).flat_map(|_| rig.pump(BLOCK)).collect();
+    assert!(rest.iter().all(|value| *value != 0.0), "途切れない");
+}
+
 /// もとの速さで鳴る音は、テンポが変わっても作り直さない。そのまま、次の拍を待つ。
 #[test]
 fn a_sound_at_its_own_speed_is_not_made_again() {

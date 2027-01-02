@@ -324,9 +324,11 @@ impl Previews {
 
     /// 曲の境界を待っている音が、そこでの曲のテンポ `tempo` にもう合っていなければ、作り直す。間に合う境界から鳴る。`changed` なら、人が曲を変えた。
     ///
+    /// 鳴り始めた音は切らない。見てから止めるまでのあいだに鳴り始めるかもしれないので、まだ待っているかは見ずに、やめさせられたか ([`Booth::withdraw`]) で決める。
+    ///
     /// 変えていないのに何度も作り直すのは、作るあいだに境界が過ぎて、次の境界のテンポがまた違うとき。[`MOST_REMADE`] でやめて、合わないまま鳴らす。
     pub fn refit(&mut self, booth: Option<&mut Booth>, tempo: &Tempo, changed: bool) -> bool {
-        let (Some(now), Some(booth)) = (self.now.as_ref().filter(|now| now.is_waiting()), booth)
+        let (Some(now), Some(booth)) = (self.now.as_ref().filter(|now| now.is_going()), booth)
         else {
             return false;
         };
@@ -340,6 +342,10 @@ impl Previews {
         let remade = if changed { 0 } else { now.remade };
         let wanted = tempo.at(place);
         if is_own || wanted == song.tempo || remade >= MOST_REMADE {
+            return false;
+        }
+        // まだ声に渡していないものは、鳴り始めない。
+        if now.dial.is_some() && now.held.is_none() && !booth.withdraw() {
             return false;
         }
         let play = again.again(Beside {
