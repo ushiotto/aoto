@@ -19,7 +19,7 @@ linux-x86_64 demo_chorus 0bf2b68930b734db
 linux-x86_64 demo_compressor_limiter b66b91eb3d8724d1
 linux-x86_64 demo_note_devices 44606e00f05e01ed
 linux-x86_64 demo_master_chain b8e867d836409734
-linux-x86_64 demo_envelopes 1923c7bc18d9034a
+linux-x86_64 demo_envelopes 9a515b10d3780dca
 linux-x86_64 demo_racks fa881e128d759b1b
 linux-x86_64 sampler_riff 86ca4f4d7f432057
 linux-x86_64 drum_kit c393520ebd22dab2
@@ -67,7 +67,7 @@ linux-x86_64 edited-filter/moved 8840552e087683c1
 linux-x86_64 edited-filter/inserted 3a0b3190760e5145
 linux-x86_64 edited-filter/removed a34d8f1c6e5cea05
 linux-x86_64 edited-filter/tail 3210e7dd31ea2fc5
-linux-x86_64 edited-filter/turned ceccb4d820f0e7d5
+linux-x86_64 edited-filter/turned ded42e0364934c25
 linux-x86_64 edited-filter/swayed 4bf533034073b1a5
 linux-x86_64 edited-filter/hurried d54be1066f7197bd
 linux-x86_64 edited-filter/relaunched ec65ace79fdacd05
@@ -157,7 +157,7 @@ macos-x86_64 demo_compressor_limiter b66b91eb3d8724d1
 macos-x86_64 demo_delay_reverb 7ef01e8d3eebc7f9
 macos-x86_64 demo_chorus 0bf2b68930b734db
 macos-x86_64 demo_drop 7a584cd065f89911
-macos-x86_64 demo_envelopes 1923c7bc18d9034a
+macos-x86_64 demo_envelopes 9a515b10d3780dca
 macos-x86_64 demo_racks fa881e128d759b1b
 macos-x86_64 demo_eq_saturator c40bc013fcffc31d
 macos-x86_64 demo_master_chain b8e867d836409734
@@ -211,7 +211,7 @@ macos-x86_64 edited-filter/moved 8840552e087683c1
 macos-x86_64 edited-filter/inserted 3a0b3190760e5145
 macos-x86_64 edited-filter/removed a34d8f1c6e5cea05
 macos-x86_64 edited-filter/tail 3210e7dd31ea2fc5
-macos-x86_64 edited-filter/turned ceccb4d820f0e7d5
+macos-x86_64 edited-filter/turned ded42e0364934c25
 macos-x86_64 edited-filter/swayed 4bf533034073b1a5
 macos-x86_64 edited-filter/hurried d54be1066f7197bd
 macos-x86_64 edited-filter/relaunched ec65ace79fdacd05
