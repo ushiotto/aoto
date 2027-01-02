@@ -54,7 +54,7 @@ fn written(samples: Vec<f64>, course: &Course) -> Studio {
     let all = markers(course, frames);
     let (end, last) = *all.last().expect("the end");
     let mut studio = with_clip(mono(samples), 1_000.0);
-    studio.run(&[source_tempo(last * 60.0 * RATE / frames as f64)]);
+    studio.run(&[source_tempo(kept(last * 60.0 * RATE / frames as f64))]);
     let inner = &all[..all.len() - 1];
     for (frame, beat) in inner {
         studio.run(&[marker(*frame, *beat)]);
