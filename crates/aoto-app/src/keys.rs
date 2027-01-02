@@ -57,7 +57,7 @@ impl App {
         let home = home.map_err(|why| Error::NoKeys(why.clone()))?;
         let progress = Progress::default();
         let task = Task {
-            files: self.files.clone(),
+            files: self.files.lent(),
             wait: PATIENCE,
             progress: &progress,
         };

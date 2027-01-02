@@ -132,9 +132,13 @@ impl Seat {
             return self.ready.is_some();
         }
         let app = self.app.as_mut().expect("running");
-        self.ready
-            .take()
-            .is_some_and(|finished| app.execute(finished).is_ok())
+        let Some(finished) = self.ready.take() else {
+            return false;
+        };
+        let passed = app.execute(finished).is_ok();
+        // 片付けは、決めてから、もう 1 度準備する。そのあいだにも、ほかの手が挟まる。
+        self.waiting = self.works.try_recv().ok();
+        passed
     }
 
     /// 通っても断られてもよい。通ったかを返す。
@@ -227,7 +231,8 @@ impl Seat {
         if view.started.is_some() {
             self.waiting = Some(self.works.try_recv().expect("the work"));
             if !std::mem::take(&mut self.later) {
-                return self.go_on(&Step::Commit);
+                let passed = self.go_on(&Step::Commit);
+                return passed && (self.waiting.is_none() || self.go_on(&Step::Commit));
             }
         }
         true

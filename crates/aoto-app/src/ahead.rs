@@ -347,8 +347,8 @@ pub(crate) fn silent(path: &Path) -> Error {
 impl App {
     /// 依頼 `request` を実行する前に、錠の外で読んでおくもの。なければ `None`: 読まない依頼か、読むまでもなく断る依頼。
     ///
-    /// 断ると見て `None` を返したあと、錠を取るまでに事情が変わって (いまの文書が、前提の版になった、など) 通ることになれば、実行する側が、
-    /// 錠の中で読む。まれで、答えるドライブなら害はない。
+    /// 断ると見て `None` を返したあと、錠を取るまでに事情が変わって (いまの文書が、前提の版になった、など) 通ることになれば、実行する側が断る
+    /// ([`Error::Overtaken`]。まれで、もう 1 度頼めばよい)。
     #[must_use]
     pub fn ahead(&self, request: &Request) -> Option<Ahead> {
         let (what, expected) = match request {
@@ -394,7 +394,7 @@ impl App {
     /// 書く先を見るだけ。そのあいだに文書が替わっても、断らない。
     fn look_ahead(&self, what: What) -> Ahead {
         Ahead {
-            files: self.files.clone(),
+            files: self.files.lent(),
             seen: None,
             what,
         }
@@ -416,12 +416,17 @@ impl App {
         self.document.path() != Some(path)
     }
 
+    /// 見ておいたものがないか、古いときに、ここで見るためのディスク。アプリ本体では、錠の中なので見ずに断る: もう 1 度頼めば、見てから来る。
+    fn here(&self) -> Result<&Disk, Error> {
+        self.files.here().ok_or(Error::Overtaken)
+    }
+
     /// 書き出す先 `out` を見た結果。見ておいたものがなければ、ここで見る。
     pub(crate) fn aimed(&self, out: &Path, found: Option<Found>) -> Result<Aim, Error> {
         match found {
             Some(Found::Aim(aim)) => Ok(aim),
             Some(Found::Silent) => Err(silent(out)),
-            _ => Ok(Aim::at(&self.files, &self.aiming(out))),
+            _ => Ok(Aim::at(self.here()?, &self.aiming(out))),
         }
     }
 
@@ -435,7 +440,7 @@ impl App {
         match found {
             Some(Found::SaveTo(checked)) => checked?,
             Some(Found::Silent) => return Err(silent(path)),
-            _ => self.aiming(path).check(&*self.files)?,
+            _ => self.aiming(path).check(&**self.here()?)?,
         }
         Ok(())
     }
@@ -449,7 +454,7 @@ impl App {
         let aim = match found {
             Some(Found::SaveAs(aim)) if aim.of == self.assets_of() => Some(*aim),
             Some(Found::Silent) => None,
-            _ => SaveAim::at(&self.files, self.aiming(path), self.assets_of(), &here),
+            _ => SaveAim::at(self.here()?, self.aiming(path), self.assets_of(), &here),
         };
         aim.ok_or_else(|| silent(path))
     }

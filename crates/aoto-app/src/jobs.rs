@@ -51,13 +51,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aoto_core::{AssetId, AssetSource, Beats, Revision, SceneId, TakeTurn, TimeSignature, TrackId};
-use aoto_file::assets::{self, Located, Ready, Restorable, Survey, Task};
+use aoto_file::assets::{self, Located, Ready, Survey, Task, Unused};
 use aoto_file::recovery::Recovered;
 use aoto_file::sounds::Token;
 use aoto_file::takes::{Hold, Listing, Takes};
 use aoto_file::{
-    AssetCheck, AssetError, AssetFolder, Belief, FileError, Files, Held, Identity, LibraryHome,
-    Progress, References, SoundHome, Target, LOCK_WAIT,
+    AssetCheck, AssetError, AssetFolder, Belief, FileError, Files, Held, Identity, LeftFile,
+    LibraryHome, Progress, References, SoundHome, Target, UnusedFile, LOCK_WAIT,
 };
 use aoto_ipc::{
     DocumentId, Job, JobId, JobKind, JobState, MidiListing, MidiWritten, PresetReport, Request,
@@ -72,6 +72,8 @@ use crate::midi_export::MidiWriting;
 use crate::midi_files::{MidiClip, MidiWant};
 use crate::placing::{Copied, Laid, Made, Named};
 use crate::presets::{fetch, Act, PresetReady, Spot};
+use crate::purging;
+use crate::purging::PutAway;
 use crate::several::Landings;
 use crate::table_cuts::{TableCutting, TableReady};
 use crate::{recording, sounds, AssetWork, Error};
@@ -173,6 +175,8 @@ pub(crate) enum Plan {
         /// 片付けるなら、いまの文書の押さえ。
         purging: Option<Shared>,
     },
+    /// 確かめたもののうち、片付けると決まったものを、隔離に移す ([`crate::purging`])。
+    PutAway(Box<PutAway>),
     Restore {
         folder: AssetsOf,
         batch: Option<String>,
@@ -261,8 +265,13 @@ pub(crate) enum Prepared {
     /// 置くのは、プロジェクトファイルと一緒。
     SaveAs(Target, Ready<Disk>),
     Verify(BTreeMap<Identity, AssetCheck>),
+    /// 片付けてよいかもしれないもの。決めるのは、錠の中 ([`App::onward`])。
     Survey(Survey<Disk>),
-    Restore(Restorable<Disk>),
+    /// 使われていないもの。確かめたあとで指されたものも、まだ入っている。
+    Unused(Box<Unused>),
+    PutAway(Box<Unused>),
+    /// 戻したものと、戻せなかったもの。
+    Restored(Vec<UnusedFile>, Vec<LeftFile>),
     Take(Box<TakeReady>),
     Takes(Listing),
     Library(Box<PresetReport>),
@@ -278,7 +287,7 @@ pub(crate) enum Prepared {
 impl Prepared {
     /// 確定が、文書のフォルダの音を動かすか。動かす前に、文書のものとして押さえる。
     pub(crate) const fn moves_sounds(&self) -> bool {
-        matches!(self, Self::SaveAs(..) | Self::Survey(_) | Self::Restore(_))
+        matches!(self, Self::SaveAs(..))
     }
 }
 
@@ -432,20 +441,8 @@ impl Plan {
                 project,
                 references,
                 purging,
-            } => {
-                let folder = folder.find(&task.files)?;
-                let references = match project {
-                    Some(path) => aoto_file::references_of(&task.files, &path, references)?,
-                    None => references,
-                };
-                let is_purge = purging.is_some();
-                if let Some(own) = purging {
-                    let mut held = own.kept().wait_for_held();
-                    assets::may_purge(&task.files, &folder, &mut held, &references)?;
-                }
-                let survey = assets::prepare_survey(task, &folder, &references.keep, is_purge)?;
-                Prepared::Survey(survey)
-            }
+            } => purging::survey(task, &folder, (project.as_deref(), references), purging)?,
+            Self::PutAway(own) => Prepared::PutAway(Box::new(own.run(&task.files, task.progress)?)),
             Self::Take {
                 folder,
                 takes,
@@ -490,10 +487,18 @@ impl Plan {
                 Prepared::Takes(listing.map_err(|error| Error::NoTakes(error.to_string()))?)
             }
             Self::Restore { folder, batch } => {
-                let folder = folder.find(&task.files)?;
-                let found =
-                    assets::prepare_restore(task, &folder, Held::default(), batch.as_deref())?;
-                Prepared::Restore(found)
+                let (files, progress) = (Arc::clone(&task.files), task.progress);
+                let old = folder.find(&files)?;
+                let found = assets::prepare_restore(task, &old, Held::default(), batch.as_deref())?;
+                let now = folder.find(&files)?;
+                // 足りない音が戻るだけで、参照は変わらない。ここから先は、やめられない。
+                if !progress.commit() {
+                    return Err(Error::Cancelled {
+                        why: Stopped::Asked,
+                    });
+                }
+                let (restored, left) = found.commit(&now)?;
+                Prepared::Restored(restored, left)
             }
         };
         Ok(what.into())

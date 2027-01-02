@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use aoto_app::{Error, Work};
+use aoto_app::{Ahead, Error, Order, Work};
 use aoto_core::{AssetSource, Command, CommandError, MAX_ASSETS};
 use aoto_file::{Dir, Disk, Files as _, Identify, Identity};
 use aoto_ipc::{AssetStatus, JobId, Request};
@@ -284,6 +284,27 @@ fn the_folder_of_a_first_sound_is_held_even_if_the_answer_never_looks_at_it() {
     let finished = work.run();
     drop(scene.app.execute_apart(finished));
     let folder = std::fs::File::open(song.with_extension("aoto.assets")).expect("open");
+    let taken = folder.try_lock();
+    assert!(
+        matches!(taken, Err(std::fs::TryLockError::WouldBlock)),
+        "{taken:?}"
+    );
+}
+
+/// 開いた曲のフォルダも、答えが見ずに手放されても、文書が押さえている: 読んでおいたものが、持ってくる。
+#[test]
+fn the_folder_of_an_opened_project_is_held_even_if_nobody_reads_the_answer() {
+    let mut scene = Scene::on(Kind::Import, 5_000, Disk);
+    let song = scene.workspace.at("songs/one.aoto");
+    run(&mut scene.app, &Request::New { expected: ANY });
+    let folder = std::fs::File::open(song.with_extension("aoto.assets")).expect("open");
+    folder.try_lock().expect("nobody holds it");
+    folder.unlock().expect("free");
+
+    let request = open(song);
+    let fetched = scene.app.ahead(&request).map(Ahead::read);
+    let answer = (scene.app).execute_apart(Order::with(&request, fetched));
+    drop(answer.without_look());
     let taken = folder.try_lock();
     assert!(
         matches!(taken, Err(std::fs::TryLockError::WouldBlock)),

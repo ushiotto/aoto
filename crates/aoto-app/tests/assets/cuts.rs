@@ -458,7 +458,7 @@ fn a_question_gives_way_to_every_kind_of_job_that_starts() {
         assert!(matches!(cause(&error), Error::QuestionGaveWay), "{error:?}");
         assert_eq!(scene.project(), before);
         assert_eq!(scene.app.job().expect("a job").id, id);
-        scene.app.execute(work.run()).expect("the job");
+        through(&mut scene.app, &scene.works, work.run()).expect("the job");
         assert!(scene.app.job().is_none());
     }
 }

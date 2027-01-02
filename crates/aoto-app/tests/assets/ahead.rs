@@ -292,11 +292,8 @@ fn sounds_left_by_the_first_save_survive_the_next_start() {
     }
 }
 
-/// 書き出しも、同じ。見たのは頼んだときで、仕事が書き始めるときではない。
-#[test]
-fn a_file_placed_after_the_target_was_looked_at_is_not_replaced_by_an_export() {
-    let workspace = Workspace::new("ahead-export");
-    let mut app = workspace.app();
+/// 書き出せるもの: 音の 1 つあるクリップ。
+fn one_note(app: &mut App) {
     for command in [
         Command::TrackAdd { name: "T".into() },
         Command::SceneAdd { name: "S".into() },
@@ -314,8 +311,16 @@ fn a_file_placed_after_the_target_was_looked_at_is_not_replaced_by_an_export() {
             velocity: 100,
         },
     ] {
-        run(&mut app, &dispatch(command));
+        run(app, &dispatch(command));
     }
+}
+
+/// 書き出しも、同じ。見たのは頼んだときで、仕事が書き始めるときではない。
+#[test]
+fn a_file_placed_after_the_target_was_looked_at_is_not_replaced_by_an_export() {
+    let workspace = Workspace::new("ahead-export");
+    let mut app = workspace.app();
+    one_note(&mut app);
     for (name, request) in [
         ("mix.wav", {
             let order = export(workspace.at("mix.wav"));
@@ -328,6 +333,34 @@ fn a_file_placed_after_the_target_was_looked_at_is_not_replaced_by_an_export() {
         std::fs::write(&target, "somebody's").expect("placed");
         land(&mut app, &request, fetched).expect_err(name);
         assert_eq!(std::fs::read(&target).expect("kept"), b"somebody's");
+    }
+}
+
+/// アプリ本体は、見ておいたものがなければ、錠の中で見ずに断る。見てから頼めば通る。
+#[test]
+fn the_app_refuses_a_target_that_nobody_looked_at_instead_of_looking_under_its_lock() {
+    let workspace = Workspace::new("ahead-unseen");
+    let mut app = workspace.app();
+    one_note(&mut app);
+    let order = export(workspace.at("mix.wav"));
+    for (name, request) in [
+        ("mix.wav", Request::Export { order }),
+        ("song.mid", midi_export(&workspace)),
+        ("song.aoto", save(Some(workspace.at("song.aoto")))),
+    ] {
+        let before = app.view().document;
+        let unseen = app.execute_apart(&request).wait();
+        assert!(
+            matches!(unseen, Err(Error::Overtaken)),
+            "{name}: {unseen:?}"
+        );
+        assert!(!workspace.at(name).exists(), "{name}");
+        assert_eq!(app.view().document, before, "{name}");
+
+        let fetched = fetch(&app, &request);
+        let seen = app.execute_apart(Order::with(&request, Some(fetched)));
+        seen.wait().expect(name);
+        assert!(workspace.at(name).exists(), "{name}");
     }
 }
 

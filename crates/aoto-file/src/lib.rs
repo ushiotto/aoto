@@ -688,7 +688,7 @@ pub fn save_bringing<F: Files>(
 /// [`assets::Survey::purge`] と同じ。プロジェクトファイルがない・読めないとき (何が使われているか分からない)。
 pub fn purge_assets<F: Files, E: From<FileError>>(
     survey: assets::Survey<F>,
-    wait: Duration,
+    (wait, progress): (Duration, &Progress),
     path: &Path,
     held: &mut Held,
     references: impl FnOnce() -> Result<References, E>,
@@ -696,7 +696,9 @@ pub fn purge_assets<F: Files, E: From<FileError>>(
     let place = save::resolve(survey.files(), path)?;
     let _lock = save::lock(&place, wait)?;
     let folder = place.assets(survey.files())?;
-    survey.purge(&folder, held, || Ok(with_file(&place, references()?)?))
+    survey.purge(&folder, progress, held, || {
+        Ok(with_file(&place, references()?)?)
+    })
 }
 
 /// `references` に、プロジェクトファイル `path` のプロジェクトと履歴が指すものを足す。

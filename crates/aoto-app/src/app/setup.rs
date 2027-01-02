@@ -1,6 +1,7 @@
 //! アプリを作る。
 
 use crate::document::Document;
+use crate::drive::Drive;
 use crate::jobs::{Jobs, Line, Worker};
 use crate::lane::Lane;
 use crate::recording::{Recordings, Scribe};
@@ -129,7 +130,7 @@ impl App {
     /// ファイルの中身を、`files` を通して読み書きする (復旧用の記録は、作ったときのまま)。テストが、止まるディスクを渡すために使う。
     #[must_use]
     pub fn with_files(mut self, files: impl Files + Send + Sync + 'static) -> Self {
-        self.files = Arc::new(files);
+        self.files = Drive::new(Arc::new(files));
         self
     }
 
@@ -146,7 +147,7 @@ impl App {
             loads: None,
             sound: Speaker::new(sound),
             recovery: Err(unprotected.to_owned()),
-            files,
+            files: Drive::new(files),
             jobs: Jobs::new(),
             quitting: false,
             keeping: None,

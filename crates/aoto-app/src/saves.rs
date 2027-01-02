@@ -491,7 +491,7 @@ impl App {
         let writing = contents.identity();
         let store = Store {
             id,
-            files: Arc::clone(&self.files),
+            files: self.files.lent(),
             progress: Arc::clone(&progress),
             path: path.to_owned(),
             contents,

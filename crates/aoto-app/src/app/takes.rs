@@ -8,7 +8,6 @@ use aoto_file::takes::{About, Hold, Takes, TAKE_VERSION};
 use aoto_ipc::{AudioRefusal, JobId, KeptReason, Request, SlotRef, View};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
-use std::sync::Arc;
 
 impl App {
     /// 終える。どの道から終わるときも、ここを通る。編集の記録を書き出し (消さない)、このあとは何も始めない: 録っていたら、そこまで、
@@ -40,7 +39,7 @@ impl App {
         // 書き留められなくても、クリップは入っている。テイクは「録り終えた」のままなので、一覧に残り、また入れられる。
         // もう別のところに入ったテイクは、最初の行き先のまま。
         let document = self.document.id().to_string();
-        let _ = hold.published(&self.files, &document, clip.get());
+        let _ = hold.published(&self.files.lent(), &document, clip.get());
     }
 
     /// テイクの置き場。
@@ -116,7 +115,7 @@ impl App {
             channels,
             started_ms,
         };
-        let disk = Arc::clone(&self.files);
+        let disk = self.files.lent();
         let (taping, scribing) = self.recordings.thread(reel, (takes, disk), aim, about);
         let refused = match &mut self.recordings.scribe {
             Some(scribe) => scribe.start(scribing).err(),
@@ -281,7 +280,7 @@ impl App {
                 take: take.to_owned(),
             });
         }
-        let done = self.takes()?.discard(&self.files, take);
+        let done = self.takes()?.discard(&self.files.lent(), take);
         let done = done.map_err(Error::from);
         // 捨てたあとの片づけが終わらなかっただけなら、テイクはもうない。
         if done.as_ref().err().is_none_or(Error::is_not_durable) {
