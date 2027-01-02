@@ -1,4 +1,4 @@
-//! トラックの並び (`aoto_ipc::TrackList`: スロットと、曲の配置) は、変わったときにだけ画面へ渡る (`aoto_ipc::Opened`)。画面役は、届いた並びを
+//! トラックの並び (`aoto_ipc::TrackList`: スロット、曲の配置、ドラムのパッド) は、変わったときにだけ画面へ渡る (`aoto_ipc::Opened`)。画面役は、届いた並びを
 //! 番号と一緒に持つだけのもの (アプリ本体の画面の `logic/heldLists.ts` と同じ決まり)。並びの名前は書かない: 足した並びも、確かめられる。
 
 #![cfg(test)]
@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use aoto_app::App;
 use aoto_core::{
     Command, EnvelopePoint, EnvelopeTarget, MixParam, PointShape, Session, SongPosition,
+    MAX_PADS_PER_TRACK,
 };
 use aoto_ipc::{Expected, Numbers, Opened, Request};
 use proptest::prelude::*;
@@ -40,7 +41,19 @@ fn add(track: usize, start: f64) -> Command {
     }
 }
 
-/// どのトラックにも `each` 個ずつ配置を並べる。`lines` なら、どの配置にもエンベロープが 2 本ある。
+/// ノート `note` を鳴らすパッドを足す。
+fn add_pad(track: usize, note: u32) -> Command {
+    let all = json!({ "type": "pad_add", "track": track, "note": note, "name": "Kick" });
+    serde_json::from_value(all).expect("a command")
+}
+
+/// トラックの、番号 `pad` のパッドの音の位置を決める。
+fn pan_pad(track: usize, pad: usize, value: f32) -> Command {
+    let all = json!({ "type": "device_set_param", "track": track, "device": { "pad": pad }, "param": "pad_pan", "value": value });
+    serde_json::from_value(all).expect("a command")
+}
+
+/// どのトラックにも `each` 個ずつ、配置と、パッド (上限まで) を並べる。`lines` なら、どの配置にもエンベロープが 2 本ある。
 fn long_song(tracks: usize, each: u32, lines: bool) -> Session {
     let mut session = session(tracks);
     for track in 1..=tracks {
@@ -62,8 +75,12 @@ fn long_song(tracks: usize, each: u32, lines: bool) -> Session {
         let adds: Vec<Command> = (0..each)
             .map(|nth| add(track, f64::from(nth) * 4.0))
             .collect();
-        if !adds.is_empty() {
-            session.transact(&adds, None, None).expect("a song");
+        let pads = (0..each)
+            .take(MAX_PADS_PER_TRACK)
+            .map(|note| add_pad(track, note));
+        let all: Vec<Command> = adds.into_iter().chain(pads).collect();
+        if !all.is_empty() {
+            session.transact(&all, None, None).expect("a song");
         }
     }
     session
@@ -119,7 +136,7 @@ fn sent_in(json: &Value, name: &str) -> Vec<usize> {
     (0..tracks.len()).filter(|at| sent(&tracks[*at])).collect()
 }
 
-/// つまみを 1 段回した答えの大きさは、配置の数にもクリップの数にもよらない: 配置が上限の 4,096 個でも、回したトラック 1 本に
+/// つまみを 1 段回した答えの大きさは、配置の数にもクリップの数にもパッドの数にもよらない: 配置が上限の 4,096 個でも、回したトラック 1 本に
 /// 線つきの 512 個があっても。
 #[test]
 fn turning_a_knob_never_sends_a_list() {
@@ -129,6 +146,7 @@ fn turning_a_knob_never_sends_a_list() {
             let whole = sender.send(&Request::Show).expect("show");
             let songs = if each == 0 { 0 } else { tracks };
             assert_eq!(sent_in(&whole, "song").len(), songs);
+            assert_eq!(sent_in(&whole, "pads").len(), songs);
             assert_eq!(sent_in(&whole, "clips").len(), tracks);
             let turned = sender.send(&pan(1, 0.5)).expect("a turn");
             assert!(!turned.to_string().contains("\"list\""));
@@ -136,7 +154,7 @@ fn turning_a_knob_never_sends_a_list() {
         };
         let (none, long) = (size(0), size(each));
         // 残るのは、トラックごとの番号と、revision の桁。
-        assert!(long < none + tracks * 32, "{long} bytes, {none} without");
+        assert!(long < none + tracks * 64, "{long} bytes, {none} without");
     }
 }
 
@@ -148,11 +166,12 @@ fn only_the_list_that_changed_is_sent_and_a_restored_one_is_new() {
     let run = |command: Command| Request::dispatch(command);
     let mut sent = |request: Request| {
         let answer = sender.send(&request).expect("ran");
-        (sent_in(&answer, "clips"), sent_in(&answer, "song"))
+        ["clips", "song", "pads"].map(|name| sent_in(&answer, name))
     };
-    let both = |tracks: &[usize]| (tracks.to_vec(), tracks.to_vec());
-    let only = |clips: &[usize], song: &[usize]| (clips.to_vec(), song.to_vec());
-    assert_eq!(sent(Request::Show), both(&[0, 1, 2]));
+    let every = |tracks: &[usize]| [(); 3].map(|()| tracks.to_vec());
+    let only = |clips: &[usize], song: &[usize]| [clips.to_vec(), song.to_vec(), vec![]];
+    let pads = |pads: &[usize]| [vec![], vec![], pads.to_vec()];
+    assert_eq!(sent(Request::Show), every(&[0, 1, 2]));
     assert_eq!(sent(run(add(2, 40.0))), only(&none, &[1]));
     assert_eq!(sent(run(Command::Undo)), only(&none, &[1]));
     assert_eq!(sent(run(Command::Redo)), only(&none, &[1]));
@@ -163,19 +182,22 @@ fn only_the_list_that_changed_is_sent_and_a_restored_one_is_new() {
     };
     assert_eq!(sent(run(clip)), only(&[2], &none));
     assert_eq!(sent(run(Command::Undo)), only(&[2], &none));
-    assert_eq!(sent(pan(2, 0.25)), both(&none));
+    assert_eq!(sent(run(pan_pad(1, 2, 0.5))), pads(&[0]));
+    assert_eq!(sent(run(Command::Undo)), pads(&[0]));
+    assert_eq!(sent(run(add_pad(3, 60))), pads(&[2]));
+    assert_eq!(sent(pan(2, 0.25)), every(&none));
     let remove = Command::TrackRemove { track: 2.into() };
-    assert_eq!(sent(run(remove)), both(&none));
+    assert_eq!(sent(run(remove)), every(&none));
     assert_eq!(
         sent(run(Command::Undo)),
-        both(&[1]),
+        every(&[1]),
         "戻ったトラックは、もう 1 度"
     );
-    assert_eq!(sent(Request::Show), both(&[0, 1, 2]), "読み直せば、すべて");
+    assert_eq!(sent(Request::Show), every(&[0, 1, 2]), "読み直せば、すべて");
     let new = Request::New {
         expected: Expected::NOTHING,
     };
-    assert_eq!(sent(new), both(&none));
+    assert_eq!(sent(new), every(&none));
 }
 
 /// 開いた文書の曲は、どれも同じ番号から始まる。同じ番号でも、別の文書の曲は、渡したことにならない。
@@ -188,7 +210,7 @@ fn the_same_number_in_another_document_is_sent() {
     let track = |view: &Value| {
         let own = &view["project"]["tracks"][0];
         let at = |name: &str| own[name]["at"].clone();
-        (own["id"].clone(), at("clips"), at("song"))
+        (own["id"].clone(), at("clips"), at("song"), at("pads"))
     };
     assert_ne!(first["document"], other["document"]);
     assert_eq!(
@@ -196,7 +218,7 @@ fn the_same_number_in_another_document_is_sent() {
         track(&other),
         "番号が重ならないと、試したことにならない"
     );
-    for name in ["clips", "song"] {
+    for name in ["clips", "song", "pads"] {
         assert_eq!(
             (sent_in(&first, name), sent_in(&other, name)),
             (vec![0], vec![0])
@@ -298,6 +320,10 @@ fn requests() -> impl Strategy<Value = Request> {
         3 => (track.clone(), 1..4_usize, track.clone(), 1..4_usize).prop_map(|(own, scene, to, at)| slot("clip_copy", own, scene, to, at)),
         2 => (track.clone(), 1..4_usize, track.clone(), 1..4_usize).prop_map(|(own, scene, to, at)| slot("clip_move", own, scene, to, at)),
         2 => (track.clone(), 1..4_usize).prop_map(|(own, scene)| Command::ClipClear { track: own.into(), scene: scene.into() }),
+        3 => (track.clone(), 0..6_u32).prop_map(|(own, note)| add_pad(own, note)),
+        3 => (track.clone(), 1..4_usize, any::<bool>())
+            .prop_map(|(own, pad, side)| pan_pad(own, pad, if side { 0.5 } else { -0.5 })),
+        1 => track.clone().prop_map(|own| Command::PadsClear { track: own.into() }),
         1 => Just(Command::SceneAdd { name: "B".into() }),
         1 => (1..4_usize).prop_map(|scene| Command::SceneRemove { scene: scene.into() }),
         3 => (track, any::<bool>()).prop_map(|(own, side)| Command::TrackSetMix {

@@ -16,7 +16,8 @@ import { midiStatus } from "./midiFixtures";
 import type { ClipRequest, LineRequest, ReadRequest } from "../logic/request";
 import { createOpenedLines } from "./linesSent";
 import { outlineOf, tableBy, tempoOf } from "./samplerFixture";
-import { clipOf, createOpened, createSentLists } from "./summary";
+import { createSentLists } from "./sentLists";
+import { clipOf, createOpened } from "./summary";
 
 export { clipOf } from "./summary";
 

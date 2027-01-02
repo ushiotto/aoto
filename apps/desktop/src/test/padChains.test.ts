@@ -2,7 +2,7 @@
 // (crates/aoto-harness/tests/window_rules.rs)。落ちたら、アプリの決まりが正しい: src/logic/ の側を直す。
 import { expect, it, test } from "vitest";
 import { chainHears, exitOf, exitPick } from "../logic/padExits";
-import { padsOf } from "../logic/pads";
+import { knownPads } from "../logic/pads";
 import { racksOf } from "../logic/racks";
 import type { Pad, PadId, RackChainId, Track, TrackId } from "../types";
 import { PAD_NAMES, PAD_SOUNDS, PROJECT } from "./rules/padChains";
@@ -27,7 +27,7 @@ function claims(words: string | null, pad: Pad, track: Track, chain: RackChainId
 }
 /** 画面の言葉で、`pad` が入るチェーンか。 */
 function isSaid(track: Track, chain: RackChainId, id: PadId): boolean {
-  const pads = padsOf(track).filter((pad) => pad.id === id);
+  const pads = knownPads(track).filter((pad) => pad.id === id);
   return pads.some((pad) => claims(wordsOf(track, chain), pad, track, chain));
 }
 
@@ -37,7 +37,7 @@ it.each(PAD_SOUNDS)("pad $pad of $track sounds in chain $chain as told: $heard",
 
 /** 名指しして、音もそのチェーンに入るパッドの数。 */
 const heardByName = (track: Track, chain: RackChainId): number => {
-  const named = padsOf(track).filter((pad) => pad.chain === chain);
+  const named = knownPads(track).filter((pad) => pad.chain === chain);
   return named.filter(({ id }) => PAD_SOUNDS.some((own) => own.pad === id && own.chain === chain && own.heard)).length;
 };
 /** チェーンの言葉が言う、名指ししたパッドの数。言わなければ空。 */
@@ -58,7 +58,7 @@ test("a chain that counts the pads naming it counts those it hears", () => {
 
 /** `pad` の出口の欄で、選ぶと効くチェーン。 */
 const offered = (track: Track, id: PadId): readonly RackChainId[] => {
-  const picks = padsOf(track).flatMap((pad) => (pad.id === id ? (exitPick(track, pad)?.choices ?? []) : []));
+  const picks = knownPads(track).flatMap((pad) => (pad.id === id ? (exitPick(track, pad)?.choices ?? []) : []));
   return picks.filter(({ resting }) => !resting).map(({ chain }) => chain);
 };
 
