@@ -529,7 +529,9 @@ fn plain_value_errors() -> Vec<ValueError> {
     vec![
         ValueError::TooManyTracks,
         ValueError::Tempo,
-        ValueError::ClipLength,
+        ValueError::ClipLength {
+            most: f64::INFINITY,
+        },
         ValueError::TooManyNotes,
         ValueError::Pitch,
         ValueError::Velocity,

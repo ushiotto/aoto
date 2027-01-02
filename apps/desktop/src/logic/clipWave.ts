@@ -135,9 +135,9 @@ export function clipDrawing(audio: AudioClip, source: AssetSource, time: ClipTim
 
 /** 音の終わりまで鳴らす方法。クリップの長さの上限を超えるなら、伸ばすことは勧めない。 */
 const wayToTheEnd = (needed: number): string =>
-  needed <= CLIP_LIMIT
+  needed <= CLIP_LIMIT.audio
     ? `終わりまで鳴らすには、${needed} 拍要ります`
-    : `終わりまでは ${needed} 拍で、クリップの上限 (${CLIP_LIMIT} 拍) を超えます。鳴らす区間を縮めるか、いくつかのクリップに分けて置いてください`;
+    : `終わりまでは ${needed} 拍で、クリップの上限 (${CLIP_LIMIT.audio} 拍) を超えます。鳴らす区間を縮めるか、いくつかのクリップに分けて置いてください`;
 
 /** 設定のとおりには鳴らないところと、直し方。 */
 export function clipNotes(audio: AudioClip, source: AssetSource, time: ClipTime, hits?: Hits): string[] {

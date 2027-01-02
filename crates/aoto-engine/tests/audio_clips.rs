@@ -1738,3 +1738,22 @@ fn launching_a_clip_under_a_monitored_input_does_not_make_it_jump() {
         assert!(changed > 0, "{kind:?}: 時計が戻っていません");
     }
 }
+
+/// 音のクリップは、ノートのクリップの上限 (1,024 拍) を過ぎても、頭へ戻らずに音の続きを鳴らし、自分の長さで頭へ戻る。
+#[test]
+fn a_long_clip_goes_on_past_the_length_of_a_clip_of_notes() {
+    let file = noise(21, 3_100_000);
+    let mut studio = with_clip(sound(48_000, std::slice::from_ref(&file)), 1_032.0);
+    // 1 拍は 3,000 フレーム。
+    studio.run(&[Command::TempoSet { bpm: 960.0 }, launch(1)]);
+    let mut engine = Engine::new(SR);
+    let _ = render(&mut engine, &studio.plan(), 100);
+    studio.run(&[seek(1_030.0)]);
+    let out = render(&mut engine, &studio.plan(), 9_000);
+    for n in 1_000..5_900 {
+        assert_eq!(out[n], [stored(file[3_090_000 + n]); 2], "{n}");
+    }
+    for n in 7_000..9_000 {
+        assert_eq!(out[n], [stored(file[n - 6_000]); 2], "{n}");
+    }
+}

@@ -7,10 +7,11 @@ use crate::change::places::{placed_clip, Places};
 use crate::change::{Change, Direction};
 use crate::command::CommandError;
 use crate::envelope::{check_envelopes, line_to, put_line, Envelope, EnvelopeError};
-use crate::ids::{ClipId, Host, LineHome, TrackId};
+use crate::ids::{ClipId, Host, TrackId};
 use crate::points::PointsEdit;
 use crate::project::Project;
 use crate::target::LineTarget;
+use crate::transport::MAX_SONG_BEATS;
 use std::sync::Arc;
 
 impl Lines<'_> {
@@ -171,7 +172,7 @@ fn put_song_line(
     });
     let own = lines.clone();
     put_line(lines, target, line);
-    let checked = check_envelopes(LineHome::Song, lines);
+    let checked = check_envelopes(MAX_SONG_BEATS, lines);
     if checked.is_err() {
         *lines = own;
     }
@@ -201,7 +202,7 @@ fn put_envelope(
     }
     let before = clip.envelopes.clone();
     clip.put_envelope(target, to.cloned());
-    let checked = check_envelopes(LineHome::Clip(()), &clip.envelopes);
+    let checked = check_envelopes(clip.content.most_beats(), &clip.envelopes);
     if checked.is_err() {
         clip.envelopes = before;
     }

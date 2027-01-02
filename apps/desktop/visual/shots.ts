@@ -149,9 +149,9 @@ export const SHOTS: Shot[] = [
   },
   {
     name: "preferences-changed",
-    shows: "サンプルレートを選んだ。下の帯に、同じ意味の CLI の行が出る",
+    shows: "サンプルレートを選んだ。下の帯に、同じ意味の CLI の行が出る。長い音の続きが鳴らないわけも出ている",
     script: "demo",
-    preferences: { audio: "running", acts: [{ select: "サンプルレート", option: "96000 Hz" }] },
+    preferences: { audio: "long", acts: [{ select: "サンプルレート", option: "96000 Hz" }] },
   },
   {
     name: "close-unsaved",

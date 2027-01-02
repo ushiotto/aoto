@@ -13,7 +13,7 @@ use aoto_core::{
     tidy_name, AssetSource, Automated, Beats, Clip, ClipId, ClipRef, Command, CommandError,
     EnvelopePoint, FollowAction, FollowDeed, FollowUnit, Host, Identity, Launch, LineHomeRef,
     LineTarget, MixParam, Project, Runtime, SceneId, SceneRef, Session, SongPosition, Track,
-    TrackId, TrackRef, MAX_CLIP_BEATS, MAX_ENVELOPE_POINTS, MIN_PLACEMENT,
+    TrackId, TrackRef, MAX_AUDIO_CLIP_BEATS, MAX_ENVELOPE_POINTS, MIN_PLACEMENT,
 };
 use aoto_engine::{song_end, song_frames, Export, Extent, Levels, Piece, Play, Stats, Tail};
 use aoto_file::assets::{prepare_made, AssetFolder, Held, Making, Ready, Task};
@@ -51,7 +51,9 @@ pub enum BounceError {
     NoScene,
     #[error("the number of turns must be 1 to {MAX_TURNS}, found {found}")]
     Turns { found: u16 },
-    #[error("{turns} turns are {beats} beats long, and a clip holds at most {MAX_CLIP_BEATS}")]
+    #[error(
+        "{turns} turns are {beats} beats long, and a clip holds at most {MAX_AUDIO_CLIP_BEATS}"
+    )]
     TooLong { turns: u16, beats: f64 },
     #[error(
         "written out along the song, what moves the volume, pan or a send of the track is a line of {points} points, \
@@ -178,7 +180,7 @@ impl Bouncing {
         };
         let beats = own.length().to_f64();
         if let What::Clip { turns, .. } = own.what {
-            if beats > MAX_CLIP_BEATS {
+            if beats > MAX_AUDIO_CLIP_BEATS {
                 return Err(BounceError::TooLong { turns, beats }.into());
             }
         }
@@ -476,7 +478,7 @@ impl Bouncing {
             if from >= made.frames {
                 break;
             }
-            let length = (end - start).clamp(MIN_PLACEMENT.to_f64(), MAX_CLIP_BEATS);
+            let length = (end - start).clamp(MIN_PLACEMENT.to_f64(), MAX_AUDIO_CLIP_BEATS);
             all.extend(self.sounding((track, scene), asset, (length, steady)));
             all.push(Command::ClipSetStart {
                 track,
@@ -493,7 +495,7 @@ impl Bouncing {
                 track,
                 scene: scene.into(),
             });
-            start += MAX_CLIP_BEATS;
+            start += MAX_AUDIO_CLIP_BEATS;
         }
         all
     }
@@ -901,12 +903,12 @@ mod tests {
             });
             (warps.collect::<Vec<_>>(), starts.collect::<Vec<_>>())
         };
-        // 1 拍は、変化の前が 4,000 フレーム、あとが 8,000。配置は 1,024 拍ごと。
-        let second = 24 * 4_000 + 1_000 * 8_000;
-        assert_eq!(bounced(24.0, 1_030.0), (vec![], vec![0, second]));
-        let straight = (vec![120.0; 2], vec![0, 4_096_000]);
-        assert_eq!(bounced(1_030.0, 1_030.0), straight);
-        assert_eq!(bounced(1_029.0, 1_030.0), (vec![], vec![0, 4_096_000]));
+        // 1 拍は、変化の前が 4,000 フレーム、あとが 8,000。配置は 16,384 拍ごと。
+        let second = 24 * 4_000 + 16_360 * 8_000;
+        assert_eq!(bounced(24.0, 16_390.0), (vec![], vec![0, second]));
+        let straight = (vec![120.0; 2], vec![0, 65_536_000]);
+        assert_eq!(bounced(16_390.0, 16_390.0), straight);
+        assert_eq!(bounced(16_389.0, 16_390.0), (vec![], vec![0, 65_536_000]));
     }
 
     /// 「N 周したら」は、書いた周の数で割る。割り切れないものと、ほかのクリップへ移るものは、移さない。
