@@ -18,11 +18,11 @@ const LFO_SHOTS: Shot[] = [
   },
   {
     name: "lfo-envelope",
-    shows: "エンベロープが動かしている Cutoff を、LFO が揺らしている: 帯は、つまみの値ではなく、線の値のまわり",
+    shows: "エンベロープが動かしている Cutoff を、LFO が揺らしている: 帯は、線の値のまわり。□ は、しまってある値",
     script: "lfo_envelope",
     clicks: ["Bass シーン2 Reese A"],
     chain: BASS,
-    seen: { ".dial .driven": 1 },
+    seen: { ".dial .driven": 1, ".dial .stored-mark": 1 },
   },
   {
     name: "lfo-mapping",

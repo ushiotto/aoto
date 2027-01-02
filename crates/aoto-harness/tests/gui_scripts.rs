@@ -1671,6 +1671,25 @@ fn told_in(session: &Session) -> impl Iterator<Item = (&'static str, Value)> {
     told.chain(after)
 }
 
+/// 線がいま動かしている先と、その値 (`MovingChange` の中身)。音声の流れのないアプリか、線がなければ、項目ごと無い。
+fn moving_in(project: &Project, now: &Playhead) -> Option<Value> {
+    let value = now.moving(project)?;
+    let driven = driven_values(
+        project,
+        now.sounding(project),
+        |track| now.is_on_the_song(track),
+        &now.overrides,
+    );
+    let (targets, values): (Vec<Value>, Vec<_>) = driven
+        .iter()
+        .map(|own| {
+            let target = json!({ "track": own.track, "target": own.target });
+            (target, value(own.track, own.target))
+        })
+        .unzip();
+    (!targets.is_empty()).then(|| json!({ "targets": targets, "values": values }))
+}
+
 /// 台本を TypeScript のファイルにする (型は生成された `Project` / `Command` と突き合わされる)。
 /// 差分が読めるよう 1 手を 1 行にする (プロジェクトは 1 行に詰める)。
 fn to_text(script: &Script) -> String {
@@ -1696,6 +1715,8 @@ fn to_text(script: &Script) -> String {
             }
         });
         let launches = heard.as_ref().map(|heard| heard.launches.clone());
+        let now = Playhead::of(project, runtime, heard);
+        let moving = moving_in(project, &now);
         let shown = json!(Playhead {
             at_ms: None,
             writing: runtime.is_writing().then(|| {
@@ -1704,13 +1725,13 @@ fn to_text(script: &Script) -> String {
                     ..Writing::default()
                 })
             }),
-            ..Playhead::of(project, runtime, heard)
+            ..now
         });
         // アプリと同じく、次の手は、エンジンがどこまで当てたかを知っている (手が触った値を、エンベロープが動かしていたか)。
         if let Some(launches) = launches {
             session.settle_launches(&launches, false);
         }
-        shown
+        (shown, moving)
     };
     // 準備も、1 つずつエンジンに聞かせる (起動と、それを止める依頼が、同じブロックに届かないように)。
     let mut at_start = playhead(&mut session);
@@ -1723,7 +1744,10 @@ fn to_text(script: &Script) -> String {
     let start = json!(session.project());
     let revision = session.revision();
     let runtime = json!(session.runtime());
+    let (at_start, moving) = at_start;
+    let moving = moving.map(|own| ("moving", own));
     let told: Vec<String> = told_in(&session)
+        .chain(moving)
         .map(|(name, value)| format!("  {name}: {value},\n"))
         .collect();
     let steps: Vec<String> = script
@@ -1733,14 +1757,16 @@ fn to_text(script: &Script) -> String {
             let command = &step(session.project());
             let step: Value = match session.dispatch(command) {
                 Ok(()) => {
+                    let (now, moving) = playhead(&mut session);
                     let mut done = json!({
                     "command": command,
                     "project": session.project(),
                     "revision": session.revision(),
                     "runtime": session.runtime(),
-                    "playhead": playhead(&mut session),
+                    "playhead": now,
                     });
-                    for (name, value) in told_in(&session) {
+                    let moving = moving.map(|own| ("moving", own));
+                    for (name, value) in told_in(&session).chain(moving) {
                         done[name] = value;
                     }
                     done

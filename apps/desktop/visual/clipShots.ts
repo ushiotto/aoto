@@ -39,12 +39,13 @@ export const CLIP_SHOTS: Shot[] = [
   },
   {
     name: "envelope-driven",
-    shows: "鳴っているクリップのエンベロープが動かしているつまみに、印が出ている (つまみの値は、しまってある値)",
+    shows:
+      "鳴っているクリップのエンベロープが動かしているつまみに、印が出ている: 塗りと数は、いま鳴っている値、□ は、しまってある値",
     script: "envelope",
     clicks: ["Bass シーン2 Reese A"],
     chain: { track: "Bass", device: "4 Filter" },
     lane: { target: "Bass パン" },
-    seen: { ".dial .driven": 1, ".lane-plot": 1 },
+    seen: { ".dial .driven": 1, ".dial .stored-mark": 1, ".lane-plot": 1 },
   },
   {
     name: "envelope-by-hand",

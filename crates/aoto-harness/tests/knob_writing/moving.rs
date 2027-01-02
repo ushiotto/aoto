@@ -190,6 +190,53 @@ fn the_list_follows_what_sounds_without_an_edit() {
     }
 }
 
+/// 線のつまみのドラッグをやめる (Escape) のは、2 つの依頼: しまってあった値に戻してから、線に返す。あいだで曲が止まっても、線に返すのが届かなくても、
+/// しまってある値は、掴む前のもの。Undo 1 回で、ドラッグの途中の値は出てこない。
+#[test]
+fn a_drag_that_is_given_up_leaves_the_stored_value_and_nothing_to_undo() {
+    let resume = || {
+        told(json!({
+            "type": "envelope_resume",
+            "scope": { "type": "value", "track": 1, "target": { "type": "track_mix", "param": "pan" } },
+        }))
+    };
+    for (stops, returns) in [(false, true), (true, true), (false, false), (true, false)] {
+        let mut rig = racked();
+        rig.run(turn(MixParam::Pan, -0.25));
+        rig.run(draw("song", PAN_LINE, "0:0 3:1"));
+        rig.play(50);
+        let pan = |rig: &Rig| rig.project().tracks[0].strip.pan;
+        for value in [0.5, 0.7, -0.25] {
+            let Request::Dispatch {
+                command, expected, ..
+            } = dispatch(turn(MixParam::Pan, value))
+            else {
+                panic!("a dispatch")
+            };
+            let request = Request::Dispatch {
+                command,
+                gesture: Some("drag".to_owned()),
+                expected,
+            };
+            rig.app.execute(&request).expect("turned");
+            rig.play(20);
+        }
+        if stops {
+            rig.run(told(json!({ "type": "transport_stop" })));
+        }
+        if returns {
+            rig.run(resume());
+            assert_eq!(rig.by_hand(), [], "{stops}");
+        }
+        assert_eq!(pan(&rig), -0.25, "{stops} {returns}");
+        for _ in 0..2 {
+            rig.run(Command::Undo);
+            let now = pan(&rig);
+            assert!(now == -0.25 || now == 0.0, "{stops} {returns}: {now}");
+        }
+    }
+}
+
 /// 音声の流れがなくなれば、並びは空になる: つまみは、しまってある値を見せる。
 #[test]
 fn nothing_moves_without_a_stream() {

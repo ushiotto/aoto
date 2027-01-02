@@ -1,4 +1,5 @@
 import type { Turning } from "../hooks/useTurn";
+import { useHeardEq, useSaidEq } from "../hooks/useHeardEq";
 import { useWheelSteps } from "../hooks/useWheelSteps";
 import type { Action } from "../logic/action";
 import { BANDS, curvePath, curveRate, GRID, isOn, PLOT, rateText, type Band } from "../logic/eqCurve";
@@ -23,8 +24,9 @@ interface Props {
  * EQ の周波数特性と、バンドのハンドル。曲線は、いまの音声の流れのサンプルレートで計算する。
  * バイパスしていれば全体が薄い破線に、切ってあるバンドのハンドルは中抜きになる。
  */
-export function EqGraph({ device, turning, audio, prefix, run }: Props) {
+export function EqGraph({ device: stored, turning, audio, prefix, run }: Props) {
   const rate = curveRate(audio);
+  const { device, lined } = useHeardEq(stored, turning.holding);
   return (
     <figure className={`eq${device.bypassed ? " bypassed" : ""}`} aria-label={`${prefix} の周波数特性`}>
       <div className="eq-plot">
@@ -42,6 +44,7 @@ export function EqGraph({ device, turning, audio, prefix, run }: Props) {
             key={band.on}
             band={band}
             device={device}
+            moved={[band.hz, band.db, band.q].some((param) => param !== null && lined.includes(param))}
             turning={turning}
             label={`${prefix} ${band.name}`}
             run={run}
@@ -61,19 +64,22 @@ export function EqGraph({ device, turning, audio, prefix, run }: Props) {
 interface HandleProps {
   band: Band;
   device: Eq;
+  /** 線が動かしているか。 */
+  moved: boolean;
   turning: Turning;
   label: string;
   run: (action: Action) => void;
 }
 
 /** バンド 1 つのハンドル。ドラッグで周波数とゲイン、⌥ ドラッグかホイールで Q、矢印でも動く。 */
-function Handle({ band, device, turning, label, run }: HandleProps) {
+function Handle({ band, device, moved, turning, label, run }: HandleProps) {
   const { holding, held } = turning;
   const ref = useWheelSteps<HTMLDivElement>((direction, fine) => {
     run(stepKnob(held, band.q, direction, fine));
   });
   const { min, max } = spokenRange(band.hz);
-  const text = bandText(device, band);
+  const { said, focus } = useSaidEq(device, moved);
+  const text = bandText(said, band);
   const on = isOn(device, band);
   return (
     <div
@@ -86,9 +92,10 @@ function Handle({ band, device, turning, label, run }: HandleProps) {
       aria-label={label}
       aria-valuemin={min}
       aria-valuemax={max}
-      aria-valuenow={hzOf(device, band)}
+      aria-valuenow={hzOf(said, band)}
       aria-valuetext={text}
       title={`${band.name}: ${text} — ドラッグで周波数とゲイン、⌥ ドラッグかホイールで Q`}
+      {...focus}
       onPointerDown={(e) => {
         const box = e.currentTarget.parentElement?.getBoundingClientRect();
         if (box === undefined) return;

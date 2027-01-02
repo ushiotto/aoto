@@ -73,7 +73,19 @@
   background: var(--accent);
 }
 
-/* LFO の揺れ。帯は届くところ、印はいまの値。塗り (しまってある値) は下、こちらは上の縁に引く (文字に重ねない)。 */
+/* 線が動かしているつまみの、しまってある値。塗りと同じ縁に置く。 */
+.stored-mark {
+  position: absolute;
+  bottom: 0;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+}
+
+/* LFO の揺れ。帯は届くところ、印はいまの値。塗りは下、こちらは上の縁に引く (文字に重ねない)。 */
 .swing-band {
   position: absolute;
   top: 0;
@@ -111,6 +123,11 @@
   position: relative;
   font-weight: 700;
   white-space: nowrap;
+}
+
+/* 走っている数は、幅をそろえた中で右に寄せる。 */
+.dial-value.driven {
+  text-align: right;
 }
 
 /* EQ のバンドの行: つまみ 3 つが 1 行に入るよう、名前を 1 文字ぶん詰める。 */
@@ -172,6 +189,7 @@
 .macro .dial-value.driven,
 .macro .dial-value.by-hand {
   align-self: flex-start;
+  text-align: left;
   padding: 0 3px;
   line-height: 14px;
   outline-width: 1px;
