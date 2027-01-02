@@ -6,17 +6,43 @@
   flex-direction: column;
 }
 
-/* 上の帯と下の帯のあいだ: 左にセッションとピアノロール (.stage)、右に、開いていればデバイスチェーンの欄。 */
+/*
+ * 上の帯と下の帯のあいだ: 左にセッションとピアノロール (.stage)、右に、開いていればデバイスチェーンの欄。
+ * 低い窓で、開いているものが入りきらないときは、知らせの帯 (.bars) が縮んで、中でスクロールする。それでも足りなければ、ここが縮み、
+ * .stage がスクロールする。縮まない箱が、下の欄に重なって描かれることはない (visual/panelReach.spec.ts が見る)。
+ * 縮む順は flex-shrink の桁で決める: 桁が近いと、ここも 1 px に満たないだけ縮み、中の文字の位置が半端になる。
+ */
 .desk {
-  flex: 1;
+  /* 縮むのは、マス目の最小の高さまで残してから: 見出しとクリップ 3 段と、残る帯。 */
+  flex: 1 1 calc(var(--session-rows-h) + var(--strip-h) + 2 * var(--session-pad));
   min-height: 0;
   display: flex;
 }
 
+.desk.folded {
+  flex-basis: calc(var(--session-rows-h) + var(--strip-folded-h) + 2 * var(--session-pad));
+}
+
+.desk:has(> .stage > .song) {
+  flex-basis: calc(var(--song-min-h) + 2 * var(--session-pad));
+}
+
+/* 直していないこと: 置く先の知らせ (.drop-note) はこの中にあるので、スクロールすると、いっしょに動く。 */
 .stage {
   flex: 1;
   min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden auto;
+}
+
+/* 下の帯の上に並ぶ、知らせの帯 (録音、書き出しなど)。 */
+.bars {
+  flex: 0 1000000 auto;
+  overflow-y: auto;
+}
+
+.bars:not(:empty) {
+  min-height: var(--bars-min-h);
 }

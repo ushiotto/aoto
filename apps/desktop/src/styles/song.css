@@ -3,7 +3,7 @@
   position: relative;
   flex: 1 1 0;
   min-width: 0;
-  min-height: 160px;
+  min-height: var(--song-min-h);
   margin: var(--session-pad);
   display: flex;
   flex-direction: column;
@@ -176,8 +176,9 @@
   flex: 1;
 }
 
-/* トラックの名前。押すと、右の欄が開く。 */
+/* トラックの名前。押すと、右の欄が開く。上に残る目盛りの下をくぐる。 */
 .song-track {
+  scroll-margin-top: var(--song-row-h);
   height: 100%;
   padding: 0;
   text-align: left;

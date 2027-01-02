@@ -36,7 +36,9 @@ export function SongLinePlot({ shown, lane: known, ...desk }: Props) {
       </div>
       <LaneTools lane={lane} hand={hand} typing={typing} clear={clear} run={run}>
         {lane.points.length === 0 ? (
-          <span className="lane-note fit">{NO_LINES}</span>
+          <span className="lane-note fit" title={NO_LINES}>
+            {NO_LINES}
+          </span>
         ) : (
           <SongLineWhy view={view} shown={shown} />
         )}

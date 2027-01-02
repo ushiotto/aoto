@@ -22,6 +22,10 @@ interface Props {
 export function BlankSlot({ view, track, slot, midi, noteGrid, takes, run }: Props) {
   const at = { track: track.id, scene: slot.scene.id };
   const unstarted = takes.unstarted(view, at);
+  const name = `${track.name} › シーン ${slot.number}`;
+  const hint = isNotedInto(view, at)
+    ? "弾いた音を、ここに録っています"
+    : "空のスロット。止まっているときにダブルクリックすると、空のクリップを作ります";
   return (
     <section
       className="roll"
@@ -30,13 +34,11 @@ export function BlankSlot({ view, track, slot, midi, noteGrid, takes, run }: Pro
       {...keyArea("clip")}
     >
       <div className="roll-bar">
-        <strong className="fit">
-          {track.name} › シーン {slot.number}
+        <strong className="fit" title={name}>
+          {name}
         </strong>
-        <span className="dim fit">
-          {isNotedInto(view, at)
-            ? "弾いた音を、ここに録っています"
-            : "空のスロット。止まっているときにダブルクリックすると、空のクリップを作ります"}
+        <span className="dim fit" title={hint}>
+          {hint}
         </span>
         <div className="spacer" />
         <RecordNotes view={view} track={track} at={at} label="弾いて録る" noteGrid={noteGrid} takes={takes} run={run} />
