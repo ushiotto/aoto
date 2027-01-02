@@ -20,6 +20,7 @@ fn burst(seed: u64, n: usize) -> f64 {
 /// 高さ `pitch` 半音、もとの `faster` 倍の速さの曲で、ループの終わりの `before` フレーム手前にある打音の、鳴りはじめ。
 fn heard(before: usize, seed: u64, fade: f32, (pitch, faster): (f32, f64)) -> Vec<f64> {
     let hit = END - before;
+    let song = kept(SONG * faster);
     let mut samples = vec![0.0; END + 9_000];
     for (n, x) in samples.iter_mut().skip(hit).take(900).enumerate() {
         *x = burst(seed, n);
@@ -29,14 +30,14 @@ fn heard(before: usize, seed: u64, fade: f32, (pitch, faster): (f32, f64)) -> Ve
         source_tempo(SONG),
         sound_of(ClipParam::Transpose, pitch),
         sound_of(ClipParam::LoopFadeMs, fade),
-        tempo(SONG * faster),
+        tempo(song),
         Command::LaunchSetQuantize {
             quantize: aoto_core::LaunchQuantize::None,
         },
     ]);
     studio.run(&around(LOOP_START as u64, END as u64));
     studio.run(&[launch(1)]);
-    let from = whole(hit as f64 / faster);
+    let from = whole(hit as f64 * SONG / song);
     let out = left(&play(&studio, from + HEAD));
     out[from..].to_vec()
 }
@@ -48,6 +49,28 @@ fn apart(found: &[f64], wanted: &[f64]) -> f64 {
     let whole = energy(&mut wanted.iter().copied());
     assert!(whole > 0.1, "the hit sounds: {whole}");
     10.0 * (gap / whole).max(1e-20).log10()
+}
+
+/// 折り返すまで `rest` フレームの打音は、終わりの何フレーム手前にあって、頭が、遠くの打音とどれだけ違うか (dB)。
+fn changed(rest: usize, seed: u64, fade: f32, (pitch, faster): (f32, f64)) -> (usize, f64) {
+    // 打音の頭が鳴りきるだけの、折り返すまでの時間と、読める音は、どちらもある。
+    let fastest = faster.max(f64::from(pitch / 12.0).exp2());
+    let before = whole((rest as f64 * fastest).ceil()).min(16_000);
+    let far = heard(20_000, seed, 0.0, (pitch, faster));
+    let near = heard(before, seed, fade, (pitch, faster));
+    (before, apart(&near, &far))
+}
+
+/// 打音が、フレームとフレームのほとんど真ん中に来る曲 (#630)。頼んだテンポでは 56554.4997、鳴らすテンポでは 56554.5001 フレーム。
+#[test]
+fn a_hit_near_the_middle_of_two_frames_is_looked_for_where_the_tempo_in_use_puts_it() {
+    let faster = 0.522_239_612_080_251_8;
+    let asked = (END - 465) as f64 / faster;
+    let used = (END - 465) as f64 * SONG / kept(SONG * faster);
+    assert_eq!((whole(asked), whole(used)), (56_554, 56_555));
+    let (before, gap) = changed(889, 0, 40.0, (-24.0, faster));
+    assert_eq!(before, 465);
+    assert!(gap < -100.0, "{gap} dB");
 }
 
 proptest! {
@@ -64,12 +87,7 @@ proptest! {
     ) {
         // 曲と同じ速さで読む音は、伸び縮みさせず、ループの重なりも設定のとおり (打音にもかかる)。
         prop_assume!((f64::from(pitch / 12.0).exp2() / faster - 1.0).abs() > 0.05);
-        // 打音の頭が鳴りきるだけの、折り返すまでの時間と、読める音は、どちらもある。
-        let fastest = faster.max(f64::from(pitch / 12.0).exp2());
-        let before = whole((rest as f64 * fastest).ceil()).min(16_000);
-        let far = heard(20_000, seed, 0.0, (pitch, faster));
-        let near = heard(before, seed, fade, (pitch, faster));
-        let gap = apart(&near, &far);
+        let (before, gap) = changed(rest, seed, fade, (pitch, faster));
         prop_assert!(gap < -100.0, "{before} before the end: {gap} dB");
     }
 }

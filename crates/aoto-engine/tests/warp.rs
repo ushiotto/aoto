@@ -58,11 +58,26 @@ fn launch(scene: usize) -> Command {
     }
 }
 
+/// テンポ `bpm` を、アプリは何 BPM として持つか: 100 万分の 1 BPM の刻み。
+fn kept(bpm: f64) -> f64 {
+    Bpm::new(bpm).expect("a tempo").get()
+}
+
+/// 丸められるテンポは断る: 打音の来るフレームを、頼んだほうのテンポから求めると、1 フレーム違うことがある (#630)。
+/// でたらめなテンポは、選んだところで [`kept`] に通し、計算にも、それを使う。
+fn in_use(bpm: f64) -> f64 {
+    assert!(
+        (bpm - kept(bpm)).abs() < 1e-9,
+        "{bpm}: kept() に通してください"
+    );
+    bpm
+}
+
 fn source_tempo(bpm: f64) -> Command {
     Command::ClipSetWarpTempo {
         track: TRACK.into(),
         scene: at(1),
-        bpm,
+        bpm: in_use(bpm),
     }
 }
 
@@ -143,7 +158,7 @@ fn seek(beats: f64) -> Command {
 }
 
 fn tempo(bpm: f64) -> Command {
-    Command::TempoSet { bpm }
+    Command::TempoSet { bpm: in_use(bpm) }
 }
 
 /// `pcm` のクリップを、シーン 1 に置いたもの。
@@ -1654,7 +1669,7 @@ fn turn() -> impl Strategy<Value = Turn> {
 }
 
 fn scene() -> impl Strategy<Value = Scene> {
-    let bpm = || prop_oneof![3 => 60.0f64..240.0, 1 => 20.0f64..999.0];
+    let bpm = || prop_oneof![3 => 60.0f64..240.0, 1 => 20.0f64..999.0].prop_map(kept);
     let part = || (0.0f64..1.0, 0.0f64..1.0).prop_map(|(a, b)| (a.min(b), a.max(b)));
     (
         prop::collection::vec(2_600usize..14_000, 1..9),
@@ -2444,14 +2459,14 @@ impl Scene {
 #[test]
 fn a_sound_that_has_ended_stays_ended_when_the_tempo_drops() {
     let steps = vec![
-        (897, 741.629_572_498_179_8, None),
-        (1, 217.007_063_040_041_77, Some(Turn::Gain(-0.97))),
-        (1, 81.896_352_643_768_18, None),
+        (897, 741.629_572, None),
+        (1, 217.007_063, Some(Turn::Gain(-0.97))),
+        (1, 81.896_353, None),
         (400, 60.0, None),
     ];
     let scene = Scene {
         gaps: vec![6_520, 3_822, 12_456, 3_751, 9_809, 8_128, 9_627, 13_238],
-        source_bpm: 49.192_439_345_236_9,
+        source_bpm: 49.192_439,
         semitones: 0.0,
         cents: 0.0,
         region: (0.202_387_657_713_717_37, 0.389_306_444_889_375_44),
@@ -2469,10 +2484,10 @@ fn a_sound_that_has_ended_stays_ended_when_the_tempo_drops() {
 #[test]
 fn a_hit_while_a_second_seek_waits_has_the_weight_of_the_first() {
     let first = (1, 60.0, Some(Turn::Seek(2.686_214_987_699_085_7)));
-    let again = (300, 170.510_978_866_592_9, Some(Turn::Seek(0.0)));
+    let again = (300, 170.510_979, Some(Turn::Seek(0.0)));
     let scene = Scene {
         gaps: vec![9_674, 4_468, 2_682, 13_464, 9_888, 5_199],
-        source_bpm: 170.510_978_866_592_9,
+        source_bpm: 170.510_979,
         semitones: 0.0,
         cents: 0.0,
         region: (0.0, 1.0),
@@ -2497,13 +2512,13 @@ fn a_hit_while_a_second_seek_waits_has_the_weight_of_the_first() {
 fn dense(semitones: f32) -> Scene {
     Scene {
         gaps: vec![6_183, 4_847, 2_689, 3_017],
-        source_bpm: 29.175_289_274_607_334,
+        source_bpm: 29.175_289,
         semitones,
         cents: 0.0,
         region: (0.325_962_600_073_609_55, 0.711_404_254_816_325_2),
         looped: Some((0.339_617_767_101_199_95, 0.680_810_199_477_228_5)),
         fade: 0.0,
-        steps: vec![(402, 757.460_351_327_492_4, None)],
+        steps: vec![(402, 757.460_351, None)],
         snap: vec![],
         blocks: vec![1],
     }
@@ -2542,7 +2557,7 @@ fn a_hit_stays_on_its_beat_when_the_tempo_drops_after_a_seek() {
 /// 混ぜ終わるのを待つあいだにテンポが変わっても、打音は拍から 1 フレーム以内。
 #[test]
 fn a_hit_stays_on_its_beat_when_the_tempo_changes_twice_while_mixing() {
-    let own = 84.822_933_254_325_79;
+    let own = 84.822_933;
     let scene = Scene {
         gaps: vec![8_589, 4_718, 9_958, 4_073],
         source_bpm: own,
@@ -2553,7 +2568,7 @@ fn a_hit_stays_on_its_beat_when_the_tempo_changes_twice_while_mixing() {
         fade: 0.0,
         steps: vec![
             (48, own, Some(Turn::Seek(3.876_770_822_677_490_6))),
-            (1, 975.879_677_030_231_7, None),
+            (1, 975.879_677, None),
             (700, own, None),
         ],
         snap: vec![],
@@ -2594,17 +2609,13 @@ fn a_hit_on_the_frame_of_a_change_sounds_and_the_next_ones_stay_on_their_beats()
 fn a_low_hit_inside_the_rise_after_a_seek_is_on_its_beat() {
     let scene = Scene {
         gaps: vec![3_957, 8_576, 2_835, 12_313],
-        source_bpm: 506.556_854_036_923_7,
+        source_bpm: 506.556_854,
         semitones: -39.004_284,
         cents: 0.0,
         region: (0.0, 1.0),
         looped: None,
         fade: 0.0,
-        steps: vec![(
-            400,
-            185.956_737_677_569_83,
-            Some(Turn::Seek(4.868_044_506_534_296)),
-        )],
+        steps: vec![(400, 185.956_738, Some(Turn::Seek(4.868_044_506_534_296)))],
         snap: vec![],
         blocks: vec![1],
     };
@@ -2637,19 +2648,15 @@ fn a_low_hit_inside_the_rise_after_a_seek_is_on_its_beat() {
 fn a_hit_due_right_after_the_end_may_be_heard_on_the_last_frame() {
     let long = |more: usize| Scene {
         gaps: vec![5_606],
-        source_bpm: 188.589_757_091_525_8,
+        source_bpm: 188.589_757,
         semitones: 7.897_479,
         cents: 0.0,
         region: (0.0, 1.0),
         looped: Some((0.492_612_675_798_840_7, 0.685_720_491_897_272_1)),
         fade: 0.0,
         steps: vec![
-            (
-                1,
-                91.099_514_022_927_98,
-                Some(Turn::Seek(4.902_883_140_276_094)),
-            ),
-            (1, 76.693_893_610_424_94, None),
+            (1, 91.099_514, Some(Turn::Seek(4.902_883_140_276_094))),
+            (1, 76.693_894, None),
         ],
         snap: vec![Some(1), Some(more)],
         blocks: vec![1],
@@ -2701,14 +2708,14 @@ fn later_hits_stay_on_their_beats_when_a_change_near_a_hit_is_fast_and_the_next_
 fn a_rising_low_hit_that_changes_hands_strikes_on_its_new_beat() {
     let scene = Scene {
         gaps: vec![2_892],
-        source_bpm: 599.212_296_321_807,
+        source_bpm: 599.212_296,
         semitones: -47.257_908,
         cents: 0.0,
         region: (0.0, 1.0),
         looped: None,
         fade: 0.0,
         steps: vec![
-            (1, 236.471_459_512_204_75, None),
+            (1, 236.471_46, None),
             (900, 60.0, Some(Turn::Gain(-0.723_062_9))),
         ],
         snap: vec![Some(0)],
@@ -2737,7 +2744,7 @@ fn a_hit_about_to_sound_waits_silently_when_the_tempo_drops() {
     for step in 0..40 {
         let scene = Scene {
             gaps: vec![3_507, 13_516, 5_864, 8_887],
-            source_bpm: 71.676_758_258_629_36,
+            source_bpm: 71.676_758,
             semitones: 0.0,
             cents: 0.0,
             region: (0.0, 1.0),
@@ -2746,7 +2753,7 @@ fn a_hit_about_to_sound_waits_silently_when_the_tempo_drops() {
             steps: vec![
                 (
                     1,
-                    606.944_104_704_120_8,
+                    606.944_105,
                     Some(Turn::Seek(0.662 + 0.000_013 * f64::from(step))),
                 ),
                 (400, 60.0, None),
@@ -2764,17 +2771,17 @@ fn a_hit_about_to_sound_waits_silently_when_the_tempo_drops() {
 fn a_rising_low_hit_waits_for_its_new_beat_and_no_longer() {
     let scene = Scene {
         gaps: vec![9_661, 12_433, 13_639, 11_311, 6_473],
-        source_bpm: 168.011_247_936_917_44,
+        source_bpm: 168.011_248,
         semitones: -30.488_634,
         cents: 0.0,
         region: (0.208_247_313_919_661_1, 0.570_101_073_769_629_5),
         looped: Some((0.288_076_866_363_376_1, 0.935_873_373_832_386)),
         fade: 0.0,
         steps: vec![
-            (7_564, 200.085_821_568_048_7, None),
-            (2_266, 65.470_940_291_809_5, None),
-            (7_116, 971.516_536_662_167_9, None),
-            (400, 168.011_247_936_917_44, None),
+            (7_564, 200.085_822, None),
+            (2_266, 65.470_94, None),
+            (7_116, 971.516_537, None),
+            (400, 168.011_248, None),
         ],
         snap: vec![],
         blocks: vec![1],
@@ -2850,9 +2857,9 @@ proptest! {
     #[test]
     fn a_steady_sound_never_drops_out(
         gaps in prop::collection::vec(5_000usize..14_000, 3..8),
-        source in 60.0f64..240.0,
+        source in (60.0f64..240.0).prop_map(kept),
         tempos in prop::collection::vec(
-            (1usize..6_000, 60.0f64..240.0, prop::option::of(-24.0f32..12.0)),
+            (1usize..6_000, (60.0f64..240.0).prop_map(kept), prop::option::of(-24.0f32..12.0)),
             1..8,
         ),
     ) {
@@ -2891,11 +2898,11 @@ proptest! {
     #[test]
     fn a_looped_tone_keeps_its_level(
         hz in 100.0f32..1_200.0,
-        source in 60.0f64..240.0,
+        source in (60.0f64..240.0).prop_map(kept),
         semitones in prop_oneof![Just(0.0f32), -12.0f32..12.0],
         (start, long) in (3_000u64..12_000, 8_000u64..40_000),
         more in 5.0f32..40.0,
-        tempos in prop::collection::vec((1usize..20_000, 60.0f64..240.0), 1..5),
+        tempos in prop::collection::vec((1usize..20_000, (60.0f64..240.0).prop_map(kept)), 1..5),
     ) {
         // 重ねる長さには、2 周期は入る。
         let fade = 2_000.0 / (hz * (semitones / 12.0).exp2()) + more;
@@ -3050,8 +3057,8 @@ fn deed() -> impl Strategy<Value = Command> {
         1 => Just(Command::TrackStop { track: TRACK.into() }),
         1 => Just(Command::TransportStart),
         3 => (0.0f64..8.0).prop_map(seek),
-        3 => (20.0f64..999.0).prop_map(tempo),
-        2 => (20.0f64..999.0).prop_map(source_tempo),
+        3 => (20.0f64..999.0).prop_map(kept).prop_map(tempo),
+        2 => (20.0f64..999.0).prop_map(kept).prop_map(source_tempo),
         1 => prop::sample::select(vec![WarpScale::Double, WarpScale::Halve]).prop_map(|by| {
             Command::ClipScaleWarp { track: TRACK.into(), scene: at(1), by }
         }),
@@ -3112,16 +3119,16 @@ proptest! {
 fn a_loop_end_read_plainly_lets_no_more_through_than_without_the_warp() {
     let first = Scene {
         gaps: vec![3270, 9307, 11147, 11660, 9938],
-        source_bpm: 77.874_554_288_083_16,
+        source_bpm: 77.874_554,
         semitones: 0.0,
         cents: -35.900_455,
         region: (0.570_138_066_413_905_2, 0.654_399_999_363_187_5),
         looped: Some((0.118_511_022_765_503_54, 0.345_732_311_533_996_03)),
         fade: 17.859_707,
         steps: vec![
-            (362, 218.144_614_256_477_4, Some(Turn::Fine(18.583_338))),
+            (362, 218.144_614, Some(Turn::Fine(18.583_338))),
             (5490, 60.0, None),
-            (247, 77.874_554_288_083_16, Some(Turn::Fine(17.820_301))),
+            (247, 77.874_554, Some(Turn::Fine(17.820_301))),
         ],
         snap: vec![None, None, None],
         blocks: vec![1],
@@ -3141,16 +3148,13 @@ fn a_loop_end_read_plainly_lets_no_more_through_than_without_the_warp() {
     // 設定の重なりの中に来る打音。
     let third = Scene {
         gaps: vec![4786, 12993, 11303, 7443, 7626],
-        source_bpm: 862.654_684_770_795_9,
+        source_bpm: 862.654_685,
         semitones: 0.0,
         cents: -0.214_776_38,
         region: (0.836_432_324_582_465_1, 0.913_251_494_881_077_8),
         looped: Some((0.833_858_915_586_632_4, 0.861_870_207_516_974_6)),
         fade: 52.576_706,
-        steps: vec![
-            (1, 862.654_684_770_795_9, None),
-            (3, 862.654_684_770_795_9, None),
-        ],
+        steps: vec![(1, 862.654_685, None), (3, 862.654_685, None)],
         snap: vec![Some(1), None],
         blocks: vec![1],
     };
@@ -3187,77 +3191,69 @@ fn a_loop_end_read_plainly_lets_no_more_through_than_without_the_warp() {
 fn a_hit_that_a_seek_cuts_off_is_still_heard_coming() {
     let low = Scene {
         gaps: vec![5_811, 4_003, 2_840, 11_986],
-        source_bpm: 77.977_870_081_506_47,
+        source_bpm: 77.977_87,
         semitones: -42.568_928,
         cents: 57.851_963,
         region: (0.0, 1.0),
         looped: Some((0.0, 0.735_933_140_934_296_5)),
         fade: 0.0,
         steps: vec![
-            (
-                1,
-                77.977_870_081_506_47,
-                Some(Turn::Seek(3.755_492_005_471_628_3)),
-            ),
-            (1, 406.642_913_644_222_35, Some(Turn::Gain(0.0))),
-            (1, 77.977_870_081_506_47, Some(Turn::Seek(0.0))),
+            (1, 77.977_87, Some(Turn::Seek(3.755_492_005_471_628_3))),
+            (1, 406.642_914, Some(Turn::Gain(0.0))),
+            (1, 77.977_87, Some(Turn::Seek(0.0))),
         ],
         snap: vec![Some(0), Some(0), None],
         blocks: vec![1],
     };
     let plain = Scene {
         gaps: vec![12_189, 2_893, 6_437, 13_423],
-        source_bpm: 165.012_848_211_910_32,
+        source_bpm: 165.012_848,
         semitones: 0.0,
         cents: 0.0,
         looped: None,
         steps: vec![
-            (6_819, 165.012_848_211_910_32, None),
-            (8_237, 165.012_848_211_910_32, None),
-            (27, 165.012_848_211_910_32, Some(Turn::Seek(0.0))),
+            (6_819, 165.012_848, None),
+            (8_237, 165.012_848, None),
+            (27, 165.012_848, Some(Turn::Seek(0.0))),
         ],
         snap: vec![None, None, None],
         ..low.clone()
     };
     let handed = Scene {
         gaps: vec![7_718, 3_890],
-        source_bpm: 94.004_540_105_469_87,
+        source_bpm: 94.004_54,
         semitones: -37.280_388,
         cents: 0.0,
         looped: Some((0.051_437_097_690_108_936, 0.589_104_074_546_996_8)),
         fade: 51.995_3,
         steps: vec![
-            (1, 94.004_540_105_469_87, None),
-            (57, 98.664_024_040_894_59, Some(Turn::Gain(0.0))),
+            (1, 94.004_54, None),
+            (57, 98.664_024, Some(Turn::Gain(0.0))),
         ],
         snap: vec![Some(0), None],
         ..low.clone()
     };
     let early = Scene {
         gaps: vec![7_748],
-        source_bpm: 175.920_559_396_786_6,
+        source_bpm: 175.920_559,
         steps: vec![
-            (
-                145,
-                199.583_295_117_689_12,
-                Some(Turn::Seek(0.376_941_226_561_859_6)),
-            ),
-            (1, 213.765_318_430_158_06, None),
-            (1, 175.920_559_396_786_6, Some(Turn::Seek(0.0))),
+            (145, 199.583_295, Some(Turn::Seek(0.376_941_226_561_859_6))),
+            (1, 213.765_318, None),
+            (1, 175.920_559, Some(Turn::Seek(0.0))),
         ],
         snap: vec![None, Some(0), None],
         ..plain.clone()
     };
     let stopped = Scene {
         gaps: vec![3_150],
-        source_bpm: 60.826_484_370_771_57,
+        source_bpm: 60.826_484,
         semitones: 48.0,
         cents: -40.711_746,
         looped: Some((0.0, 0.586_457_537_659_3)),
         fade: 2.266_226_5,
         steps: vec![
-            (1, 958.409_169_234_412_8, Some(Turn::Fine(15.832_283))),
-            (102, 60.826_484_370_771_57, Some(Turn::Stop)),
+            (1, 958.409_169, Some(Turn::Fine(15.832_283))),
+            (102, 60.826_484, Some(Turn::Stop)),
         ],
         snap: vec![Some(0), None],
         ..low.clone()
@@ -3271,7 +3267,7 @@ fn a_hit_that_a_seek_cuts_off_is_still_heard_coming() {
         looped: Some((0.423_493_611_375_320_1, 0.550_465_101_357_909_8)),
         fade: 4.204_898,
         steps: vec![
-            (1_457, 110.898_954_793_199_21, Some(Turn::Fine(19.450_415))),
+            (1_457, 110.898_955, Some(Turn::Fine(19.450_415))),
             (3_076, 60.0, None),
         ],
         snap: vec![None, None],
@@ -3279,15 +3275,15 @@ fn a_hit_that_a_seek_cuts_off_is_still_heard_coming() {
     };
     let slowed = Scene {
         gaps: vec![3_126, 3_913],
-        source_bpm: 158.571_427_663_404_4,
+        source_bpm: 158.571_428,
         semitones: -39.422_84,
         cents: -74.430_305,
         region: (0.124_419_726_202_038_84, 0.794_857_597_954_610_8),
         looped: Some((0.589_019_868_212_924_5, 0.765_491_828_098_052_2)),
         fade: 17.985_043,
         steps: vec![
-            (1, 158.571_427_663_404_4, None),
-            (59, 135.204_110_489_002_32, Some(Turn::Gain(0.0))),
+            (1, 158.571_428, None),
+            (59, 135.204_11, Some(Turn::Gain(0.0))),
         ],
         snap: vec![Some(0), None],
         ..low.clone()
