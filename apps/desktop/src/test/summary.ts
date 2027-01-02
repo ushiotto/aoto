@@ -73,21 +73,6 @@ export function opening(project: Project, id: ClipId | null): Project {
   return open === undefined ? rest : { ...rest, open };
 }
 
-/** LFO も動かしている線には、点を付ける (Rust の `SWUNG_POINTS` 個まで)。 */
-const SWUNG_POINTS = 256;
-function swungIn(track: Pick<Track, "lfos">, clip: ClipSummary | null): ClipSummary | null {
-  const whole = wholeOf(clip);
-  if (clip?.envelopes === undefined || whole === null) return clip;
-  const pulls = (track.lfos ?? []).flatMap(({ targets }) => targets).filter(({ depth }) => depth !== 0);
-  const names = new Set(pulls.map(({ target }) => JSON.stringify(target)));
-  const envelopes = clip.envelopes.map(({ target, sounds }, at) => {
-    const points = whole.envelopes?.[at]?.points ?? [];
-    const drawn = sounds && points.length <= SWUNG_POINTS && names.has(JSON.stringify(target));
-    return { target, sounds, ...(drawn && { points }) };
-  });
-  return { ...clip, envelopes };
-}
-
 /** 曲の配置の要約。クリップは、起動の設定を除き、線は先だけ (何も動かさないものは `silent` にも) にしたもの。もう要約なら、そのまま。 */
 function placedOf(own: Placement | PlacementSummary): PlacementSummary {
   const { start, end, offset, fade_in = 0, fade_out = 0 } = own;
@@ -115,7 +100,7 @@ export function summarize(whole: Given, open?: ClipId | null): Project {
   const tracks = whole.tracks.map(({ song, lines, ...track }): Track => ({
     ...track,
     ...(lines && { lines: lines.map((line) => lineOf(line)) }),
-    clips: summariesOf(track.clips).map((clip) => swungIn(track, clip)),
+    clips: summariesOf(track.clips),
     ...(song && {
       song: {
         at: Array.isArray(song) ? 0 : song.at,
