@@ -249,6 +249,11 @@ impl Document {
             .with_settled_launches(&launches.report, launches.idle, run)
     }
 
+    /// `contents` を指す編集を断る ([`Session::bar`])。
+    pub(crate) fn bar(&mut self, contents: std::collections::BTreeSet<Identity>) {
+        self.session.bar(contents);
+    }
+
     /// 手が `hands` に触った ([`Session::take_over`])。
     pub(crate) fn take_over(&mut self, hands: &[Hand]) {
         self.session.take_over(hands);

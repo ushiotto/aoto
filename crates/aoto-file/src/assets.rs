@@ -40,6 +40,7 @@
 
 mod bringing;
 mod copying;
+mod going;
 mod held;
 mod importing;
 mod kept;
@@ -54,6 +55,7 @@ mod writing;
 pub use bringing::{prepare_bring, prepare_locate, Located};
 pub(crate) use copying::{copy_all_and_judge, Judged};
 pub use copying::{prepare_copy, Verdict};
+pub use going::{Away, Going};
 pub use held::Held;
 pub use importing::{
     prepare_import, prepare_import_several, prepare_import_with_hits, prepare_take,

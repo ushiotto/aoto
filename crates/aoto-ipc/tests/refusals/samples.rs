@@ -98,6 +98,9 @@ fn own() -> Vec<CommandError> {
         },
         CommandError::NoSuchAsset(number(5)),
         CommandError::NoSuchMapping(number(6)),
+        CommandError::SoundLeaving {
+            name: "kick.wav".to_owned(),
+        },
         CommandError::AssetInUse {
             asset: number(11),
             by: Location::Device {

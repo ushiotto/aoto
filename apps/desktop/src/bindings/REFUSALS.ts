@@ -33,6 +33,7 @@ export const REFUSALS: readonly { readonly why: CommandError; readonly message: 
   { "why": {"name":"no_such_asset","of":{"id":5}}, "message": "asset id:5 does not exist" },
   { "why": {"name":"no_such_mapping","of":6}, "message": "MIDI mapping 6 does not exist" },
   { "why": {"name":"no_such_mapping","of":{"id":6}}, "message": "MIDI mapping id:6 does not exist" },
+  { "why": {"name":"sound_leaving","of":{"name":"kick.wav"}}, "message": "the audio file of kick.wav is being put away right now, because nothing used it: try again in a moment" },
   { "why": {"name":"asset_in_use","of":{"asset":11,"by":{"name":"device","of":{"track":"master","device":2}}}}, "message": "asset id:11 is used by master / device 2: remove that use first" },
   { "why": {"name":"no_clips","of":{"track":1,"role":"return"}}, "message": "track 1 is a return: it has no clips, no instrument and nothing to record" },
   { "why": {"name":"no_clips","of":{"track":{"id":1},"role":"return"}}, "message": "track id:1 is a return: it has no clips, no instrument and nothing to record" },

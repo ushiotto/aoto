@@ -520,7 +520,7 @@ pub fn save_bringing_unless_cancelled<F: Files>(
         Err(Unsaved::File(error)) => error.written().is_some(),
         Err(Unsaved::Cancelled) => false,
     };
-    if let Some(placed) = placed.filter(|_| landed) {
+    if let Some(mut placed) = placed.filter(|_| landed) {
         placed.keep();
     }
     saved
@@ -665,7 +665,7 @@ pub fn save_bringing<F: Files>(
     let part = progress.part(0);
     let (target, _) = Target::compare(files, &place, belief, seen, writing, &part)?;
     left.extend_from_slice(ready.left());
-    let placed = ready.place(&place.assets(files)?)?;
+    let mut placed = ready.place(&place.assets(files)?)?;
     let saved = save::replace(files, &lock, &place, contents.text.as_bytes(), target);
     // 置き換えられなかったら、付けた名前は、手放すときに取り下げる。
     if saved

@@ -12,6 +12,7 @@ mod jobs;
 mod looks;
 mod loss;
 mod opens;
+mod placed;
 mod quarantine;
 mod reachable;
 mod requests;

@@ -4,6 +4,7 @@ use crate::bounces::Bouncing;
 use crate::imports::Landing;
 use crate::jobs::{Commit, Line, Plan, Running, Stopped, Work};
 use crate::midi_files::MidiWant;
+use crate::placing::Named;
 use crate::samples::is_streamed;
 use crate::slices::{SliceError, Slicing};
 use crate::table_cuts::{CutFrom, TableCutting};
@@ -54,6 +55,7 @@ impl App {
             progress,
             document: self.document.id(),
             path: self.document.path().map(Path::to_owned),
+            named: Named::from(self.document.session().project()),
             stopped: None,
         };
         if let Some(worker) = &mut self.jobs.worker {
