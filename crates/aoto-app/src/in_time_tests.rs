@@ -236,6 +236,31 @@ fn a_stop_before_the_first_block_hands_over_nothing() {
     assert_eq!(ears.frames.len(), 0);
 }
 
+/// 作り直しているあいだも、答えている。答えないディスクとも、列がいっぱいで休んでいるのとも、取り違えない。
+#[test]
+fn rendering_in_the_tempo_of_the_song_is_work_and_not_a_rest() {
+    struct Watch(Pulse, Vec<u64>);
+    impl Listener for Watch {
+        fn start(&mut self, _rate: u32) -> bool {
+            true
+        }
+        fn hear(&mut self, _frames: &[[f32; 2]]) -> bool {
+            self.1.push(self.0.answers());
+            true
+        }
+    }
+    let shelf = Shelfful::new("work");
+    let play = play(&shelf.sound("Loop 150bpm.wav", clicks()));
+    let pulse = play.pulse();
+    let mut watch = Watch(pulse.clone(), Vec::new());
+    let rate = SampleRate::new(RATE).expect("a rate");
+    let whole = play.run_in_time((beside(128.0), rate), &mut |_, _| {}, &mut watch);
+    assert!(whole.expect("read"));
+    assert!(watch.1.len() > 10, "{} blocks", watch.1.len());
+    assert!(watch.1.is_sorted_by(|before, after| before < after));
+    assert_eq!(pulse.rests(), 0);
+}
+
 #[test]
 fn a_sound_without_a_tempo_plays_as_it_is_and_says_why() {
     let shelf = Shelfful::new("none");

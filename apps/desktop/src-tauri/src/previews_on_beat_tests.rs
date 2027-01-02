@@ -291,19 +291,11 @@ fn upbeat(rig: &Rig) -> PathBuf {
     rig.sound("Upbeat 150bpm.wav", RATE, &parts)
 }
 
-/// 列に入りきらない音を頼み、鳴らせるだけ読めるまで待つ。そのあいだ、曲は進まない。
+/// 列に入りきらない音を頼み、列がいっぱいになるまで待つ。そのあいだ、曲は進まない。
 fn play_long(rig: &mut Rig, path: &Path) {
     rig.with_thread();
     rig.play(path);
-    // 列は 2 秒。その半分が入れば、鳴らせる。
-    rig.wait(|rig| rig.sound_now().tempo.is_some());
-    rig.wait(|rig| {
-        let audio = &mut rig.state.audio();
-        let now = audio.previews().0.now.as_ref();
-        let dial = now.and_then(|now| now.dial.as_ref());
-        dial.is_some_and(|(dial, _)| dial.seen() > 0.0)
-    });
-    std::thread::sleep(Duration::from_millis(50));
+    rig.wait_until_poured();
 }
 
 /// `frames` だけ鳴らしたもの。刻みも進める。
