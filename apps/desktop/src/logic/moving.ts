@@ -54,14 +54,19 @@ function isKnob({ track, target }: MovingTarget, owner: Owner, param: KnobParam)
   return target.type === "send_level" && track !== "master" && sendKey(track, target.to) === owner;
 }
 
-function linedUnder(moved: Moved | null, view: View, owner: Owner, param: KnobParam): Lined | null {
-  const at = moved?.targets.find((own) => isKnob(own, owner, param));
-  if (moved === null || at === undefined) return null;
-  const name = nameOf(at.track, at.target);
+/** 部品 `name` の、いま鳴っている数。線が動かしていない・手が上書きしているなら null。 */
+function heardNumber(moved: Moved | null, view: View, name: string): number | null {
   // 手が上書きしたことは、答えで先に分かる。知らせは、50 ms まで遅れる。
   const held = (view.playhead.overrides ?? []).some((own) => nameOf(own.track, own.target) === name);
   const value = held ? null : movedValue(moved, view.document, name);
-  return typeof value === "number" ? { resume: resumeAt(at), value } : null;
+  return typeof value === "number" ? value : null;
+}
+
+function linedUnder(moved: Moved | null, view: View, owner: Owner, param: KnobParam): Lined | null {
+  const at = moved?.targets.find((own) => isKnob(own, owner, param));
+  if (moved === null || at === undefined) return null;
+  const value = heardNumber(moved, view, nameOf(at.track, at.target));
+  return value === null ? null : { resume: resumeAt(at), value };
 }
 
 /** 線が動かしている値の置き場。届くたびに画面全体を描き直さないよう、React の状態には入れない。 */
@@ -70,6 +75,8 @@ export interface MovingFeed {
   of: (document: DocumentId, name: string) => ParamValue | null;
   /** `view` を見ているとき、持ち主のつまみの、いま鳴っている値。線が動かしていない・手が上書きしているなら null。 */
   under: (view: View) => (owner: Owner, param: KnobParam) => Lined | null;
+  /** `view` を見ているときの、部品 `name` の、いま鳴っている数。{@link MovingFeed.under} と同じ決まり。 */
+  numberAt: (view: View) => (name: string) => number | null;
   put: (change: MovingChange) => void;
 }
 
@@ -85,6 +92,7 @@ export function createMovingFeed(): MovingFeed {
     },
     of: (document, name) => movedValue(moved, document, name),
     under: (view) => (owner, param) => linedUnder(moved, view, owner, param),
+    numberAt: (view) => (name) => heardNumber(moved, view, name),
     put(change) {
       const next = received(moved, change);
       if (next === moved) return;

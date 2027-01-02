@@ -1,4 +1,6 @@
 import { useDriven } from "../hooks/useDriven";
+import { useMoved } from "../hooks/useMoving";
+import { storedNote } from "../logic/driven";
 import { mappable, type ScreenTarget } from "../logic/mapTargets";
 
 interface Props<T extends string> {
@@ -12,16 +14,20 @@ interface Props<T extends string> {
   onChange: (value: T) => void;
 }
 
-/** 種類を選ぶ項目。 */
+/** 種類を選ぶ項目。線が動かしていれば、いま鳴っている種類を見せる。選ぶと、手の値になる。 */
 export function Choice<T extends string>({ label, value, options, labels, map, onChange }: Props<T>) {
   const driven = useDriven(map);
+  const moved = useMoved(map);
+  const heard = driven.overridden ? undefined : options.find((option) => option === moved);
+  const nameOf = (option: T) => labels?.[option] ?? option;
+  const notes = [driven.note, heard === undefined ? undefined : storedNote(nameOf(value))];
   return (
     <select
       className={driven.classOf()}
-      title={driven.note}
+      title={notes.filter((text) => text !== undefined).join("。") || undefined}
       aria-label={label}
       {...mappable(map)}
-      value={value}
+      value={heard ?? value}
       onChange={(e) => {
         const chosen = options.find((o) => o === e.target.value);
         if (chosen !== undefined) onChange(chosen);
@@ -29,7 +35,7 @@ export function Choice<T extends string>({ label, value, options, labels, map, o
     >
       {options.map((o) => (
         <option key={o} value={o}>
-          {labels?.[o] ?? o}
+          {nameOf(o)}
         </option>
       ))}
     </select>

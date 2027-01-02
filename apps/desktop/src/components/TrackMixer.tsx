@@ -7,7 +7,7 @@ import { formatDb } from "../logic/trackCommands";
 import type { Track } from "../types";
 import { LevelMeter } from "./LevelMeter";
 import { OpButton } from "./OpButton";
-import { Stepper } from "./Stepper";
+import { HeardStepper } from "./HeardStepper";
 
 interface Props {
   track: Track;
@@ -38,23 +38,25 @@ export function TrackMixer({ track, meters, offBy, run }: Props) {
   const shown = switches.filter(({ name }) => name !== "arm" || hasClips(track));
   return (
     <div className="mixer">
-      <Stepper
+      <HeardStepper
         operation="track_mix"
         map={{ type: "track_mix", track: { id: track.id }, param: "volume_db" }}
         name="Vol"
         label={`${track.name} の音量`}
-        value={formatDb(volume)}
-        hot={volume > 0}
+        value={volume}
+        show={formatDb}
+        warns
         onStep={(d) => {
           run(stepMix(track, "volume_db", d));
         }}
       />
-      <Stepper
+      <HeardStepper
         operation="track_mix"
         map={{ type: "track_mix", track: { id: track.id }, param: "pan" }}
         name="Pan"
         label={`${track.name} のパン`}
-        value={formatPan(pan)}
+        value={pan}
+        show={formatPan}
         onStep={(d) => {
           run(stepMix(track, "pan", d));
         }}
