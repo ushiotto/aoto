@@ -412,10 +412,10 @@ fn the_reader_looks_often_only_while_something_plays() {
 
 /// 違うところから始まる、スロットのクリップの上限 (`aoto-app/src/samples.rs`)。
 const PLACES: usize = 48;
-/// +24 半音で 1 小節 (2 秒) に読む長さ: 4 倍の速さなので、8 秒。
-const BAR_FRAMES: usize = 4 * 2 * 48_000;
+/// +24 半音で 2 拍 (1 秒) に読む長さ: 4 倍の速さなので、4 秒。
+const TURN_FRAMES: usize = 4 * 48_000;
 
-/// どのトラックでも、1 小節のクリップが +24 半音で鳴り、小節ごとに頭へ戻る。読むところは、`PLACES` か所で重ならない。
+/// どのトラックでも、2 拍のクリップが +24 半音で鳴り、2 拍ごとに頭へ戻る。読むところは、`PLACES` か所で重ならない。
 fn many(bytes: &[u8]) -> Session {
     let mut commands = vec![
         Command::SceneAdd {
@@ -427,7 +427,7 @@ fn many(bytes: &[u8]) -> Session {
                 content: Identity::of(bytes),
                 channels: 1,
                 sample_rate: 48_000,
-                frames: (PLACES * BAR_FRAMES) as u64,
+                frames: (PLACES * TURN_FRAMES) as u64,
             }),
         },
     ];
@@ -447,12 +447,12 @@ fn many(bytes: &[u8]) -> Session {
             Command::ClipSetLength {
                 track,
                 scene,
-                beats: 4.0,
+                beats: 2.0,
             },
             Command::ClipSetStart {
                 track,
                 scene,
-                frame: (place * BAR_FRAMES) as u64,
+                frame: (place * TURN_FRAMES) as u64,
             },
             Command::ClipSetSound {
                 track,
@@ -469,11 +469,11 @@ fn many(bytes: &[u8]) -> Session {
     session
 }
 
-/// 上限の 64 本が +24 半音で鳴り、小節ごとに頭へ戻っても、1 フレームも欠けない (#143)。読む手は、50 ms に 32 個まで: 塊 1 つに
+/// 上限の 64 本が +24 半音で鳴り、2 拍ごとに頭へ戻っても、1 フレームも欠けない (#143)。読む手は、50 ms に 32 個まで: 塊 1 つに
 /// 1.6 ms かかるドライブでも足りる。
 #[test]
-fn every_track_two_octaves_up_back_to_its_head_each_bar_misses_nothing() {
-    let rig = Rig::playing("long-many", 0, PLACES * BAR_FRAMES, many);
+fn every_track_two_octaves_up_back_to_its_head_each_second_misses_nothing() {
+    let rig = Rig::playing("long-many", 0, PLACES * TURN_FRAMES, many);
     let sounds = rig.state.audio().long_sounds();
     let tick = || {
         rig.clock.fetch_add(50, Ordering::SeqCst);
@@ -491,7 +491,7 @@ fn every_track_two_octaves_up_back_to_its_head_each_bar_misses_nothing() {
     }
     let launch = Request::dispatch(Command::SceneLaunch { scene: 1.into() });
     assert_eq!(rig.run(&launch), SampleStatus::Streamed);
-    // 1 小節と少し: 頭へ 1 度戻る。
+    // 4 拍と少し: 頭へ 2 度戻る。
     let mut loud = 0;
     for block in 0..215 {
         if block % 5 == 0 {
