@@ -17,14 +17,10 @@ fn burst(seed: u64, n: usize) -> f64 {
     white * (-(n as f64) / 160.0).exp()
 }
 
-/// テンポ `bpm` の曲を、アプリは何 BPM で鳴らすか。テンポは 100 万分の 1 BPM の刻みで持つので、打音の来るフレームは、そちらから決まる (#630)。
-fn kept(bpm: f64) -> f64 {
-    aoto_core::Bpm::new(bpm).expect("a tempo").get()
-}
-
 /// 高さ `pitch` 半音、もとの `faster` 倍の速さの曲で、ループの終わりの `before` フレーム手前にある打音の、鳴りはじめ。
 fn heard(before: usize, seed: u64, fade: f32, (pitch, faster): (f32, f64)) -> Vec<f64> {
     let hit = END - before;
+    let song = kept(SONG * faster);
     let mut samples = vec![0.0; END + 9_000];
     for (n, x) in samples.iter_mut().skip(hit).take(900).enumerate() {
         *x = burst(seed, n);
@@ -34,14 +30,14 @@ fn heard(before: usize, seed: u64, fade: f32, (pitch, faster): (f32, f64)) -> Ve
         source_tempo(SONG),
         sound_of(ClipParam::Transpose, pitch),
         sound_of(ClipParam::LoopFadeMs, fade),
-        tempo(SONG * faster),
+        tempo(song),
         Command::LaunchSetQuantize {
             quantize: aoto_core::LaunchQuantize::None,
         },
     ]);
     studio.run(&around(LOOP_START as u64, END as u64));
     studio.run(&[launch(1)]);
-    let from = whole(hit as f64 * SONG / kept(SONG * faster));
+    let from = whole(hit as f64 * SONG / song);
     let out = left(&play(&studio, from + HEAD));
     out[from..].to_vec()
 }
