@@ -543,3 +543,76 @@ fn notes_are_found_by_id() {
     let stranger = clip_of(&other).notes()[8].id;
     assert_eq!(plan.find(stranger), None);
 }
+
+/// 拍の新しいものを残す受け取り手。渡された発音 (拍と添字) と、飛ばされた数を覚える。
+#[derive(Default)]
+struct Newest {
+    ons: Vec<(u64, usize)>,
+    skipped: usize,
+}
+
+impl Sink for Newest {
+    fn burst(&self) -> usize {
+        32
+    }
+
+    fn skips_short(&self) -> bool {
+        false
+    }
+
+    fn note_offs(&mut self, _: SampleFrame, _: u64, _: aoto_engine::scheduler::Offs) {}
+
+    fn note_ons_skipped(&mut self, _: SampleFrame, count: usize) {
+        self.skipped += count;
+    }
+
+    fn note_off(&mut self, _: SampleFrame, _: usize, _: u64) {}
+
+    fn note_on(&mut self, _: SampleFrame, note: usize, tick: u64) {
+        self.ons.push((tick, note));
+    }
+}
+
+/// 集まった短いノートのうち、拍の新しい 32 個は必ず渡り、どれも 2 度は渡らず、残りは数に入る。鳴らない、もっと新しいノートが
+/// 混ざっていても、読むのは集まりの数まで。
+#[test]
+fn a_track_that_keeps_the_newest_gets_them_from_a_crowd() {
+    // 120 BPM・48 kHz の 1 フレームは 403 tick と少し。
+    let timeline = Timeline::new(SampleRate::clamped(48_000), Bpm::clamped(120.0));
+    let beats = |ticks: u64| Beats::from_ticks(ticks).to_f64();
+    for (heard, unheard, apart) in [
+        (33, 0, 1),
+        (65, 0, 3),
+        (200, 0, 0),
+        (200, 0, 1),
+        (200, 100, 1),
+        (MAX_NOTES_PER_CLIP as u64, 0, 0),
+        (100, MAX_NOTES_PER_CLIP - 100, 1),
+    ] {
+        // はじめは、次の境 (403 tick と少し) をまたぐもの。あとは、そのフレームの中で終わる、もっと新しいもの。
+        let long = (0..heard).map(|own| (beats(10 + own * apart), beats(400)));
+        let short = (0..unheard as u64).map(|_| (beats(300), beats(50)));
+        let notes: Vec<(f64, f64)> = long.chain(short).collect();
+        let session = session(1.0, &notes, 120.0);
+        let plan = ClipPlan::new(clip_of(&session), timeline.whole_ticks_per_frame());
+        let mut all: Vec<_> = scheduled(&timeline, &plan, range(0, 1))
+            .into_iter()
+            .map(|(_, _, note, tick)| (tick, note))
+            .collect();
+        assert_eq!(all.len() as u64, heard);
+        all.sort_unstable();
+        let (mut visited, mut sink) = (0, Newest::default());
+        assert!(plan.schedule(&timeline, range(0, 1), &mut visited, &mut sink));
+        let given = sink.ons.len();
+        sink.ons.sort_unstable();
+        sink.ons.dedup();
+        assert_eq!(sink.ons.len(), given, "2 度は渡さない");
+        assert!(given <= 64, "{given}");
+        assert_eq!((given + sink.skipped) as u64, heard);
+        for own in all.iter().rev().take(32) {
+            assert!(sink.ons.contains(own), "{heard}, {unheard}: {own:?}");
+        }
+        let most = unheard as u64 + budget(notes.len(), 1, 1, 200);
+        assert!(visited <= most, "{heard}, {unheard}: {visited} > {most}");
+    }
+}
