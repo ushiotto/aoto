@@ -151,7 +151,7 @@ fn play(
         let is_same = engine.adopted() == Some(plan.stamp());
         let ahead = waiting
             .filter(|_| is_same)
-            .and_then(|call| engine.boundary_ahead(&plan, call));
+            .map(|call| engine.boundary_ahead(&plan, call));
         let mut out = vec![0.0; len * 2];
         engine.render(&plan, &mut out);
         heard.sound.extend(out.iter().map(|value| value.to_bits()));
@@ -161,7 +161,7 @@ fn play(
         if let Some(Reached { offset, beat }) = engine.reached() {
             assert!(offset < len);
             assert!(
-                ahead.is_none_or(|ahead| ahead == beat),
+                ahead.is_none_or(|ahead| ahead == Some(beat)),
                 "{ahead:?} {beat:?}"
             );
             waiting = None;
