@@ -277,6 +277,44 @@ fn a_folder_whose_root_was_swapped_is_not_read() {
     }
 }
 
+/// 調べているあいだに、フォルダの名前の大文字と小文字だけが替わっても、同じ場所 (#202): 動いたことにせず、音を 1 つずつ並べ、
+/// そのまま使える。並べる書き方は、見たときのもので、次に調べると、いまのものになる。
+#[test]
+fn a_folder_whose_case_changes_during_a_scan_has_not_moved() {
+    let shelf = Shelf::new("sound-case");
+    let root = shelf.root("Samples");
+    for name in ["in/one.wav", "in/sub/two.wav", "three.wav"] {
+        put(&root.join(name), &wav(48, 1));
+    }
+    shelf.add(&root).expect("add");
+    let now = root.with_file_name("SAMPLES");
+    let files = midway(|| {
+        std::fs::rename(&root, &now).expect("rename");
+        std::fs::rename(now.join("in"), now.join("IN")).expect("rename");
+    });
+    for again in [false, true] {
+        let scanned = scan_through(&shelf.home, &files);
+        scanned.unwrap_or_else(|error| panic!("{again}: {error}"));
+        let folders = shelf.home.overview().expect("overview").folders;
+        assert!(
+            matches!(&folders[0].state, FolderState::Scanned(tally) if tally.unreadable == 0),
+            "{again}: {folders:?}"
+        );
+        let sounds = shelf.all();
+        assert_eq!(sounds.len(), 3, "{again}: {sounds:?}");
+        for sound in &sounds {
+            let drawn = with(&Disk, |task| {
+                shelf.home.outline(&task, &sound.path, &sound.seen)
+            });
+            drawn.unwrap_or_else(|error| panic!("{again}: {error}"));
+        }
+    }
+    assert!(shelf
+        .all()
+        .iter()
+        .any(|own| own.path.ends_with("IN/one.wav")));
+}
+
 /// 最後の音を読んでいるあいだに動かされたら、次に開くものがなくても気づく。
 #[test]
 fn a_folder_that_is_moved_out_while_its_last_sound_is_read_is_left_out() {
