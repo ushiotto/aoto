@@ -11,9 +11,9 @@ use std::sync::Arc;
 
 use aoto_core::{
     line_to, Asset, AssetId, AudioClip, Clip, ClipContent, ClipId, ClipLaunchSettings, Device,
-    Envelope, EnvelopePoint, FrameSpan, Host, LaunchSettings, Lfo, LineTarget, Mapping, Master,
-    Pad, Placement, Project, ProjectFields, Rack, Revision, Scene, SignatureChange, Strip,
-    TempoChange, Track, TrackId, TrackRole, TrackSend, TransportSettings,
+    Envelope, FrameSpan, Host, LaunchSettings, Lfo, LineTarget, Mapping, Master, Pad, Placement,
+    Project, ProjectFields, Rack, Revision, Scene, SignatureChange, Strip, TempoChange, Track,
+    TrackId, TrackRole, TrackSend, TransportSettings,
 };
 use serde::{Deserialize, Serialize};
 
@@ -251,15 +251,7 @@ pub struct EnvelopeSummary {
     pub target: LineTarget,
     /// 鳴る範囲に点があるか ([`Envelope::sounds_in`])。
     pub sounds: bool,
-    /// 点の並び。同じトラックの LFO も動かしている先にだけ付く: つまみの帯は、開いていないクリップが鳴っていても、線の上の値の
-    /// まわりに描く。[`SWUNG_POINTS`] を超えるなら付かない (`sounds` だけが分かる)。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "ts", ts(as = "Option<Vec<EnvelopePoint>>", optional))]
-    pub points: Option<Arc<Vec<EnvelopePoint>>>,
 }
-
-/// 要約に付ける、線 1 本の点の数の上限。
-pub const SWUNG_POINTS: usize = 256;
 
 impl ProjectSummary {
     /// `project` の要約に、クリップ `open` の中身を添えたもの。どのトラックの曲も入れる。
@@ -383,7 +375,7 @@ impl TrackSummary {
                 .iter()
                 .map(|clip| {
                     clip.as_ref()
-                        .map(|clip| ClipSummary::of(clip, lfos, changes.of(clip.id)))
+                        .map(|clip| ClipSummary::of(clip, changes.of(clip.id)))
                 })
                 .collect(),
             lfos: lfos.clone(),
@@ -463,7 +455,7 @@ impl ContentSummary {
 }
 
 impl ClipSummary {
-    fn of(clip: &Clip, lfos: &[Lfo], changed_at: Revision) -> Self {
+    fn of(clip: &Clip, changed_at: Revision) -> Self {
         let Clip {
             id,
             name,
@@ -472,18 +464,9 @@ impl ClipSummary {
             content,
             envelopes,
         } = clip;
-        let swung = |target: LineTarget| {
-            let mut pulls = lfos.iter().flat_map(|lfo| &lfo.targets);
-            pulls.any(|pull| LineTarget::from(pull.target) == target && pull.depth.abs() > 0.0)
-        };
-        let of_envelope = |envelope: &Envelope| {
-            let sounds = envelope.sounds_in(*length_beats);
-            let drawn = sounds && envelope.points.len() <= SWUNG_POINTS && swung(envelope.target);
-            EnvelopeSummary {
-                target: envelope.target,
-                sounds,
-                points: drawn.then(|| Arc::clone(&envelope.points)),
-            }
+        let of_envelope = |envelope: &Envelope| EnvelopeSummary {
+            target: envelope.target,
+            sounds: envelope.sounds_in(*length_beats),
         };
         Self {
             id: *id,

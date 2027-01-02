@@ -159,7 +159,6 @@ pub use sounds::{
 pub use summary::{
     AudioSummary, ClipSummary, ContentSummary, EnvelopeSummary, LineDetail, LineSummary,
     MasterSummary, OnScreen, PlacedClipSummary, ProjectSummary, SongSummary, TrackSummary,
-    SWUNG_POINTS,
 };
 pub use table_cut::{TableCutOrder, TableCutReport, TableCycle, TableSource, TableWave};
 pub use tempo::{

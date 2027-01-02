@@ -3,7 +3,7 @@
 #![cfg(test)]
 
 use aoto_core::{ClipId, Command, Project, Revision, Session};
-use aoto_ipc::{Changes, ProjectSummary, SWUNG_POINTS};
+use aoto_ipc::{Changes, ProjectSummary};
 use serde_json::{json, Value};
 
 fn run(session: &mut Session, command: Value) {
@@ -159,7 +159,7 @@ fn the_summary_of_a_long_song_stays_small() {
     assert_eq!(session.project().placements(), 2_000);
     let small = shown(session.project(), None).to_string().len();
     assert!(small < 1024 * 1024, "{small}");
-    // 線があって、その値を LFO が振っていても、配置には点を付けない (つまみの振れ幅は、スロットのものだけで描く)。
+    // 線があって、その値を LFO が振っていても、スロットにも配置にも点を付けない。
     let points: Vec<Value> = (0..150)
         .map(|index| json!({ "beat": f64::from(index) / 64.0, "value": 0.0, "shape": "linear" }))
         .collect();
@@ -175,13 +175,44 @@ fn the_summary_of_a_long_song_stays_small() {
     session.transact(&adds, None, None).expect("a long song");
     let summary = shown(session.project(), None);
     let track = &summary["tracks"][0];
-    let points = track["clips"][0]["envelopes"][0]["points"].as_array();
-    assert_eq!(points.map(Vec::len), Some(150));
+    assert!(track["clips"][0]["envelopes"][0].get("points").is_none());
     assert!(track["song"]["placements"][0]["clip"]
         .get("envelopes")
         .is_none());
     let swung = summary.to_string().len();
     assert!(swung < 1024 * 1024, "{swung}");
+}
+
+/// トラックが上限まで、どのスロットにも線があり、その値を LFO も揺らしている曲でも、要約は小さい: つまみを 1 段回すごとに書く。
+#[test]
+fn the_summary_of_a_full_stage_does_not_grow_with_its_lines() {
+    let mut session = Session::demo();
+    let pan = json!({ "type": "track_mix", "param": "pan" });
+    let points: Vec<Value> = (0..120)
+        .map(|index| json!({ "beat": f64::from(index) / 64.0, "value": 0.0, "shape": "linear" }))
+        .collect();
+    let of = |command: Value| serde_json::from_value::<Command>(command).expect("command");
+    let mut build = vec![
+        of(
+            json!({ "type": "envelope_set", "track": 1, "scene": 1, "target": pan, "points": points }),
+        ),
+        of(json!({ "type": "lfo_add", "track": 1, "shape": "sine", "rate": { "beats": 4.0 } })),
+        of(json!({ "type": "lfo_set_depth", "track": 1, "lfo": 1, "target": pan, "depth": 0.2 })),
+    ];
+    let scenes = session.project().scenes.len();
+    build.extend((0..31).map(|_| of(json!({ "type": "scene_add", "name": "S" }))));
+    build.extend((1..=31).map(|added| {
+        of(json!({ "type": "clip_copy", "track": 1, "scene": 1, "to_track": 1, "to_scene": scenes + added }))
+    }));
+    let tracks = session.project().tracks.len();
+    build.extend((tracks..64).map(|_| of(json!({ "type": "track_duplicate", "track": 1 }))));
+    session.transact(&build, None, None).expect("a full stage");
+    let project = session.project();
+    let slots = project.tracks.iter().flat_map(|track| &track.clips);
+    let lines: usize = slots.flatten().map(|clip| clip.envelopes.len()).sum();
+    let sent = shown(project, None).to_string().len();
+    assert!(lines > 1_800);
+    assert!(sent < 1024 * 1024, "{sent}");
 }
 
 /// もう無いクリップを開いていれば、中身は付かない (画面が、消えたクリップを描き続けない)。
@@ -227,37 +258,23 @@ fn the_summary_does_not_grow_with_the_notes() {
     assert!(size(&session) <= before + 3);
 }
 
-/// 線の点は、同じトラックの LFO も動かしている先で、短いものにだけ付く: 帯は、開いていないクリップの線の上にも描く。
+/// 線の点は、要約には入らない: 揺れの帯のまん中は、いま鳴っている値の知らせ (`moving`) から。
 #[test]
-fn only_the_lines_that_an_lfo_moves_too_carry_their_points() {
+fn the_points_of_a_line_stay_out_of_the_summary_even_under_an_lfo() {
     let mut session = sample();
-    let points_of = |session: &Session, index: usize| {
-        let project = session.project();
-        shown(project, None)["tracks"][0]["clips"][0]["envelopes"][index].clone()
-    };
-    let depth = |target: &str, depth: f64| json!({ "type": "lfo_set_depth", "track": 1, "lfo": 1, "target": { "type": "track_mix", "param": target }, "depth": depth });
     run(
         &mut session,
         json!({ "type": "lfo_add", "track": 1, "shape": "sine", "rate": { "beats": 4.0 } }),
     );
-    assert!(points_of(&session, 1).get("points").is_none());
-    // 量が 0 なら、動かしていない。
-    run(&mut session, depth("volume_db", 0.0));
-    assert!(points_of(&session, 1).get("points").is_none());
-    run(&mut session, depth("volume_db", -0.2));
-    run(&mut session, depth("pan", 0.2));
-    let line = &whole(session.project())["tracks"][0]["clips"][0]["envelopes"][1]["points"];
-    assert_eq!(&points_of(&session, 1)["points"], line);
-    // 鳴らない線は、何も動かさない。
-    assert!(points_of(&session, 0).get("points").is_none());
-    // 長すぎる線の点は、渡さない。鳴ることは分かる。
-    let long: Vec<Value> = (0..=SWUNG_POINTS)
-        .map(|at| json!({ "beat": f64::from(u32::try_from(at).expect("small")) / 256.0, "value": 0.0, "shape": "linear" }))
-        .collect();
     run(
         &mut session,
-        json!({ "type": "envelope_set", "track": 1, "scene": 1, "target": { "type": "track_mix", "param": "volume_db" }, "points": long }),
+        json!({ "type": "lfo_set_depth", "track": 1, "lfo": 1, "target": { "type": "track_mix", "param": "volume_db" }, "depth": -0.2 }),
     );
-    let told = points_of(&session, 1);
-    assert!(told.get("points").is_none() && told["sounds"] == true);
+    let told = shown(session.project(), None)["tracks"][0]["clips"][0]["envelopes"].clone();
+    let lines = told.as_array().expect("lines");
+    assert!(!lines.is_empty());
+    for line in lines {
+        let keys: Vec<&String> = line.as_object().expect("a line").keys().collect();
+        assert_eq!(keys, ["sounds", "target"]);
+    }
 }

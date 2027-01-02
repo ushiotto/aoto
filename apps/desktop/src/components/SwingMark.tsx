@@ -1,26 +1,23 @@
 import { useContext } from "react";
 import { Swung } from "../hooks/useDriven";
 import { usePlayhead } from "../hooks/usePlayhead";
-import { bandAt, bandStyles, bandText, swingMoves, type Swing } from "../logic/swing";
-import { still } from "../logic/playhead";
+import { bandAt, bandStyles, bandText, type Swing } from "../logic/swing";
 import type { View } from "../types";
 
 interface Props {
   swing: Swing;
-  /** つまみの値。 */
-  value: number;
+  /** 揺れる前の値。線が動かしていて、まだ届いていなければ null: 描かない。 */
+  base: number | null;
 }
 
-/** つまみの上の、LFO の揺れの届くところ (帯) と、いまの値 (印)。塗りと数字は、しまってある値のまま。 */
-export function SwingMark(props: Props) {
+/** つまみの上の、LFO の揺れの届くところ (帯) と、いまの値 (印)。塗りと数字は、揺れる前の値のまま。 */
+export function SwingMark({ swing, base }: Props) {
   const { view } = useContext(Swung);
-  if (view === null) return null;
-  if (swingMoves(props.swing)) return <Moving {...props} view={view} />;
-  return <Marks text={bandText(bandAt(props.swing, props.value, still(view.playhead, false)))} />;
+  return view === null || base === null ? null : <Swinging swing={swing} base={base} view={view} />;
 }
 
-const Moving = ({ swing, value, view }: Props & { view: View }) => (
-  <Marks text={usePlayhead(view, (moment) => bandText(bandAt(swing, value, moment)))} />
+const Swinging = ({ swing, base, view }: Props & { view: View }) => (
+  <Marks text={usePlayhead(view, (moment) => bandText(bandAt(swing, base, moment)))} />
 );
 
 function Marks({ text }: { text: string }) {
