@@ -291,7 +291,7 @@ fn the_folder_of_a_first_sound_is_held_even_if_the_answer_never_looks_at_it() {
     );
 }
 
-/// 開いた曲のフォルダも、答えが見ずに手放されても、文書が押さえている。開くのは、錠を放してから。
+/// 開いた曲のフォルダも、答えが見ずに手放されても、文書が押さえている: 読んでおいたものが、持ってくる。
 #[test]
 fn the_folder_of_an_opened_project_is_held_even_if_nobody_reads_the_answer() {
     let mut scene = Scene::on(Kind::Import, 5_000, Disk);

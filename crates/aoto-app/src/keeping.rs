@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 use aoto_file::assets::{Kept, Seen};
 use aoto_file::{AssetFolder, Files};
 
-use crate::jobs::{AssetsOf, Disk, Prepared};
+use crate::jobs::{AssetsOf, Prepared};
 use crate::placing::Settled;
 
 /// 文書の行き先と、そのフォルダ。
@@ -65,29 +65,12 @@ impl Keeping {
     }
 }
 
-/// これから押さえるフォルダ。手放すときに、開いて押さえる。
-pub(crate) struct Holding(Shared, Disk);
-
-impl Holding {
-    pub(crate) const fn new(shared: Shared, files: Disk) -> Self {
-        Self(shared, files)
-    }
-}
-
-impl Drop for Holding {
-    fn drop(&mut self) {
-        self.0.look(&*self.1);
-    }
-}
-
 /// アプリの錠を放してから手放すもの: 手放すときに、利用者のドライブに触る。[`crate::Withheld`] が運ぶ。
 #[expect(dead_code, reason = "中身は、手放すためだけに持つ")]
 pub(crate) enum Leaving {
     Folder(Parting),
     /// 別の場所への保存のために、錠を取る前に開いたフォルダ。断った保存でも、ここで閉じる。
     Opened(Arc<AssetFolder>),
-    /// 新しい行き先のフォルダ。まだ開いていない。
-    Hold(Holding),
     /// 確定しなかった仕事の、準備したもの。書きかけが消える。
     Prepared(Box<Prepared>),
     /// 仕事が置いた音。残さないものが消える。

@@ -3,7 +3,7 @@
 use crate::document::Document;
 use crate::imports::Landing;
 use crate::jobs::{AssetsOf, Commit, Disk, Plan};
-use crate::keeping::{Holding, Keeping, Leaving};
+use crate::keeping::Keeping;
 use crate::later::Look;
 use crate::recovery::Recovery;
 use crate::saves::Saves;
@@ -63,8 +63,8 @@ impl App {
         asset_folder(&**files, &self.document, &self.recovery)
     }
 
-    /// 文書の行き先が替わっていたら、新しいフォルダを押さえる。アプリ本体が開くのは、錠を放してから ([`Holding`])。替わっていなければ、何もしない:
-    /// 開き直して比べるのは、答え ([`Look`])。
+    /// 文書の行き先が替わっていたら、新しいフォルダを押さえる。アプリ本体では、ここでは開かない: 押さえは、行き先を替えたもの (読んでおいたもの、
+    /// 仕事、保存) が持ってきて、なければ、答え ([`Look`]) が押さえる。替わっていなければ、何もしない: 開き直して比べるのも、答え。
     pub(crate) fn hold_assets(&mut self) {
         let of = self.assets_of();
         let kept = self.keeping.as_ref().map(Keeping::of);
@@ -77,22 +77,15 @@ impl App {
         self.reopen_assets();
     }
 
-    /// いまの文書の音声ファイルのフォルダを、開き直して押さえる。アプリ本体では、錠を放してから。
+    /// いまの文書の音声ファイルのフォルダを、開き直して押さえる。アプリ本体では、何もしない ([`App::hold_assets`])。
     pub(crate) fn hold_assets_anew(&mut self) {
         self.hold_assets();
         self.reopen_assets();
     }
 
-    fn reopen_assets(&mut self) {
-        if let Some(keeping) = &self.keeping {
-            let shared = keeping.shared();
-            match self.files.here() {
-                Some(files) => shared.look_now(&**files),
-                // 錠を放してから。答えが見るので、ふつうは、そこでもう開いている。
-                None => self
-                    .leaving
-                    .push(Leaving::Hold(Holding::new(shared, self.files.lent()))),
-            }
+    fn reopen_assets(&self) {
+        if let Some((keeping, files)) = self.keeping.as_ref().zip(self.files.here()) {
+            keeping.shared().look_now(&**files);
         }
     }
 
