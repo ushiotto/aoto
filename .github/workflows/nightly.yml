@@ -104,6 +104,25 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # 最小の窓で開けるものの組み合わせ。PR では 2 つの組まで、ここでは 3 つの組まで (visual/panelReach.spec.ts)。
+  # 落ちたら赤くなるだけで、issue には書かない。コンテナは ci.yml の visual と同じ。
+  panels:
+    if: github.event_name != 'schedule' || github.repository == 'ushiotto/aoto'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: mcr.microsoft.com/playwright:v1.66.1-noble
+    env:
+      AOTO_PANEL_WAYS: "3"
+      AOTO_SHOWN: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+      - run: cd apps/desktop && npm ci && npm run visual -- panelReach --project=small
+
   # issue に書けるのは、ここだけ。リポジトリのコードは、このスクリプトのほか何も動かさない。
   report:
     needs: [plan, run, desktop]

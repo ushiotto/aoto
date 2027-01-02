@@ -11,7 +11,7 @@
   border-top: var(--bw) solid var(--ink);
 }
 
-/* 案内だけでないとき。帯の下に中身があれば、そのぶんも残す。 */
+/* 案内だけでないとき。帯の下に中身があれば、そのぶんも残す: 強さの欄と一緒に、ノートの行が 6 つ見える (visual/panelScroll.spec.ts)。 */
 .roll:has(> :where(.roll-bar)) {
   min-height: var(--roll-bar-h);
 }
@@ -72,6 +72,10 @@
     height: var(--roll-bar-wrapped-h);
     flex-wrap: wrap;
     align-content: center;
+  }
+
+  .roll:has([data-operation="quantize_open"]):has([data-operation="record_start"]) {
+    min-height: calc(var(--roll-min-h) + var(--roll-bar-wrapped-h) - var(--roll-bar-h));
   }
 }
 

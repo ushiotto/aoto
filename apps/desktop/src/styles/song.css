@@ -176,8 +176,9 @@
   flex: 1;
 }
 
-/* トラックの名前。押すと、右の欄が開く。 */
+/* トラックの名前。押すと、右の欄が開く。上に残る目盛りの下をくぐる。 */
 .song-track {
+  scroll-margin-top: var(--song-row-h);
   height: 100%;
   padding: 0;
   text-align: left;

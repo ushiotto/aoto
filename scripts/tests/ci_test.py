@@ -533,6 +533,8 @@ class Pictures(unittest.TestCase):
         for key in ["container", "runs-on"]:
             self.assertEqual(job[key], visual[key], "撮る環境が違うと、文字の描き方が変わって、基準と合いません。")
         self.assertEqual(job["steps"][-1]["with"], visual["steps"][-1]["with"], "--from-ci は、どちらからも同じように取ります。")
+        panels = self.workflow("nightly.yml")["jobs"]["panels"]
+        self.assertEqual(panels["container"], visual["container"], "毎晩の panels も、同じ版のブラウザで動かします。")
 
     def update(self, option, pushed=True, **runs):
         """偽の gh で update-visual.sh を動かす。返すのは、終わり方、言ったこと、基準の画像、gh が受けた依頼。"""

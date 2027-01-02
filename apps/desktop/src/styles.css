@@ -62,7 +62,7 @@
 
   /* 入りきらないときに、縮んでよいところまでの高さ: どれも、中のいちばん大きい部品が、スクロールすれば全体が見える。 */
   --bars-min-h: 30px;
-  --roll-min-h: 140px;
+  --roll-min-h: 148px;
   --roll-bar-h: 48px;
   --roll-bar-wrapped-h: 84px;
   --chain-w: 372px;

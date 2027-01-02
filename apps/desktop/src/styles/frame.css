@@ -27,6 +27,7 @@
   flex-basis: calc(var(--song-min-h) + 2 * var(--session-pad));
 }
 
+/* 直していないこと: 置く先の知らせ (.drop-note) はこの中にあるので、スクロールすると、いっしょに動く。 */
 .stage {
   flex: 1;
   min-width: 0;
