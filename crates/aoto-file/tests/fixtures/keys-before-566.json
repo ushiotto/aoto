@@ -1,0 +1,262 @@
+{
+  "format": "aoto-keys",
+  "version": 1,
+  "keys": {
+    "new": [
+      "cmd+alt+shift+f1"
+    ],
+    "open": [
+      "cmd+alt+shift+f2"
+    ],
+    "save": [
+      "cmd+alt+shift+f3"
+    ],
+    "save_as": [
+      "cmd+alt+shift+f4"
+    ],
+    "undo": [
+      "cmd+alt+shift+f5"
+    ],
+    "redo": [
+      "cmd+alt+shift+f6"
+    ],
+    "play_stop": [
+      "cmd+alt+shift+f7"
+    ],
+    "clip_create": [
+      "cmd+alt+shift+f8"
+    ],
+    "clip_delete": [
+      "cmd+alt+shift+f9"
+    ],
+    "clip_cut": [
+      "cmd+alt+shift+f10"
+    ],
+    "clip_lift": [
+      "cmd+alt+shift+f11"
+    ],
+    "clip_paste": [
+      "cmd+alt+shift+f12"
+    ],
+    "clip_duplicate": [
+      "cmd+alt+f1"
+    ],
+    "clip_to_song": [
+      "cmd+alt+f2"
+    ],
+    "track_next": [
+      "cmd+alt+f3"
+    ],
+    "track_previous": [
+      "cmd+alt+f4"
+    ],
+    "track_duplicate": [
+      "cmd+alt+f5"
+    ],
+    "track_remove": [
+      "cmd+alt+f6"
+    ],
+    "scene_next": [
+      "cmd+alt+f7"
+    ],
+    "scene_previous": [
+      "cmd+alt+f8"
+    ],
+    "scene_duplicate": [
+      "cmd+alt+f9"
+    ],
+    "scene_insert": [
+      "cmd+alt+f10"
+    ],
+    "scene_remove": [
+      "cmd+alt+f11"
+    ],
+    "page_session": [
+      "cmd+alt+f12"
+    ],
+    "page_song": [
+      "alt+shift+f1"
+    ],
+    "song_zoom_in": [
+      "alt+shift+f2"
+    ],
+    "song_zoom_out": [
+      "alt+shift+f3"
+    ],
+    "song_whole": [
+      "alt+shift+f4"
+    ],
+    "song_half_back": [
+      "alt+shift+f5"
+    ],
+    "song_half_next": [
+      "alt+shift+f6"
+    ],
+    "song_line_back": [
+      "alt+shift+f7"
+    ],
+    "song_line_next": [
+      "alt+shift+f8"
+    ],
+    "song_line": [
+      "alt+shift+f9"
+    ],
+    "song_time_insert": [
+      "alt+shift+f10"
+    ],
+    "song_time_remove": [
+      "alt+shift+f11"
+    ],
+    "return_at_once": [
+      "alt+shift+f12"
+    ],
+    "placement_all": [
+      "cmd+shift+f1"
+    ],
+    "placement_remove": [
+      "cmd+shift+f2"
+    ],
+    "placement_duplicate": [
+      "cmd+shift+f3"
+    ],
+    "placement_split": [
+      "cmd+shift+f4"
+    ],
+    "note_delete": [
+      "cmd+shift+f5"
+    ],
+    "note_cut": [
+      "cmd+shift+f6"
+    ],
+    "note_copy": [
+      "cmd+shift+f7"
+    ],
+    "note_paste": [
+      "cmd+shift+f8"
+    ],
+    "note_duplicate": [
+      "cmd+shift+f9"
+    ],
+    "note_quantize": [
+      "cmd+shift+f10"
+    ],
+    "note_double": [
+      "cmd+shift+f11"
+    ],
+    "note_halve": [
+      "cmd+shift+f12"
+    ],
+    "note_reverse": [
+      "alt+f1"
+    ],
+    "note_invert": [
+      "alt+f2"
+    ],
+    "note_all": [
+      "alt+f3"
+    ],
+    "envelope_remove": [
+      "alt+f4"
+    ],
+    "envelope_next": [
+      "alt+f5"
+    ],
+    "envelope_previous": [
+      "alt+f6"
+    ],
+    "envelope_extend": [
+      "alt+f7"
+    ],
+    "envelope_extend_back": [
+      "alt+f8"
+    ],
+    "envelope_all": [
+      "alt+f9"
+    ],
+    "wave_zoom_in": [
+      "alt+f10"
+    ],
+    "wave_zoom_out": [
+      "alt+f11"
+    ],
+    "wave_whole": [
+      "alt+f12"
+    ],
+    "warp_marker_remove": [
+      "cmd+f1"
+    ],
+    "warp_marker_next": [
+      "cmd+f2"
+    ],
+    "warp_marker_previous": [
+      "cmd+f3"
+    ],
+    "slice_next": [
+      "cmd+f4"
+    ],
+    "slice_previous": [
+      "cmd+f5"
+    ],
+    "slice_remove": [
+      "cmd+f6"
+    ],
+    "lfo_target_delete": [
+      "cmd+f7"
+    ],
+    "sound_previous": [
+      "cmd+f8"
+    ],
+    "sound_next_page": [
+      "cmd+f9"
+    ],
+    "sound_previous_page": [
+      "cmd+f10"
+    ],
+    "sound_play": [
+      "cmd+f11"
+    ],
+    "sound_stop": [
+      "cmd+f12"
+    ],
+    "pad_right": [
+      "shift+f1"
+    ],
+    "pad_left": [
+      "shift+f2"
+    ],
+    "pad_up": [
+      "shift+f3"
+    ],
+    "pad_down": [
+      "shift+f4"
+    ],
+    "pads_higher": [
+      "shift+f5"
+    ],
+    "pads_lower": [
+      "shift+f6"
+    ],
+    "pad_remove": [
+      "shift+f7"
+    ],
+    "param_reset": [
+      "shift+f8"
+    ],
+    "preferences": [
+      "shift+f9"
+    ],
+    "shortcuts": [
+      "shift+f10"
+    ],
+    "export_open": [
+      "shift+f11"
+    ],
+    "rename": [
+      "shift+f12"
+    ],
+    "slot_select": [
+      "h",
+      "l"
+    ]
+  }
+}

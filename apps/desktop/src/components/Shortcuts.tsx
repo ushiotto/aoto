@@ -1,7 +1,7 @@
 import { useContext } from "react";
 import { keyRow, useKeyDesk } from "../hooks/useKeyDesk";
 import { Keys, type OwnKeys } from "../hooks/useKeys";
-import { isChanged, keyNotes, keysText, lostText, resets } from "../logic/keyChange";
+import { BY_CHARACTER, isChanged, keyNotes, keysText, lostText, resets } from "../logic/keyChange";
 import { shortcutRows } from "../logic/keyHelp";
 import type { KeyReport } from "../types";
 import { Dialog, type DialogChoice } from "./Dialog";
@@ -61,6 +61,7 @@ export function Shortcuts({ keys, close }: Props) {
   const { editing, row } = desk;
   return (
     <Dialog title="ショートカット" buttons={CLOSE} escape="close" onChoose={close}>
+      <p className="key-note">{BY_CHARACTER}</p>
       {report !== null &&
         keyNotes(report).map((note) => (
           <p key={note} className="key-note">

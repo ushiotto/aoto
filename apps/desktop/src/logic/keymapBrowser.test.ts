@@ -24,7 +24,7 @@ test("the arrows and the page keys move the choice, also while a key is held", (
   for (const [key, op] of Object.entries(moves)) {
     expect(pressed(key, {}, { repeat: true })?.effect).toEqual({ kind: "ui", op: { type: "local", op } });
   }
-  expect(pressed("ArrowDown", { area: "grid" })?.id).toBe("slot_select");
+  expect(pressed("ArrowDown", { area: "grid" })?.id).toBe("slot_select_down");
 });
 
 test("enter places the sound once, and space stays play and stop", () => {

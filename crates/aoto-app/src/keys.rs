@@ -109,7 +109,6 @@ fn told(overview: &Overview) -> Begun {
 
 const fn fixed(why: Fixed) -> KeyFixed {
     match why {
-        Fixed::Direction => KeyFixed::Direction,
         Fixed::Menu => KeyFixed::Menu,
         Fixed::Dialog => KeyFixed::Dialog,
     }

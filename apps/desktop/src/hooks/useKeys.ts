@@ -17,7 +17,7 @@ export function useKeyNames() {
   return useMemo(
     () => ({
       tooltipOf: (id: OperationId) => tooltipOf(id, operations),
-      shortcutOf: (id: OperationId) => shortcutOf(id, operations),
+      shortcutOf: (...ids: readonly OperationId[]) => shortcutOf(ids, operations),
     }),
     [operations],
   );

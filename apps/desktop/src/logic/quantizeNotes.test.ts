@@ -24,7 +24,6 @@ test("the button quantises what is left of the choice when it is sent", () => {
 const context = (focus: Partial<Context["focus"]>): Context => ({
   state: { view: view({ project: having(A, B) }), selected: { track: 10, scene: 1 }, lifted: null },
   focus: { area: "roll", field: null, note: null, notes: null, local: [], ...focus },
-  key: "u",
 });
 
 test("the key acts on the choice or the focused note, and only where there are values", () => {

@@ -1,3 +1,4 @@
+import { useKeyNames } from "../hooks/useKeys";
 import { usePeak, type MeterFeed } from "../hooks/useMeters";
 import type { Previewing } from "../hooks/usePreview";
 import { levelText } from "../logic/preview";
@@ -8,12 +9,15 @@ import { Stepper } from "./Stepper";
 
 /** 選んだ音を、取り込まずに鳴らす・止めるボタン。鳴らせないときは、わけがポインターを重ねると出る (下にも出ている)。 */
 export function FoundPlay({ name, hear: { going, why, play, stop } }: { name: string; hear: Previewing }) {
+  const { shortcutOf } = useKeyNames();
   return (
     <OpButton
       operation={going ? "sound_stop" : "sound_play"}
       className={going ? "found-play on" : "found-play"}
       aria-label={going ? `${name} を止める` : `${name} を鳴らす`}
-      title={why ?? (going ? "止める (←)" : "取り込まずに鳴らす (→)")}
+      title={
+        why ?? (going ? `止める (${shortcutOf("sound_stop")})` : `取り込まずに鳴らす (${shortcutOf("sound_play")})`)
+      }
       disabled={why !== null}
       onClick={going ? stop : play}
     >

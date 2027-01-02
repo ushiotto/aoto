@@ -65,7 +65,6 @@ const AUDIO: Readonly<Record<AudioRefusalReason, string>> = {
 };
 
 const FIXED: Readonly<Record<KeyFixed, string>> = {
-  direction: "押した矢印の向きで、することが変わるからです",
   menu: "macOS のメニューに、同じキーがあるからです",
   dialog: "ダイアログや文字の欄を、キーボードだけで使えなくなるからです",
 };

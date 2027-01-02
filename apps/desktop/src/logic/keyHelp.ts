@@ -121,10 +121,11 @@ const operationOf = (id: string, operations: readonly Operation[]) =>
 /** 人がキーをなくした操作の、文の中での書き方。 */
 const KEYLESS = "(キーなし)";
 
-/** 文の中に書く、その操作のキー (`⌘Z`)。 */
-export function shortcutOf(id: string, operations: readonly Operation[]): string {
-  const operation = operationOf(id, operations);
-  return (operation === undefined ? "" : keysOf(operation)) || KEYLESS;
+/** 文の中に書く、その操作のキー (`⌘Z`)。いくつもの操作 (向きごとの行) なら、キーのあるものを並べる (`← / →`)。 */
+export function shortcutOf(ids: string | readonly string[], operations: readonly Operation[]): string {
+  const named = [ids].flat().map((id) => operationOf(id, operations));
+  const keys = named.flatMap((operation) => (operation === undefined ? [] : [keysOf(operation)]));
+  return keys.filter((text) => text !== "").join(" / ") || KEYLESS;
 }
 
 /** ボタンのツールチップ: 操作の名前と、キー (`保存 (⌘S)`)。 */

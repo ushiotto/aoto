@@ -1,40 +1,43 @@
 // LFO の欄のキー (src/logic/keymap.ts の表の一部)。効くのは、量と始まりのつまみの上: どれのことかは、そのつまみが言う。
-import type { Action } from "./action";
-import { directionOf } from "./chainKeys";
-import {
-  ARROWS,
-  DELETE,
-  FINE_ARROWS,
-  pointer,
-  screenOnly,
-  TAB_THEN_ENTER,
-  type Context,
-  type Operation,
-} from "./keyPress";
+import { DELETE, key, pointer, screenOnly, shift, TAB_THEN_ENTER, type Operation } from "./keyPress";
 import { clearTarget, stepPart } from "./lfo";
+import type { Direction } from "./trackCommands";
 
-const STEPS = ["lfo_set_depth", "lfo_set_phase"] as const;
-const step =
-  (fine: boolean) =>
-  ({ focus: { lfo }, key }: Context): readonly Action[] =>
-    lfo ? [stepPart(lfo, directionOf(key), fine)] : [];
+/** 量か始まりを動かす。右と上、左と下は同じことなので、行は 2 つ。 */
+const step = (direction: Direction, fine: boolean): Pick<Operation, "areas" | "repeat" | "produces"> => ({
+  areas: ["lfo"],
+  repeat: true,
+  produces: {
+    kind: "actions",
+    commands: ["lfo_set_depth", "lfo_set_phase"],
+    build: ({ focus: { lfo } }) => (lfo ? [stepPart(lfo, direction, fine)] : []),
+  },
+});
 
 export const LFO_KEYS = [
   {
-    id: "lfo_step",
-    label: "LFO の量か始まりを 5 % 動かす",
-    chords: ARROWS,
-    areas: ["lfo"],
-    repeat: true,
-    produces: { kind: "actions", commands: STEPS, build: step(false) },
+    id: "lfo_step_up",
+    label: "LFO の量か始まりを 5 % 増やす",
+    chords: [key("ArrowRight"), key("ArrowUp")],
+    ...step(1, false),
   },
   {
-    id: "lfo_step_fine",
-    label: "LFO の量か始まりを 1 % 動かす",
-    chords: FINE_ARROWS,
-    areas: ["lfo"],
-    repeat: true,
-    produces: { kind: "actions", commands: STEPS, build: step(true) },
+    id: "lfo_step_down",
+    label: "LFO の量か始まりを 5 % 減らす",
+    chords: [key("ArrowLeft"), key("ArrowDown")],
+    ...step(-1, false),
+  },
+  {
+    id: "lfo_step_fine_up",
+    label: "LFO の量か始まりを 1 % 増やす",
+    chords: [shift("ArrowRight"), shift("ArrowUp")],
+    ...step(1, true),
+  },
+  {
+    id: "lfo_step_fine_down",
+    label: "LFO の量か始まりを 1 % 減らす",
+    chords: [shift("ArrowLeft"), shift("ArrowDown")],
+    ...step(-1, true),
   },
   {
     id: "lfo_target_delete",
@@ -67,7 +70,7 @@ export const LFOS = [
     "lfo_dial",
     "LFO の量か始まりを、つまみで動かすか打ち込む",
     ["lfo_set_depth", "lfo_set_phase"],
-    "つまみへ Tab で移り、矢印か、Enter で打ち込む",
+    "つまみへ Tab で移り、{lfo_step_up} と {lfo_step_down} で動かすか、Enter で打ち込む",
   ),
   pointer(
     "lfo_map",

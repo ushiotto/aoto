@@ -75,6 +75,10 @@ export const lostText = (row: KeyRow, report: KeyReport): string =>
     })
     .join("、");
 
+/** 一覧の上にいつも出す: キーは、どこを押すかではなく、何の文字か (crates/aoto-file/src/keys/key.rs)。 */
+export const BY_CHARACTER =
+  "キーは、キーボードの場所ではなく、文字で決まります。JIS と US で場所の違う記号も、刻印の文字を押せば効きます。";
+
 /** 一覧の上に出す、割り当て全体の知らせ。 */
 export function keyNotes(report: KeyReport): string[] {
   const { unreadable, kept, skipped = [], path } = report;

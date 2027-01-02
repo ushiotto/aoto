@@ -1,6 +1,7 @@
 // 曲の画面のキーとボタン (src/logic/keymap.ts の表の一部)。どの画面を開いているか・どこを見ているかは、画面だけのもの。
 // 再生位置とループと、曲に戻すことだけが、依頼になる。
-import { ARROWS, cmd, key, option, pointer, shiftCmd, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import { cmd, key, option, pointer, shiftCmd, TAB_THEN_ENTER, type Operation, type Produces } from "./keyPress";
+import { turns } from "./keyTurns";
 import { SIGHT_KEYS, SIGHTS } from "./keymapSight";
 import { SIGNATURES } from "./keymapSignature";
 import { TEMPOS } from "./keymapTempo";
@@ -9,12 +10,11 @@ import { local } from "./localOps";
 
 const PAGE = "どの画面を開いているかは、画面だけの状態";
 
-const PICKS: Readonly<Record<string, LocalOp>> = {
-  ArrowLeft: "pick_back",
-  ArrowRight: "pick_next",
-  ArrowUp: "pick_up",
-  ArrowDown: "pick_down",
-};
+const pick = (op: LocalOp): Produces => ({
+  kind: "ui",
+  reason: "選択は画面だけの状態 (CLI は、配置を番号か clip:<id> で直に指す)",
+  build: local(op),
+});
 
 const ON_SONG = "曲の画面にフォーカスを置いて押す";
 
@@ -36,21 +36,12 @@ export const SONG_KEYS = [
     produces: { kind: "ui", reason: PAGE, build: () => ({ type: "page", song: true }) },
   },
   ...SIGHT_KEYS,
-  {
-    id: "song_pick",
-    label: "選ぶ配置を、前・次の配置か、上・下のトラックへ移す (Enter で中身の欄へ、Escape でやめる)",
-    chords: ARROWS,
-    areas: ["song"],
-    repeat: true,
-    produces: {
-      kind: "ui",
-      reason: "選択は画面だけの状態 (CLI は、配置を番号か clip:<id> で直に指す)",
-      build: (context) => {
-        const op = PICKS[context.key];
-        return op === undefined ? null : local(op)(context);
-      },
-    },
-  },
+  ...turns("song_pick", { areas: ["song"] }, [
+    { way: "left", label: "前の配置を選ぶ (Enter で中身の欄へ、Escape でやめる)", produces: pick("pick_back") },
+    { way: "right", label: "次の配置を選ぶ", produces: pick("pick_next") },
+    { way: "up", label: "上のトラックの配置を選ぶ", produces: pick("pick_up") },
+    { way: "down", label: "下のトラックの配置を選ぶ", produces: pick("pick_down") },
+  ]),
   {
     id: "song_line_back",
     label: "再生位置を、前の目盛りの線へ移す",
@@ -119,7 +110,7 @@ export const SONGS = [
     "song_seek",
     "再生位置を移す (曲の目盛りを押す。⌘ を押していれば、いちばん近い拍へ)",
     ["transport_seek"],
-    "曲の画面で「,」か「.」(前・次の線)",
+    "曲の画面で {song_line_back} か {song_line_next} (前・次の線)",
   ),
   pointer(
     "song_loop",
@@ -152,12 +143,12 @@ export const SONGS = [
     "placement_fade",
     "曲の音の配置の、両端のフェードの長さを決める (配置の上の角を引く。⌘ で拍に合わせる。下の欄に打ってもよい)",
     ["arrange_fade"],
-    "配置を選んで、⌥⌘ と ←→ (終わりは、⇧ も)。Tab で欄へ移って打ってもよい",
+    "配置を選んで、{placement_fade_in_left} と {placement_fade_in_right} (終わりは {placement_fade_out_left} と {placement_fade_out_right})。Tab で欄へ移って打ってもよい",
   ),
   pointer(
     "placement_move",
     "曲に置いたものを、ドラッグで動かす (⌥ なら写す。いくつも選んでいれば、その全部)。端なら、縮める・延ばす (⌘ で拍に合わせる。切られるところは、離す前に斜線で見える)",
     ["arrange_move", "arrange_trim", "placements_move", "placements_copy"],
-    "配置を選んで、⌥ と矢印 (端は、⇧ も)。写すのは {placement_duplicate}",
+    "配置を選んで、{placement_step_left} {placement_step_right} {placement_step_up} {placement_step_down} (始まりは {placement_start_left} と {placement_start_right}、終わりは {placement_end_left} と {placement_end_right})。写すのは {placement_duplicate}",
   ),
 ] as const satisfies readonly Operation[];

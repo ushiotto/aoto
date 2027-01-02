@@ -54,25 +54,25 @@ export function deleteNotes(context: Context): readonly Action[] {
   return intent === null ? [] : [intent];
 }
 
-const NUDGES: Readonly<Record<string, Shift>> = {
-  ArrowLeft: { beats: -STEP_BEATS, pitch: 0 },
-  ArrowRight: { beats: STEP_BEATS, pitch: 0 },
-  ArrowUp: { beats: 0, pitch: 1 },
-  ArrowDown: { beats: 0, pitch: -1 },
-};
+/** 1 度に動かす量: 16 分音符 1 つ、半音 1 つ、1 オクターブ。 */
+export const NUDGES = {
+  earlier: { beats: -STEP_BEATS, pitch: 0 },
+  later: { beats: STEP_BEATS, pitch: 0 },
+  higher: { beats: 0, pitch: 1 },
+  lower: { beats: 0, pitch: -1 },
+  octaveHigher: { beats: 0, pitch: 12 },
+  octaveLower: { beats: 0, pitch: -12 },
+} as const satisfies Readonly<Record<string, Shift>>;
 
 /**
- * 矢印 (ピアノロール): 16 分音符 1 つ・半音 1 つ (`octave` なら、上下に 1 オクターブ) 動かす。
+ * ノートを `by` だけ動かす (ピアノロール)。
  *
  * いまの位置から決まる操作 (`Intent`): 送る直前の中身から行き先を作るので、押しっぱなしでも 1 つずつ進む。1 つでも、クリップか音の高さの範囲の
  * 外へ出るなら、何も送らない (まとまりの形を保つ)。
  */
 export const nudgeNotes =
-  (octave: boolean) =>
+  (by: Shift) =>
   (context: Context): readonly Action[] => {
-    const step = NUDGES[context.key];
-    if (step === undefined) return [];
-    const by = octave ? { ...step, pitch: step.pitch * 12 } : step;
     const intent = onNotes(context, ({ target, clipBeats, notes }) => {
       const stays = notes
         .map((note) => shifted(note, by))
@@ -85,18 +85,16 @@ export const nudgeNotes =
   };
 
 /**
- * ↑↓ (強さの欄): ノートの強さを `size` 変える。いくつも選んでいれば、同じだけ。どれか 1 つでも範囲の端に届けば、そこで全体が止まる
+ * ノートの強さを `size` 変える (強さの欄。負なら、弱く)。いくつも選んでいれば、同じだけ。どれか 1 つでも範囲の端に届けば、そこで全体が止まる
  * (ドラッグと同じ)。もう端なら、何も送らない。送る直前の強さから決めるので、押しっぱなしでも積み重なる。
  */
 export const louderNotes =
   (size: number) =>
   (context: Context): readonly Action[] => {
-    const up = context.key === "ArrowUp";
-    if (!up && context.key !== "ArrowDown") return [];
     const intent = onNotes(context, ({ target, notes }) => {
       const [first] = notes;
       if (first === undefined) return null;
-      const by = dragLouder(first, notes, first.velocity + (up ? size : -size));
+      const by = dragLouder(first, notes, first.velocity + size);
       return by === 0 ? null : louderCommand(target, notes, by);
     });
     if (intent === null) return [];

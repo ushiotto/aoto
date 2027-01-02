@@ -1,4 +1,5 @@
 import { useFollowed } from "../hooks/useFollowed";
+import { useKeyNames } from "../hooks/useKeys";
 import type { Turning } from "../hooks/useTurn";
 import { insideOf } from "../hooks/useWaveWindow";
 import { keyParams } from "../logic/keyFocus";
@@ -22,6 +23,7 @@ interface GripProps {
  * フォーカスは受け、そこで範囲がついていく。
  */
 export function WaveGrip({ handle, text, turning, label, seen, reveal }: GripProps) {
+  const { shortcutOf } = useKeyNames();
   const { param, kind, at, value } = handle;
   const frame = at * seen.frames;
   const away = !isSeen(seen, frame);
@@ -41,7 +43,7 @@ export function WaveGrip({ handle, text, turning, label, seen, reveal }: GripPro
       aria-valuemax={max}
       aria-valuenow={spokenNow(param, value)}
       aria-valuetext={text}
-      title={`${handle.name}: ${text} — 左右にドラッグ (⇧ で細かく)、矢印でも動く`}
+      title={`${handle.name}: ${text} — 左右にドラッグ (⇧ で細かく)、${shortcutOf("param_step_left", "param_step_right")} でも動く`}
       onPointerDown={(e) => {
         const plot = e.currentTarget.parentElement;
         if (plot === null) return;

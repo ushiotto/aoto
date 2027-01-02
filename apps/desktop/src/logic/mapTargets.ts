@@ -25,7 +25,7 @@ export const MAPPED_OPERATIONS: Readonly<Record<MappedTarget["type"], OperationI
   track_mix: "track_mix",
   send_level: "send_add",
   master_volume: "master_volume",
-  macro: "param_step",
+  macro: "param_step_up",
   clip_launch: "slot_click",
   scene_launch: "scene_launch",
   track_stop: "slot_click",

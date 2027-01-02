@@ -163,20 +163,30 @@
 | (ウィンドウ全体) | (キー) | `⌘V` | ⌘C のあと、空のスロットを選んで押す | `clip_copy` |
 | (ウィンドウ全体) | (キー) | `⌘D` | セッションにフォーカスを置いて押す | `clip_duplicate` |
 | (ウィンドウ全体) | (キー) | `⇧⌘D` | セッションにフォーカスを置いて押す | `arrange_add` |
-| (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `←` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `→` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `↑` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `↓` | セッションにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `↓` | シーンの番号にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `↑` | シーンの番号にフォーカスを置いて押す | — (画面の中だけ) |
-| (ウィンドウ全体) | (キー) | `⌘↑ / ⌘↓` | シーンの番号にフォーカスを置いて押す | `scene_move` |
+| (ウィンドウ全体) | (キー) | `⌘↑` | シーンの番号にフォーカスを置いて押す | `scene_move` |
+| (ウィンドウ全体) | (キー) | `⌘↓` | 上のシーンの番号にフォーカスを置いて押す | `scene_move` |
 | (ウィンドウ全体) | (キー) | `⌘D` | シーンの番号にフォーカスを置いて押す | `scene_duplicate` |
 | (ウィンドウ全体) | (キー) | `⇧⌘M` | シーンの番号にフォーカスを置いて押す | `scene_insert` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | シーンの番号にフォーカスを置いて押し、Yes | `scene_remove` |
 | (ウィンドウ全体) | (キー) | `⌘1` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘2` | 押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | ノートにフォーカスを置いて押す | `note_remove` |
-| (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | ノートにフォーカスを置いて押す | `note_move` |
-| (ウィンドウ全体) | (キー) | `⇧↑ / ⇧↓` | ノートにフォーカスを置いて押す | `note_move` |
-| (ウィンドウ全体) | (キー) | `↑ / ↓` | 強さの棒にフォーカスを置いて押す | `note_set_velocity` |
-| (ウィンドウ全体) | (キー) | `⇧↑ / ⇧↓` | 強さの棒にフォーカスを置いて押す | `note_set_velocity` |
+| (ウィンドウ全体) | (キー) | `←` | ノートにフォーカスを置いて押す | `note_move` |
+| (ウィンドウ全体) | (キー) | `→` | ノートにフォーカスを置いて押す | `note_move` |
+| (ウィンドウ全体) | (キー) | `↑` | ノートにフォーカスを置いて押す | `note_move` |
+| (ウィンドウ全体) | (キー) | `↓` | ノートにフォーカスを置いて押す | `note_move` |
+| (ウィンドウ全体) | (キー) | `⇧↑` | ノートにフォーカスを置いて押す | `note_move` |
+| (ウィンドウ全体) | (キー) | `⇧↓` | ノートにフォーカスを置いて押す | `note_move` |
+| (ウィンドウ全体) | (キー) | `↑` | 強さの棒にフォーカスを置いて押す | `note_set_velocity` |
+| (ウィンドウ全体) | (キー) | `↓` | 強さの棒にフォーカスを置いて押す | `note_set_velocity` |
+| (ウィンドウ全体) | (キー) | `⇧↑` | 強さの棒にフォーカスを置いて押す | `note_set_velocity` |
+| (ウィンドウ全体) | (キー) | `⇧↓` | 強さの棒にフォーカスを置いて押す | `note_set_velocity` |
 | (ウィンドウ全体) | (キー) | `⌘X` | ノートにフォーカスを置いて押す | `note_remove` |
 | (ウィンドウ全体) | (キー) | `⌘C` | ノートにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘V` | ⌘C のあとに押す | `notes_add` |
@@ -251,10 +261,18 @@
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `× 点` | クリック | `envelope_remove_point` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools | button | `線を消す` | クリック | `envelope_clear` |
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › ClipEditor › RollToolbar › EnvelopeLane › LaneTools › LanePoint › LaneValue › Choice | combobox | `選んだ点の値` | 選択 | `envelope_move_point` |
-| (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | 点を選んで押す | `envelope_move_point` |
-| (ウィンドウ全体) | (キー) | `⇧← / ⇧→ / ⇧↑ / ⇧↓` | 点を選んで押す | `envelope_move_point` |
-| (ウィンドウ全体) | (キー) | `⌥↑ / ⌥↓` | 線のはじめの点を選んで押す | `envelope_set_point` |
-| (ウィンドウ全体) | (キー) | `⌥⇧↑ / ⌥⇧↓` | 線のはじめの点を選んで押す | `envelope_set_point` |
+| (ウィンドウ全体) | (キー) | `←` | 点を選んで押す | `envelope_move_point` |
+| (ウィンドウ全体) | (キー) | `→` | 点を選んで押す | `envelope_move_point` |
+| (ウィンドウ全体) | (キー) | `↑` | 点を選んで押す | `envelope_move_point` |
+| (ウィンドウ全体) | (キー) | `↓` | 点を選んで押す | `envelope_move_point` |
+| (ウィンドウ全体) | (キー) | `⇧←` | 点を選んで押す | `envelope_move_point` |
+| (ウィンドウ全体) | (キー) | `⇧→` | 点を選んで押す | `envelope_move_point` |
+| (ウィンドウ全体) | (キー) | `⇧↑` | 点を選んで押す | `envelope_move_point` |
+| (ウィンドウ全体) | (キー) | `⇧↓` | 点を選んで押す | `envelope_move_point` |
+| (ウィンドウ全体) | (キー) | `⌥↑` | 線のはじめの点を選んで押す | `envelope_set_point` |
+| (ウィンドウ全体) | (キー) | `⌥↓` | 線のはじめの点を選んで押す | `envelope_set_point` |
+| (ウィンドウ全体) | (キー) | `⌥⇧↑` | 線のはじめの点を選んで押す | `envelope_set_point` |
+| (ウィンドウ全体) | (キー) | `⌥⇧↓` | 線のはじめの点を選んで押す | `envelope_set_point` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | 点を選んで押す | `envelope_remove_point` |
 | (ウィンドウ全体) | (キー) | `⌘→` | エンベロープの点を選んで押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘←` | エンベロープの点を選んで押す | — (画面の中だけ) |
@@ -282,9 +300,12 @@
 | (ウィンドウ全体) | (キー) | `⇧+ / + / =` | ハンドルにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `-` | ハンドルにフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `0` | ハンドルにフォーカスを置いて押す | — (画面の中だけ) |
-| (ウィンドウ全体) | (キー) | `← / →` | ワープのマーカーを選んで押す | `warp_marker_move` |
-| (ウィンドウ全体) | (キー) | `⇧← / ⇧→` | ワープのマーカーを選んで押す | `warp_marker_move` |
-| (ウィンドウ全体) | (キー) | `⌥← / ⌥→` | ワープのマーカーを選んで押す | `warp_marker_move` |
+| (ウィンドウ全体) | (キー) | `←` | ワープのマーカーを選んで押す | `warp_marker_move` |
+| (ウィンドウ全体) | (キー) | `→` | ワープのマーカーを選んで押す | `warp_marker_move` |
+| (ウィンドウ全体) | (キー) | `⇧←` | ワープのマーカーを選んで押す | `warp_marker_move` |
+| (ウィンドウ全体) | (キー) | `⇧→` | ワープのマーカーを選んで押す | `warp_marker_move` |
+| (ウィンドウ全体) | (キー) | `⌥←` | ワープのマーカーを選んで押す | `warp_marker_move` |
+| (ウィンドウ全体) | (キー) | `⌥→` | ワープのマーカーを選んで押す | `warp_marker_move` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | ワープのマーカーを選んで押す | `warp_marker_remove` |
 | (ウィンドウ全体) | (キー) | `⌘→` | ワープのマーカーの帯で押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘←` | ワープのマーカーの帯で押す | — (画面の中だけ) |
@@ -302,9 +323,12 @@
 | Workspace › Desk › DrivenBy › LowerPanel › PianoRoll › AudioClipFace › ClipSound › ClipPicture › SliceWave › ClipWave › WavePlot › SliceStrip | listbox | `切れ目` | 切れ目のないところを押す | — (画面の中だけ) |
 | Workspace › Footer › MadeBars › SliceNews › JobNews | button | `もとをミュート` | クリック | `track_set_mute` |
 | Workspace › Footer › MadeBars › SliceNews › JobNews | button | `切り分けの結果を片づける` | クリック | — (画面の中だけ) |
-| (ウィンドウ全体) | (キー) | `← / →` | 切れ目の帯で押す | — (画面の中だけ) |
-| (ウィンドウ全体) | (キー) | `⇧← / ⇧→` | 切れ目の帯で押す | — (画面の中だけ) |
-| (ウィンドウ全体) | (キー) | `⌥← / ⌥→` | 切れ目の帯で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `←` | 切れ目の帯で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `→` | 切れ目の帯で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⇧←` | 切れ目の帯で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⇧→` | 切れ目の帯で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌥←` | 切れ目の帯で押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌥→` | 切れ目の帯で押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘→` | 切れ目の帯で押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌘←` | 切れ目の帯で押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | 切れ目の帯で押す | — (画面の中だけ) |
@@ -321,8 +345,10 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SourceFace › SourcePlace › OwnTable › TableCutter › CutWave › RangeGrip | slider | `<track> 1 Source の切り始め` | 左右にドラッグ | `table_cut` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SourceFace › SourcePlace › OwnTable › TableCutter › CutWave › RangeGrip | slider | `<track> 1 Source の切り終わり` | 左右にドラッグ | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceBody › SourceFace › SourcePlace › OwnTable › TableCutter | button | `切って鳴らす` | クリック | `table_cut` |
-| (ウィンドウ全体) | (キー) | `← / →` | 切る範囲の端にフォーカスを置いて押す | `table_cut` |
-| (ウィンドウ全体) | (キー) | `⇧← / ⇧→` | 切る範囲の端にフォーカスを置いて押す | `table_cut` |
+| (ウィンドウ全体) | (キー) | `←` | 始まりを先へ動かしてから押す | `table_cut` |
+| (ウィンドウ全体) | (キー) | `→` | 切る範囲の端にフォーカスを置いて押す | `table_cut` |
+| (ウィンドウ全体) | (キー) | `⇧←` | 始まりを先へ動かしてから押す | `table_cut` |
+| (ウィンドウ全体) | (キー) | `⇧→` | 切る範囲の端にフォーカスを置いて押す | `table_cut` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip | button | `▾ LFO 1` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip | button | `＋ LFO` | クリック | `lfo_add` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › Choice | combobox | `LFO 1 の形` | 選択 | `lfo_set_shape` |
@@ -338,8 +364,10 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoTargets | button | `LFO 1 の先を、つまみを押して選ぶ` | クリックして、つまみを押す | `lfo_set_depth` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip › LfoRow › LfoTargets | combobox | `LFO 1 の先を選ぶ` | 選択 | `lfo_set_depth` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › LfoStrip | button | `終える` | クリック | — (画面の中だけ) |
-| (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_set_depth` |
-| (ウィンドウ全体) | (キー) | `⇧← / ⇧→ / ⇧↑ / ⇧↓` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_set_depth` |
+| (ウィンドウ全体) | (キー) | `→ / ↑` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_set_depth` |
+| (ウィンドウ全体) | (キー) | `← / ↓` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_set_depth` |
+| (ウィンドウ全体) | (キー) | `⇧→ / ⇧↑` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_set_depth` |
+| (ウィンドウ全体) | (キー) | `⇧← / ⇧↓` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_set_depth` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | LFO の量か始まりのつまみにフォーカスを置いて押す | `lfo_clear_target` |
 | Workspace › Desk › DrivenBy › Board › SongView › SongStage › SongTop › SongZoom | button | `曲を縮小` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongStage › SongTop › SongZoom | button | `曲を拡大` | クリック | — (画面の中だけ) |
@@ -372,7 +400,10 @@
 | (ウィンドウ全体) | (キー) | `0` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `PageUp` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `PageDown` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
-| (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `←` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `→` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `↑` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `↓` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `,` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
 | (ウィンドウ全体) | (キー) | `.` | 曲の画面にフォーカスを置いて押す | `transport_seek` |
 | (ウィンドウ全体) | (キー) | `A` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
@@ -383,11 +414,18 @@
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | 配置を選んで押す | `arrange_remove` |
 | (ウィンドウ全体) | (キー) | `⌘D` | 配置を選んで押す (何かを切るなら、2 度) | `arrange_duplicate` |
 | (ウィンドウ全体) | (キー) | `⌘E` | 再生位置のある配置を選んで押す | `arrange_split` |
-| (ウィンドウ全体) | (キー) | `⌥← / ⌥→ / ⌥↑ / ⌥↓` | 配置を選んで押す | `arrange_move` |
-| (ウィンドウ全体) | (キー) | `⌥⇧← / ⌥⇧→` | 配置を選んで押す | `arrange_trim` |
-| (ウィンドウ全体) | (キー) | `⇧⌘← / ⇧⌘→` | 配置を選んで押す | `arrange_trim` |
-| (ウィンドウ全体) | (キー) | `⌥⌘← / ⌥⌘→` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
-| (ウィンドウ全体) | (キー) | `⌥⇧⌘← / ⌥⇧⌘→` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌥←` | 配置を選んで押す (何かを切るなら、2 度) | `arrange_move` |
+| (ウィンドウ全体) | (キー) | `⌥→` | 配置を選んで押す (何かを切るなら、2 度) | `arrange_move` |
+| (ウィンドウ全体) | (キー) | `⌥↑` | 配置を選んで押す (何かを切るなら、2 度) | `arrange_move` |
+| (ウィンドウ全体) | (キー) | `⌥↓` | 配置を選んで押す | `arrange_move` |
+| (ウィンドウ全体) | (キー) | `⌥⇧←` | 配置を選んで押す | `arrange_trim` |
+| (ウィンドウ全体) | (キー) | `⌥⇧→` | 配置を選んで押す (何かを切るなら、2 度) | `arrange_trim` |
+| (ウィンドウ全体) | (キー) | `⇧⌘←` | 配置を選んで押す (何かを切るなら、2 度) | `arrange_trim` |
+| (ウィンドウ全体) | (キー) | `⇧⌘→` | 配置を選んで押す | `arrange_trim` |
+| (ウィンドウ全体) | (キー) | `⌥⌘←` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌥⌘→` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌥⇧⌘←` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
+| (ウィンドウ全体) | (キー) | `⌥⇧⌘→` | 曲の画面にフォーカスを置いて押す | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › Board › SongView › SongStage › SongRow › SongLane | (配置) | `曲に置いた音` | 上の角 (フェードの切れ目) をドラッグ | `arrange_fade` |
 | PlaceFades | textbox | `入りのフェード (拍)` | 音の配置を選んで開き、別の拍を打って Enter | `arrange_fade` |
 | PlaceFades | textbox | `終わりのフェード (拍)` | 音の配置を選んで開き、別の拍を打って Enter | `arrange_fade` |
@@ -601,10 +639,17 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 15 Chorus を消す` | クリックして Yes | `device_remove` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › DeviceCard › DeviceHead | button | `<track> 15 Chorus を消す` | クリックして No | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace | combobox | `デバイスを足す` | 選択 | `device_insert` |
-| (ウィンドウ全体) | (キー) | `← / → / ↑ / ↓` | つまみにフォーカスを置いて押す | `device_set_param` |
-| (ウィンドウ全体) | (キー) | `⇧← / ⇧→ / ⇧↑ / ⇧↓` | つまみにフォーカスを置いて押す | `device_set_param` |
+| (ウィンドウ全体) | (キー) | `←` | つまみにフォーカスを置いて押す | `device_set_param` |
+| (ウィンドウ全体) | (キー) | `→` | つまみにフォーカスを置いて押す | `device_set_param` |
+| (ウィンドウ全体) | (キー) | `↑` | つまみにフォーカスを置いて押す | `device_set_param` |
+| (ウィンドウ全体) | (キー) | `↓` | つまみにフォーカスを置いて押す | `device_set_param` |
+| (ウィンドウ全体) | (キー) | `⇧←` | つまみにフォーカスを置いて押す | `device_set_param` |
+| (ウィンドウ全体) | (キー) | `⇧→` | つまみにフォーカスを置いて押す | `device_set_param` |
+| (ウィンドウ全体) | (キー) | `⇧↑` | つまみにフォーカスを置いて押す | `device_set_param` |
+| (ウィンドウ全体) | (キー) | `⇧↓` | つまみにフォーカスを置いて押す | `device_set_param` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | つまみにフォーカスを置いて押す | `device_set_param` |
-| (ウィンドウ全体) | (キー) | `⌘↑ / ⌘↓` | つまみにフォーカスを置いて押す | `device_move` |
+| (ウィンドウ全体) | (キー) | `⌘↑` | つまみにフォーカスを置いて押す | `device_move` |
+| (ウィンドウ全体) | (キー) | `⌘↓` | つまみにフォーカスを置いて押す | `device_move` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel | button | `デバイスチェーンの面` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel | button | `行き先の面` | クリック | — (画面の中だけ) |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel | button | `トラックの欄を閉じる` | クリック | — (画面の中だけ) |
@@ -915,8 +960,9 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › PresetPicker › PresetList › LibraryUnread | button | `読み直す` | クリック | `preset_list` |
 | Workspace › PrefsPane › Preferences › LibraryFolder | button | `フォルダを選ぶ…` | クリック | `library_set` `preset_list` |
 | Workspace › PrefsPane › Preferences › LibraryFolder | button | `既定に戻す` | クリック | `library_set` `preset_list` |
-| (ウィンドウ全体) | (キー) | `⇧⌘↑ / ⇧⌘↓` | ラックの隣のデバイスにフォーカスを置いて押す | `device_move` |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 1 を並べ替える` | 上下にドラッグ | `rack_move` |
+| (ウィンドウ全体) | (キー) | `⇧⌘↑` | ラックの隣のデバイスにフォーカスを置いて押す | `device_move` |
+| (ウィンドウ全体) | (キー) | `⇧⌘↓` | 次のチェーンのあるデバイスにフォーカスを置いて押す | `device_move` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › RackGrip | button | `<track> ラック 1 を並べ替える` | 上下にドラッグ | `rack_move` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 1 のプリセット` | クリック | `preset_list` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 1 にマクロを足す` | クリック | `macro_add` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 1 にチェーンを足す` | クリック | `rack_chain_add` |
@@ -937,7 +983,7 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › WhyButton | button | `<track> ラック 1 チェーン 1 <chain> を複製する` | クリック | `rack_chain_duplicate` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › EffectAdd | combobox | `<track> ラック 1 チェーン 1 <chain> にエフェクトを足す` | 選択 | `device_insert` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackLane › ChainTools › WhyButton | button | `<track> ラック 1 チェーン 1 <chain> を消す` | クリック (いまは押せない) | — (画面の中だけ) |
-| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 2 を並べ替える` | 上下にドラッグ | `rack_move` |
+| Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › RackGrip | button | `<track> ラック 2 を並べ替える` | 上下にドラッグ | `rack_move` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead | button | `<track> ラック 2 のプリセット` | クリック | `preset_list` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 2 にマクロを足す` | クリック | `macro_add` |
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › DevicesFace › ChainFace › ChainList › RackCard › RackHead › WhyButton | button | `<track> ラック 2 にチェーンを足す` | クリック | `rack_chain_add` |
@@ -1252,7 +1298,8 @@
 | Workspace › Desk › DrivenBy › SidePanel › TrackPanel › BounceButton | button | `<track> をバウンスする` | クリック | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `→` | トラックの名前にフォーカスを置いて押す | — (画面の中だけ) |
 | (ウィンドウ全体) | (キー) | `←` | トラックの名前にフォーカスを置いて押す | — (画面の中だけ) |
-| (ウィンドウ全体) | (キー) | `⌘← / ⌘→` | トラックの名前にフォーカスを置いて押す | `track_move` |
+| (ウィンドウ全体) | (キー) | `⌘←` | トラックの名前にフォーカスを置いて押す | `track_move` |
+| (ウィンドウ全体) | (キー) | `⌘→` | トラックの名前にフォーカスを置いて押す | `track_move` |
 | (ウィンドウ全体) | (キー) | `⌘D` | トラックの名前にフォーカスを置いて押す | `track_duplicate` |
 | (ウィンドウ全体) | (キー) | `⌫ / ⌦` | トラックの名前にフォーカスを置いて押し、Yes | `track_remove` |
 | Workspace › Desk › DrivenBy › Board › SessionGrid › GridColumns › TrackColumns › TrackColumn › TrackHead › TrackFace | button | `<track> の名前を変える` | 左右にドラッグ | `track_move` |
