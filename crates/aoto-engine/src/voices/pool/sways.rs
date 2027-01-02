@@ -8,7 +8,7 @@ use crate::voices::source::Onset;
 use crate::voices::sway::{Birth, Sway, Sweep, Tide};
 use crate::voices::VOICES_PER_TRACK;
 
-/// 発音ごとの揺れ ([`super::sway`]) の置き場。前半が鳴っている発音、後半が消えていく発音のもの。
+/// 発音ごとの揺れ ([`crate::voices::sway`]) の置き場。前半が鳴っている発音、後半が消えていく発音のもの。
 #[derive(Debug)]
 pub(super) struct Sways {
     list: Vec<Sway>,
