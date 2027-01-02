@@ -227,6 +227,8 @@ fn a_setting_given_up_by_the_window_never_undoes_a_newer_one() {
     // ほかの設定、あとで送ったもの、読み込み直した画面のものは通る。
     for (db, passes) in [
         (-9, of("one", 4, AppSetting::Midi)),
+        // ほかの設定の新しい番号は、この設定のものではない。
+        (-10, of("one", 7, AppSetting::Midi)),
         (-8, of("one", 6, AppSetting::Preview)),
         (-7, of("two", 1, AppSetting::Preview)),
     ] {
