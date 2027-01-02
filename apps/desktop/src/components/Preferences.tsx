@@ -35,6 +35,7 @@ export function Preferences({ mappings, library, audio, setAudio, restartAudio, 
   const last = lastEventText(status);
   const state = stateText(status, audio.statusError);
   const unlisted = listErrorText(audio);
+  const long = longSoundTexts(status);
   return (
     <section className="prefs" aria-label="音声の設定" {...target}>
       <div className="prefs-row">
@@ -56,7 +57,7 @@ export function Preferences({ mappings, library, audio, setAudio, restartAudio, 
             {unlisted}
           </span>
         )}
-        {[...warningTexts(status), ...longSoundTexts(status)].map((warning) => (
+        {warningTexts(status).map((warning) => (
           <span key={warning} className="error fit" title={warning}>
             {warning}
           </span>
@@ -67,6 +68,13 @@ export function Preferences({ mappings, library, audio, setAudio, restartAudio, 
           </span>
         )}
       </output>
+      {long.length > 0 && (
+        <output className="prefs-notices error" aria-label="長い音の知らせ">
+          {long.map((notice) => (
+            <span key={notice}>{notice}</span>
+          ))}
+        </output>
+      )}
     </section>
   );
 }

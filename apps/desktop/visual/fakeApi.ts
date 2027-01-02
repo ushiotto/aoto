@@ -4,13 +4,13 @@
 import { aftermathOf } from "./stepAftermath";
 import { answerKeys, expectsCurrent, isAudio, isJob, isKeys, isOwnRead } from "./fakeOps";
 import type { AudioRequest, DocumentRequest, JobRequest } from "./fakeOps";
-import { performances, tellMoving } from "./fakePerformances";
+import { news, tellJob, tellSounding } from "./fakeNews";
 import type * as Api from "../src/api";
 import { requestToCli, toCli } from "../src/logic/cli";
 import type { Outcome } from "../src/logic/refusal";
 import { readBy } from "./fakeReads";
 import { clipBy, given, lineBy, songs, hands } from "./fakeParts";
-import type { FailureKind, Meter, Meters, Request } from "../src/types";
+import type { FailureKind, Request } from "../src/types";
 import type { Stage, WholeView } from "./stage";
 
 function stage(): Stage {
@@ -23,36 +23,10 @@ function stage(): Stage {
 const refuse = (kind: FailureKind, message: string): Promise<Outcome> =>
   Promise.resolve({ ok: false, refusal: { kind, message } });
 
-const SILENCE: Meter = { peak_db: [null, null], rms_db: [null, null], samples_over_0db: 0, samples_not_finite: 0 };
-
-/** 何かが鳴っていれば、台本のメーター (エンジンが測ったもの)。止まっていれば無音。録音の入力は、別に測る。 */
-function metersNow(current: Stage): Meters {
-  const sounding = (current.view.playhead.slots ?? []).length > 0;
-  return {
-    ...(sounding ? current.meters : { tracks: [], master: SILENCE, reductions: [] }),
-    ...(current.input && { input: current.input }),
-  };
-}
-
-/** 画面のメーターへの知らせ先。状態が変わるたびに、そのときの値を 1 度届ける (撮る画像が、時刻によって変わらない)。 */
-let hearMeters: (meters: Meters) => void = () => {};
-
-/** 進んでいる仕事を画面に知らせる (アプリ本体では、刻みが知らせる。答えの `job` は、画面は読まない)。 */
-let hearJob: Parameters<typeof Api.onJobChanged>[0] = () => {};
-const tellJob = ({ view: { job, scan, export: exporting, saving } }: Stage) => {
-  hearJob({
-    ...(job && { job }),
-    ...(scan && { scan }),
-    ...(exporting && { export: exporting }),
-    ...(saving && { saving }),
-  });
-};
-
 /** 依頼が通った: 通し番号を 1 進めて、いまの状態を置き換える (アプリ本体と同じ)。 */
 function accept(current: Stage, change: Partial<WholeView>): Promise<Outcome> {
   current.view = { ...current.view, ...change, sequence: String(BigInt(current.view.sequence) + 1n) };
-  hearMeters(metersNow(current));
-  tellMoving(current);
+  tellSounding(current);
   return Promise.resolve({ ok: true, view: given(current.view) });
 }
 
@@ -156,6 +130,11 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
 function performed(request: Request): Promise<Outcome> {
   const current = stage();
   if (request.op === "show") return Promise.resolve({ ok: true, view: given(current.view) });
+  if (request.op === "clip_tempo") {
+    // 少しずつ読む音のもの。押したときだけ、仕事として頼まれる。
+    current.received.push(request);
+    return Promise.resolve({ ok: true, view: { ...given(current.view), ...readBy(current, request) } });
+  }
   if (isOwnRead(request)) return refuse("rejected", `${request.op} は、read で送ってください。`);
   // 開いたときに 1 度、ひとりでに読む。操作が送ったものには数えない。
   if (request.op !== "keys") current.received.push(request);
@@ -173,28 +152,7 @@ function performed(request: Request): Promise<Outcome> {
 }
 
 const fake: typeof Api = {
-  onExternalChange: () => Promise.resolve(() => {}),
-  onAudioChanged: () => Promise.resolve(() => {}),
-  onMidiChanged: () => Promise.resolve(() => {}),
-  onPlayheadMoved: () => Promise.resolve(() => {}),
-  onProtectionChanged: () => Promise.resolve(() => {}),
-  onJobChanged(handler) {
-    hearJob = handler;
-    tellJob(stage());
-    return Promise.resolve(() => {});
-  },
-  onRecordingChanged: () => Promise.resolve(() => {}),
-  ...performances,
-  onJobEnded: () => Promise.resolve(() => {}),
-  onSamplesChanged: () => Promise.resolve(() => {}),
-  onSoundsSeen: () => Promise.resolve(() => {}),
-  onMeters(handler) {
-    hearMeters = handler;
-    handler(metersNow(stage()));
-    return Promise.resolve(() => {});
-  },
-  // 撮影では、窓を閉じる操作はキー (⌘W) から始める。アプリからの知らせは来ない。
-  onCloseRequested: () => Promise.resolve(() => {}),
+  ...news,
 
   // 曲の並びは、アプリ本体と同じく、変わったときと、読み直したときにだけ付く。
   execute: async (request) => songs.answer(await performed(request), request.op === "show"),

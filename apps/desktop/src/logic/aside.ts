@@ -14,6 +14,8 @@ export interface Aside {
   asking: Job | null;
   /** 並んで進んでいる、音のフォルダを見る仕事。無ければ null。 */
   scan: Job | null;
+  /** 並んで進んでいる、音を読む仕事 (見つけた音の絵とテンポ、長いクリップのテンポ)。無ければ null。 */
+  reading: Job | null;
   /** 並んで進んでいる、音の書き出し。無ければ null。 */
   exporting: Job | null;
   /** いまの文書の、長びいている保存。無ければ null。 */
@@ -30,6 +32,7 @@ export const NOTHING_ASIDE: Aside = {
   job: null,
   asking: null,
   scan: null,
+  reading: null,
   exporting: null,
   saving: null,
   shelved: 0,
@@ -49,26 +52,30 @@ export function working<S extends Aside & { view: View | null }>(state: S, view:
   if (state.view !== null && isNewer(state.view, view)) return state;
   const { job, asking } = apart(jobSeen(state.job ?? state.asking, view));
   const scan = jobSeen(state.scan, { job: view.scan });
+  const reading = jobSeen(state.reading, { job: view.read });
   const exporting = jobSeen(state.exporting, { job: view.export });
   const saving = view.saving ?? null;
   const isSettled =
     job === state.job &&
     asking === state.asking &&
     scan === state.scan &&
+    reading === state.reading &&
     exporting === state.exporting &&
     saving === state.saving;
-  return isSettled ? state : { ...state, job, asking, scan, exporting, saving };
+  return isSettled ? state : { ...state, job, asking, scan, reading, exporting, saving };
 }
 
 /** 進んでいる仕事の知らせ `change` から採るもの。 */
 export const jobsTold = ({
   job,
   scan,
+  read: reading,
   export: exporting,
   saving,
 }: JobChange): Omit<Aside, "shelved" | "sounded" | "keyed"> => ({
   ...apart(job ?? null),
   scan: scan ?? null,
+  reading: reading ?? null,
   exporting: exporting ?? null,
   saving: saving ?? null,
 });

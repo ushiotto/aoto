@@ -17,7 +17,7 @@ function watch(changed: () => void): () => void {
 export const useLowWindow = (): boolean => useSyncExternalStore(watch, isLow);
 
 /**
- * 使う人が選ぶまでは、低い窓で下の欄が開いている (`crowded`) あいだだけ、たたむ。1 度選んだら、そのまま (文書が替わるまで)。
+ * 使う人が選ぶまでは、低い窓で、下の欄か、知らせの並ぶ設定の欄が開いている (`crowded`) あいだだけ、たたむ。1 度選んだら、そのまま (文書が替わるまで)。
  * 画面だけの状態で、プロジェクトには入れない。
  */
 export function useStripFold(crowded: boolean): StripFold {

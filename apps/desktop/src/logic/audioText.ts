@@ -123,10 +123,15 @@ function troubleText({ name, late_ms: late, unread }: LongTrouble): string {
   return `${name}: ${UNREAD[unread] ?? "ファイルを読めません"}。続きは鳴りません`;
 }
 
-/** 鳴らしながら少しずつ読む長い音の、うまくいっていないこと。なければ空。 */
+/** 長い音の知らせを、何行まで出すか。 */
+const MOST_LONG = 3;
+
+/** 鳴らしながら少しずつ読む長い音の、うまくいっていないこと。1 つが 1 行で、多ければ、残りは数だけ。なければ空。 */
 export function longSoundTexts(status: AudioStatus | null): readonly string[] {
   if (status === null) return [];
   const { drive, troubles } = status.long_sounds;
   const told = DRIVES[drive];
-  return [...(told === null ? [] : [told]), ...troubles.map((trouble) => troubleText(trouble))];
+  const all = [...(told === null ? [] : [told]), ...troubles.map((trouble) => troubleText(trouble))];
+  const rest = all.length - MOST_LONG;
+  return rest > 0 ? [...all.slice(0, MOST_LONG), `ほか ${rest} 件`] : all;
 }
