@@ -59,6 +59,10 @@ pub(crate) fn of(error: &Error) -> Option<AppReason> {
             name: name.clone(),
             why: place(why)?,
         }),
+        Error::SoundNotHeard { name, why } => Some(AppReason::SoundNotHeard {
+            name: name.clone(),
+            why: status_of(*why),
+        }),
         Error::SaveRunning { path, .. } => Some(AppReason::SaveRunning { path: shown(path) }),
         Error::SavesStuck { count } => Some(AppReason::SavesStuck { count: *count }),
         Error::PlaceNotAnswering { path } => Some(AppReason::PlaceNotAnswering {

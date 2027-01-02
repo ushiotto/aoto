@@ -116,6 +116,15 @@ test("what a long sound could not play is told, and only what cannot be read now
   expect(new Set(unread.flatMap((status) => longSoundTexts(status))).size).toBe(4);
   const stuck = [long({ drive: "not_answering" }), long({ drive: "gave_up" })];
   expect(new Set(stuck.flatMap((status) => longSoundTexts(status))).size).toBe(2);
+  const many = (count: number) =>
+    longSoundTexts(
+      long({
+        drive: "gave_up",
+        troubles: Array.from({ length: count }, (_, at) => ({ ...trouble, name: `${at + 1}.wav` })),
+      }),
+    );
+  expect(many(2)).toHaveLength(3);
+  expect(many(6)).toEqual([...many(2), "ほか 4 件"]);
   for (const status of [...unread, ...stuck]) {
     expect(needsNotice(status)).toBe(true);
     expect(indicatorText(status)).toBe("audio 48k !");

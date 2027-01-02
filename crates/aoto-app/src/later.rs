@@ -8,19 +8,18 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 
-use aoto_core::{AssetId, AssetSource, Bpm, FrameSpan, Identity, Project};
+use aoto_core::{AssetId, AssetSource, FrameSpan, Identity, Project};
 use aoto_file::assets::{Kept, Seen};
 use aoto_file::AssetCheck;
 use aoto_ipc::{
-    AssetDepth, AssetState, AssetStatus, ClipTempo, DocumentId, Looked, SampleOutline,
-    TableOutline, TempoMatch,
+    AssetDepth, AssetState, AssetStatus, ClipTempo, DocumentId, Looked, SampleOutline, TableOutline,
 };
 use aoto_pcm::{Sample, Samples, Streamed, Table};
 
 use crate::app::asset_state;
 use crate::jobs::Disk;
 use crate::keeping::{Parting, Shared};
-use crate::tempos::{self, Hand};
+use crate::tempos::About;
 
 /// 答えの、まだしていない仕上げ。
 #[derive(Clone)]
@@ -304,46 +303,17 @@ impl Drawing {
     }
 }
 
-/// テンポを聞く範囲。音があることは、もう確かめてある。
+/// まるごと置いてある音の、テンポを聞く範囲。音があることは、もう確かめてある。
 #[derive(Clone)]
 pub(crate) struct Listening {
-    pub(crate) named: (AssetId, Identity),
-    pub(crate) named_bpm: Option<Bpm>,
+    pub(crate) about: About,
     pub(crate) sound: Sample,
-    /// 音の中にある。
-    pub(crate) span: FrameSpan,
-    pub(crate) hand: Hand,
 }
 
 impl Listening {
     fn listen(self) -> ClipTempo {
-        let Self {
-            named: (asset, content),
-            named_bpm,
-            sound,
-            span,
-            hand,
-        } = self;
-        let frames = sound.frames();
-        let at = |frame: u64| usize::try_from(frame).unwrap_or(frames);
-        let mut beat = sound.beat(&(at(span.start)..at(span.end)));
-        if let Ok(beat) = &mut beat {
-            // 範囲の頭からではなく、ファイルの頭から。
-            beat.first = beat.first.map(|first| first.saturating_add(span.start));
-        }
-        let estimate = tempos::estimate(beat);
-        let beside_name = TempoMatch::beside(named_bpm, &estimate);
-        let rate = sound.rate().hz();
-        ClipTempo {
-            asset,
-            content,
-            span,
-            sample_rate: rate,
-            named_bpm,
-            estimate,
-            beside_name,
-            offers: hand.offers((named_bpm, beside_name), &estimate, (span, rate)),
-        }
+        let beat = self.sound.beat(&self.about.heard());
+        self.about.told(beat, false)
     }
 }
 

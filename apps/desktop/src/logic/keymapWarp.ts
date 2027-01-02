@@ -1,6 +1,17 @@
 // ワープのマーカーの帯のキー (src/logic/keymap.ts の表の一部)。帯はフォーカスを 1 つだけ持ち、どれを選んでいるかは、その帯が言う。
 import type { Action } from "./action";
-import { cmd, DELETE, key, option, shift, pointer, TAB_THEN_ENTER, type Context, type Operation } from "./keyPress";
+import {
+  cmd,
+  DELETE,
+  key,
+  option,
+  shift,
+  pointer,
+  request,
+  TAB_THEN_ENTER,
+  type Context,
+  type Operation,
+} from "./keyPress";
 import { WAVE_KEYS } from "./keymapWave";
 import { local } from "./localOps";
 import type { Direction } from "./trackCommands";
@@ -98,6 +109,12 @@ export const WARP = [
     "オーディオクリップの音から聞こえたテンポ (か、ファイルの名前のテンポ) を使う",
     ["clip_set_warp_tempo", "clip_set_start", "clip_set_length"],
     IN_WARP,
+  ),
+  request(
+    "tempo_hear",
+    "メモリに入らない長いオーディオクリップの、テンポを聞く (ファイルを読む仕事になる)",
+    ["clip_tempo"],
+    "aoto --live clip-tempo <TRACK> <SCENE>",
   ),
   pointer("warp_halve", "オーディオクリップの、もとのテンポを半分にする", ["clip_scale_warp"], IN_WARP),
   pointer("warp_double", "オーディオクリップの、もとのテンポを 2 倍にする", ["clip_scale_warp"], IN_WARP),
