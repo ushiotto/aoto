@@ -19,6 +19,8 @@ pub struct Progress {
     total: AtomicU64,
     /// 終わった読み書きの数。どれだけ進んだかではなく、ディスクが答えているかを見るためのもの。
     answers: AtomicU64,
+    /// 読む側の都合で休んだ回数。
+    rests: AtomicU64,
     /// 見つけたものの数。数えない仕事では 0 のまま。
     found: AtomicU64,
     /// [`GOING`]・[`CANCELLED`]・[`COMMITTED`] のどれか。`GOING` から、1 度だけ変わる。
@@ -83,19 +85,25 @@ impl Progress {
         self.found.load(Ordering::SeqCst)
     }
 
-    /// 終わった読み書きの数。失敗して終わったものも数える。ふつうの仕事では 0 のまま ([`crate::Heard`])。
+    /// 終わった読み書きと、休んだ回数。失敗して終わった読み書きも数える。ふつうの仕事では 0 のまま ([`crate::Heard`])。
     #[must_use]
     pub fn answers(&self) -> u64 {
-        self.answers.load(Ordering::SeqCst)
+        self.answers.load(Ordering::SeqCst) + self.rests()
+    }
+
+    /// 読む側の都合で休んだ回数 ([`Progress::rest`])。
+    #[must_use]
+    pub fn rests(&self) -> u64 {
+        self.rests.load(Ordering::SeqCst)
     }
 
     /// 読むのを、読む側の都合で休んでいる。そのあいだも、ディスクが答えないとはみなされないように、答えたことにする。
     pub fn rest(&self) {
-        self.answer();
+        self.rests.fetch_add(1, Ordering::SeqCst);
     }
 
-    /// 読み書きが 1 つ終わった。
-    pub(crate) fn answer(&self) {
+    /// 読み書きが 1 つ終わったか、読んだもので長い計算を進めた。
+    pub fn answer(&self) {
         self.answers.fetch_add(1, Ordering::SeqCst);
     }
 

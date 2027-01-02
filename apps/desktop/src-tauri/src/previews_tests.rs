@@ -133,15 +133,31 @@ impl Rig {
         }
     }
 
-    /// `until` になるまで、読むスレッドに時間を渡す。
+    /// `until` になるまで、読むスレッドに時間を渡す。1 分は、来ないものを待ち続けないためだけのもの。
     fn wait(&self, until: impl Fn(&Self) -> bool) {
-        for _ in 0..2_000 {
+        for _ in 0..12_000 {
             if until(self) {
                 return;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("待っても来ない: {:?}", self.preview());
+    }
+
+    /// 読むスレッドが、いまの音を列に入るだけ入れるか、終わりまで入れるのを待つ。何ミリ秒かかるかは、計算機の混みかたで変わる。
+    fn wait_until_poured(&self) {
+        let poured = |before: Option<u64>| {
+            let audio = &mut self.state.audio();
+            let previews = audio.previews().0;
+            let now = previews.now.as_ref().expect("a sound");
+            let rests = now.pulse.rests();
+            // はじめの 1 度は、尋ねる前に入れてみたものかもしれない。2 度めは、尋ねたあとに入れてみて、いっぱいだった。
+            let full = before.is_some_and(|before| rests >= before + 2);
+            let ended = now.dial.is_some() && previews.reading.is_none();
+            (full || ended, rests)
+        };
+        let (_, before) = poured(None);
+        self.wait(|_| poured(Some(before)).0);
     }
 
     /// 本物の、読むスレッドを起こす。
@@ -556,7 +572,9 @@ fn the_last_of_many_presses_wins() {
     for sound in &sounds[LENT..] {
         rig.play(sound);
     }
-    std::thread::sleep(Duration::from_millis(30));
+    // 読むスレッドは、最後の頼みを引き受けたが、声に渡せないので始められない。
+    rig.wait(|rig| rig.state.audio().previews().0.waiting.is_none());
+    assert!(matches!(rig.state.audio().begin_preview(7), Begin::Wait));
     let last = rig.sound_now();
     assert_eq!((last.turn, &last.state), (7, &PreviewState::Reading));
     rig.wait(|rig| {
@@ -889,11 +907,7 @@ fn waiting_at_a_full_queue_loses_no_frame() {
     rig.play(&sound);
     let mut heard = Vec::new();
     while heard.len() < 150_000 {
-        // 音はだんだん大きくなるので、どこまで読んだかはピークで分かる。列 (2 秒) がほぼいっぱいになってから、鳴らす。
-        let ahead = parts[(heard.len() / 10 + 9_500).min(parts.len() - 1)].1;
-        let ahead = 20.0 * ahead.log10() - 0.001;
-        rig.wait(|rig| rig.sound_now().peak_db.is_some_and(|peak| peak >= ahead));
-        std::thread::sleep(4 * REST);
+        rig.wait_until_poured();
         heard.extend(rig.pump(4_800));
     }
     assert_eq!(rig.sound_now().gaps, 0);
