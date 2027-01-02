@@ -45,7 +45,7 @@ use sha2::{Digest as _, Sha256};
 
 use crate::assets::{still_listed, Original, Task};
 use crate::identity::Stamp;
-use crate::own::{ids_of, Check, Own, OwnError};
+use crate::own::{id_of, ids_of, Check, Own, OwnError};
 use crate::{Disk, FileError, Files, Progress};
 
 use index::Root;
@@ -124,7 +124,8 @@ impl From<OwnError> for SoundError {
 
 /// 並べた音のしるし: どの場所の、どのファイルの、いつの中身か。比べるだけのもの。
 ///
-/// ボリュームの番号は入れない (つなぎ直すと変わる)。長さと時刻まで元どおりに書き換えられたことは、分からない。
+/// 場所は、書き方によらない形 ([`place`]) で入れる: フォルダの名前の大文字と小文字だけを替えても、同じ場所。分けるボリュームで
+/// 隣り合う別のファイルは、i ノードが違う。ボリュームの番号は入れない (つなぎ直すと変わる)。長さと時刻まで元どおりに書き換えられたことは、分からない。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token(String);
 
@@ -137,7 +138,7 @@ impl Token {
     fn from_mark(path: &Path, mark: &index::Mark) -> Self {
         let mut hasher = Sha256::new();
         hasher.update(mark.bytes_of());
-        hasher.update(path.as_os_str().as_encoded_bytes());
+        hasher.update(place(path).as_encoded_bytes());
         Self(short(hasher))
     }
 
@@ -151,6 +152,29 @@ impl From<&str> for Token {
     fn from(text: &str) -> Self {
         Self(text.to_owned())
     }
+}
+
+/// 場所 `path` を、書き方によらない形にする: 大文字と小文字、合成と分解、firmlink (`/Users` と `/System/Volumes/Data/Users`) の
+/// 違いを消す。文字だけを見るので、同じ形でも、別のものかもしれない: 何があるか (i ノード) と合わせて比べる。
+fn place(path: &Path) -> OsString {
+    let path = match path.strip_prefix("/System/Volumes/Data") {
+        Ok(below) => Path::new("/").join(below),
+        Err(_) => path.to_owned(),
+    };
+    match path.to_str() {
+        Some(text) => folded(text).into(),
+        None => path.into_os_string(),
+    }
+}
+
+/// `path` に着くフォルダが `folders` に並んでいれば、並んだ書き方。
+///
+/// 開いて比べるのは、`path` と、書き方だけが違うもの。ほかのフォルダは、答えないかもしれないので、触らない。
+fn listed_as(folders: &[PathBuf], path: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(path).ok()?;
+    let (near, mine) = (place(&real), id_of(&real)?);
+    let mut alike = folders.iter().filter(|folder| place(folder) == near);
+    alike.find(|folder| id_of(folder) == Some(mine)).cloned()
 }
 
 /// 指紋の、頭の 32 桁。
@@ -380,13 +404,14 @@ impl SoundHome {
                 return Err(refused("it was moved while it was being added"));
             }
             for other in folders.iter() {
-                if *other == found {
-                    return Err(SoundError::Listed {
-                        path: found.clone(),
-                    });
-                }
                 // 同じフォルダに、別の書き方のパスで着くこともある。開けないものは、文字で比べるだけ。
                 let theirs = lineage(other).unwrap_or_default();
+                let same = mine.first().is_some_and(|own| theirs.first() == Some(own));
+                if *other == found || same {
+                    return Err(SoundError::Listed {
+                        path: other.clone(),
+                    });
+                }
                 let holds = |outer: &[(u64, u64)], inner: &[(u64, u64)]| {
                     outer.first().is_some_and(|outer| inner.contains(outer))
                 };
@@ -407,7 +432,8 @@ impl SoundHome {
         Ok((found, overview))
     }
 
-    /// `path` を、見るフォルダから外す。フォルダにも、その中のものにも触らない (もうなくてもよい)。
+    /// `path` を、見るフォルダから外す。フォルダの中のものには触らない。並んだとおりの書き方なら、フォルダにも触らない
+    /// (もうなくても、答えなくても外せる)。違う書き方なら、着いた先が、並んだフォルダと同じものかを見る。
     /// 返すのは、外した瞬間の設定と索引。
     ///
     /// # Errors
@@ -420,6 +446,13 @@ impl SoundHome {
     ) -> Result<Overview, SoundError> {
         // うしろの `/` や `.` の違いは、同じ場所。
         let wanted: PathBuf = path.components().collect();
+        let folders = self.listed(&task.files)?;
+        // フォルダを見るのは、排他の前に 1 度だけ。排他したあとは、文字を比べるだけ。
+        let wanted = if folders.contains(&wanted) {
+            wanted
+        } else {
+            listed_as(&folders, &wanted).unwrap_or(wanted)
+        };
         self.change(task, Check::Likely, |folders| {
             let at = folders.iter().position(|folder| *folder == wanted);
             let at = at.ok_or_else(|| SoundError::NotListed {
