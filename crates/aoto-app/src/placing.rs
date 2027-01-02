@@ -128,14 +128,15 @@ impl Settled {
     /// 参照を足した。残す。
     pub(crate) fn kept(mut laid: Laid, keeping: Option<&Keeping>) -> Self {
         let mut placed = laid.placed.take();
-        let held = placed.as_mut().map(|placed| {
+        if let Some(placed) = &mut placed {
             placed.keep();
-            placed.take_held()
-        });
-        // 復旧した文書の押さえは、これから作る: そこで押さえる。
+        }
+        // 復旧した文書の押さえは、これから作る: そこで押さえる。仕事の押さえは、渡す先がなければ `placed` に残す: ここは錠の中なので、
+        // 手放さない。
         let now = keeping.filter(|keeping| *keeping.of() == laid.of);
+        let holds = now.zip(placed.as_mut());
         Self {
-            holds: now.map(Keeping::shared).zip(held),
+            holds: holds.map(|(keeping, placed)| (keeping.shared(), placed.take_held())),
             away: None,
             placed,
         }
