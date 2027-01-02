@@ -278,6 +278,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | 曲に置くのは、曲全体の終わりの小節の頭だけ。続けて押せば重ならずに並び、終わりが変わっていれば送らない。置けないときはわけを言う | `src/logic/songPut.test.ts` (ランダムな曲と拍子)、`src/test/appSongPut.test.tsx` | 3 |
 | 音の書き出しは、断られたら保存先を残し、始まったら忘れる。尋ねているあいだに文書が替わったら送らない。始められないときは、保存先を尋ねる前にわけを言う | `src/logic/exportOrder.test.ts`、`src/test/appExport.test.tsx`、`appExportFields.test.tsx` | 3 |
 | 書き出しとほかの仕事と断りが同時に出ても、最小の窓で、どのボタンにも手が届き、進み具合が読める | `visual/exportReach.spec.ts` | 4 |
+| 最小の窓で、何をいくつ開いても (下の欄、右の欄、設定の面、出したままの帯のつまみ、知らせの帯、フォローアクションの欄、曲の線)、どの部品も、見えているか、スクロールすれば見える。欄を足したら、表に 1 行足す | `visual/panelReach.spec.ts` (どの 3 つの組も 1 度は一緒に開く。選ぶのは `visual/cover.ts`)、`src/test/cover.test.ts` | 3 |
 | いちばん長い名前でも、シーンの 2 つのボタンは欠けず、開いたクリップの帯のボタンは窓に収まる | `visual/scenePut.spec.ts` | 4 |
 | 曲に戻すボタンは、⌥ つきのクリックでも ⌥ Enter でも、境界を待たない | `src/test/appSongRuler.test.tsx`、`visual/songHand.spec.ts` (本物のブラウザ) | 3 |
 | 曲の全体の帯は、配置を 1 つも落とさず、左右が行とそろう。枠は、どう引いても曲の中に収まり、何も送らない。再生中と、配置の替わらない答えでは、絵を作り直さない | `src/logic/songOverview.test.ts` (ランダムな曲と手、64 本 × 4,096 個)、`src/test/appSongOverview.test.tsx`、`visual/songOverview.spec.ts` | 3 |

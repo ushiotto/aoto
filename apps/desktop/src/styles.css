@@ -58,6 +58,11 @@
 
   /* セッションの領域の、見出しとクリップ 3 段の高さ。これに帯の高さを足したものが、最小の高さ。 */
   --session-rows-h: calc(var(--head-h) + 3 * (var(--row-min-h) + var(--gap)) + var(--gap));
+  --song-min-h: 160px;
+
+  /* 入りきらないときに、縮んでよいところまでの高さ: どれも、中のいちばん大きい部品が、スクロールすれば全体が見える。 */
+  --bars-min-h: 30px;
+  --roll-min-h: 140px;
   --roll-bar-h: 48px;
   --roll-bar-wrapped-h: 84px;
   --chain-w: 372px;

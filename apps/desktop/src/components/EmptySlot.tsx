@@ -25,6 +25,8 @@ export function EmptySlot({ view, track, slot, assets, takes, run }: Props) {
   const at = { track: track.id, scene: slot.scene.id };
   const here = isRecordedInto(view, at);
   const unstarted = takes.unstarted(view, at);
+  const name = `${track.name} › シーン ${slot.number}`;
+  const hint = here ? "ここに録音しています" : "空のスロット。録音するか、音声ファイルを選ぶと、ここに置きます";
   return (
     <section
       className="roll"
@@ -33,11 +35,11 @@ export function EmptySlot({ view, track, slot, assets, takes, run }: Props) {
       {...keyArea("clip")}
     >
       <div className="roll-bar">
-        <strong className="fit">
-          {track.name} › シーン {slot.number}
+        <strong className="fit" title={name}>
+          {name}
         </strong>
-        <span className="dim fit">
-          {here ? "ここに録音しています" : "空のスロット。録音するか、音声ファイルを選ぶと、ここに置きます"}
+        <span className="dim fit" title={hint}>
+          {hint}
         </span>
         <RecordHere view={view} track={track} at={at} takes={takes} run={run} />
       </div>

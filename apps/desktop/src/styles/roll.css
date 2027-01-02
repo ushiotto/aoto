@@ -11,6 +11,15 @@
   border-top: var(--bw) solid var(--ink);
 }
 
+/* 案内だけでないとき。帯の下に中身があれば、そのぶんも残す。 */
+.roll:has(> :where(.roll-bar)) {
+  min-height: var(--roll-bar-h);
+}
+
+.roll:has(> :where(.roll-bar + :not(.error))) {
+  min-height: var(--roll-min-h);
+}
+
 .roll-place {
   display: contents;
 }

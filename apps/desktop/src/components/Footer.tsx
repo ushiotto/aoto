@@ -22,18 +22,20 @@ export function Footer({ view, session, meters, browserOpener }: Props) {
   const { sound: audio, takes } = session;
   return (
     <>
-      <LearnBar project={view.project} midi={session.midi} />
-      <MonitorBar view={view} status={session.audio.status} send={audio.send} />
-      <ExportBar exports={session.exports} running={session.exporting} cancel={session.cancelJob} />
-      <MadeBars view={view} session={session} />
-      <RecordingBars
-        performed={session.performed}
-        view={view}
-        putAway={session.putAway}
-        takes={takes}
-        meters={meters}
-        run={session.run}
-      />
+      <div className="bars">
+        <LearnBar project={view.project} midi={session.midi} />
+        <MonitorBar view={view} status={session.audio.status} send={audio.send} />
+        <ExportBar exports={session.exports} running={session.exporting} cancel={session.cancelJob} />
+        <MadeBars view={view} session={session} />
+        <RecordingBars
+          performed={session.performed}
+          view={view}
+          putAway={session.putAway}
+          takes={takes}
+          meters={meters}
+          run={session.run}
+        />
+      </div>
 
       <StatusBar
         status={session}

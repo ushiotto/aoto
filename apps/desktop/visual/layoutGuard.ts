@@ -112,14 +112,15 @@ function controlProblems({ selector, slack }: { selector: string; slack: number 
       for (let parent = element.parentElement; parent; parent = parent.parentElement) ancestors.push(parent);
       return ancestors;
     },
-    /** 先祖のスクロールの位置の合計。 */
-    scrollOf(element: Element): { left: number; top: number } {
-      let [left, top] = [0, 0];
-      for (let parent = element.parentElement; parent; parent = parent.parentElement) {
-        left += parent.scrollLeft;
-        top += parent.scrollTop;
-      }
-      return { left, top };
+    /** `element` を `sides` の端に固定している、スクロールする領域。固定されていなければ null。その外の領域は、動いてよい。 */
+    holderOf(element: Element, sides: readonly ["left", "right"] | readonly ["top", "bottom"]): Element | null {
+      const pin = dom.ancestorsOf(element).find((ancestor) => {
+        const style = getComputedStyle(ancestor);
+        return style.position === "sticky" && sides.some((side) => style[side] !== "auto");
+      });
+      const scrollers = pin === undefined ? [] : dom.ancestorsOf(pin);
+      const axis = sides[0] === "left" ? "overflowX" : "overflowY";
+      return scrollers.find((ancestor) => dom.scrolls(getComputedStyle(ancestor)[axis])) ?? null;
     },
   };
   const problems = new Set<string>();
@@ -138,17 +139,11 @@ function controlProblems({ selector, slack }: { selector: string; slack: number 
   // 3. 操作できる部品は、スクロールすれば全体が見える。
   for (const control of controls) {
     // 固定された箱 (position: sticky) の中の部品は、固定された向きにはいつも見えている。フォーカスが移っても、その向きには動かないこと。
-    const pins = dom.ancestorsOf(control).map((ancestor) => getComputedStyle(ancestor));
-    const pinnedX = pins.some(
-      (style) => style.position === "sticky" && (style.left !== "auto" || style.right !== "auto"),
-    );
-    const pinnedY = pins.some(
-      (style) => style.position === "sticky" && (style.top !== "auto" || style.bottom !== "auto"),
-    );
-    const before = dom.scrollOf(control);
+    const across = dom.holderOf(control, ["left", "right"]);
+    const down = dom.holderOf(control, ["top", "bottom"]);
+    const before = { left: across?.scrollLeft, top: down?.scrollTop };
     control.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
-    const after = dom.scrollOf(control);
-    if ((pinnedX && before.left !== after.left) || (pinnedY && before.top !== after.top))
+    if (before.left !== across?.scrollLeft || before.top !== down?.scrollTop)
       problems.add(`スクロールが動く: 固定された ${dom.who(control)} にフォーカスが移ると、スクロールする領域が動く`);
     const box = control.getBoundingClientRect();
     // scrollIntoView は、人には動かせない箱 (overflow: hidden) やページそのものも動かす。動いたなら、そこからはみ出している。
