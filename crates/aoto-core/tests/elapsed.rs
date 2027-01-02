@@ -64,6 +64,42 @@ fn a_song_of_one_tempo_leaves_the_answer_to_its_clock() {
     assert_eq!(own, None);
 }
 
+/// 見つかった例 (#604): 頭が、次の tick の 1 フレームの 2^-25 手前にいる。その tick の手前で始まる音は、このフレームから鳴るので、
+/// 0 フレームめ。1 フレームめと答えると、途中からの音とみなされる。
+#[test]
+fn a_sound_that_begins_on_this_frame_is_at_its_first_frame() {
+    for (bpm, hz, since, now) in [
+        (879.777_156, 48_000, 174_037_516, 58_875),
+        (483.287_010, 48_000, 47_667_950, 29_355),
+        (651.796_620, 96_000, 256_517_896, 234_259),
+    ] {
+        let tempo = song(bpm, &[(1, bpm)]);
+        let clock = TempoClock::constant(Bpm::new(bpm).expect("a tempo"), rate(hz));
+        let now = SampleFrame::new(now);
+        assert_eq!(clock.beats_at(now).ticks().cast_signed(), since);
+        assert_eq!(tempo.frames_between(since, &clock, now), Some(0), "{bpm}");
+    }
+}
+
+/// テンポの変わらない時計 `clock` で、`since` の次の tick が、フレームの頭の、1 フレームの 2^-20 より近くの、すぐあとにあるか。そこは、
+/// 足した時間では、ちょうど頭にあるのと見分けない (`time/elapsed.rs` の「丸め」)。
+fn just_short(clock: &TempoClock, bpm: f64, since: i64, now: SampleFrame) -> bool {
+    // 折り返したフレームの頭は、読める位置より手前にいる。2 フレームあとなら、もう追いついている。
+    let settled = clock.position_at(now.saturating_add(2));
+    let gone = i128::from(settled.beats().ticks()) - i128::from(since) - 1;
+    let gone = (gone << 32) + i128::from(settled.fraction() >> 32);
+    // 1 フレームに進む tick は `BPM × TICKS_PER_BEAT / (60 × レート)`。BPM は 100 万分の 1 まで。
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "999 BPM でも、100 万倍は小さい整数"
+    )]
+    let micro = (bpm * 1e6).round() as i128;
+    let pace = micro * i128::from(TICKS_PER_BEAT);
+    let whole = 60_000_000 * i128::from(clock.sample_rate().hz());
+    let short = (-gone * whole).rem_euclid(pace << 32);
+    short << 20 <= pace << 32
+}
+
 proptest! {
     #![proptest_config(aoto_cases::usual(256))]
 
@@ -86,7 +122,11 @@ proptest! {
             clock.wrap(now, Beats::from_ticks(end), Beats::from_ticks(to));
         }
         let own = song(bpm, &changes).frames_between(since, &clock, now);
-        prop_assert_eq!(own, Some(clock.frames_since_tick(since, now)));
+        let exact = clock.frames_since_tick(since, now);
+        // 境のすぐ手前なら、1 フレーム多く数えてよい。ただし、いまのフレームで始まるもの (0) は、いつもちょうど。
+        let more = u64::from(exact > 0 && just_short(&clock, bpm, since, now));
+        let own = own.expect("a changing song");
+        prop_assert!((exact..=exact + more).contains(&own), "{} {} {}", own, exact, more);
     }
 
     /// 進んだところは、そこまでの時間を逆に数えると、もとのフレーム数になる: 前にも後ろにも、1 フレームずれない。
