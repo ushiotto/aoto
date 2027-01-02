@@ -1929,26 +1929,42 @@ fn turned_by_lines(turning: usize) -> Vec<Command> {
     setup
 }
 
-/// 再生の状態ごとに、エンベロープがいま動かしている先 (`driven_values`)。画面の計算と、`src/logic/driven.test.ts` が突き合わせる。
-fn driven_cases() -> String {
-    let mut session = Session::demo();
-    let mut setup = enveloped();
-    // 終わりちょうどの点だけの線は、何も動かさない。
-    setup.push(envelope(2, 2, "track_mix/volume_db", "4:-6"));
-    setup.push(envelope(3, 3, "track_mix/pan", "3.9:1"));
-    // 時刻の細かさ (tick) より終わりに近い点は、終わりちょうどと同じ。1 tick でも手前なら、動かす。
-    setup.push(envelope(3, 3, "track_mix/volume_db", "3.99999999:-6"));
-    setup.push(envelope(
-        2,
-        2,
-        "device_param/3/crush_bits",
-        "3.99999994:8:hold",
-    ));
+/// 足すと `beaten` 番めになるトラックの、位置だけを動かすマクロの線: 先のどれもが、曲に自分の線を持つ。
+fn beaten_by_lines(beaten: usize) -> Vec<Command> {
+    let host = Host::Track(beaten.into());
+    let mut setup = vec![
+        Command::TrackAdd {
+            name: "Beaten".into(),
+        },
+        insert(beaten, 2, DeviceKind::Saturator),
+    ];
+    setup.extend(racked(host, 1, (2, 2), 1));
+    let targets = [
+        (2, ParamId::SatDriveDb, 0.0, 12.0),
+        (2, ParamId::SatMix, 1.0, 0.0),
+    ];
+    setup.extend(macro_of(host, 1, (1, "Push", 0.5), &targets));
+    for (target, points) in [
+        ("macro/1.1", "0:0"),
+        ("device_param/2/sat_drive_db", "0:1"),
+        ("device_param/2/sat_mix", "0:0.5"),
+    ] {
+        setup.push(Command::EnvelopeSet {
+            track: beaten.into(),
+            scene: LineHome::Song,
+            target: target.parse().expect("target"),
+            points: vec![points.parse().expect("a point")],
+        });
+    }
+    setup
+}
+
+/// 曲の線と配置。リターンを、`last` 番めに足す。
+fn along_the_song(last: usize) -> Vec<Command> {
     // 曲の時間の線: クリップと同じ先、クリップに無い先、クリップの鳴らないトラック、リターン。
-    setup.push(Command::ReturnAdd {
+    let mut setup = vec![Command::ReturnAdd {
         name: "Delay".into(),
-    });
-    let last = session.project().tracks.len() + 1;
+    }];
     for (track, target) in [
         (2, "track_mix/volume_db"),
         (2, "device_param/3/crush_bits"),
@@ -1970,8 +1986,29 @@ fn driven_cases() -> String {
         arrange(2, 3, 8.0, 4.0),
         arrange(3, 3, 6.0, 4.0),
     ]);
+    setup
+}
+
+/// 再生の状態ごとに、エンベロープがいま動かしている先 (`driven_values`)。画面の計算と、`src/logic/driven.test.ts` が突き合わせる。
+fn driven_cases() -> String {
+    let mut session = Session::demo();
+    let mut setup = enveloped();
+    // 終わりちょうどの点だけの線は、何も動かさない。
+    setup.push(envelope(2, 2, "track_mix/volume_db", "4:-6"));
+    setup.push(envelope(3, 3, "track_mix/pan", "3.9:1"));
+    // 時刻の細かさ (tick) より終わりに近い点は、終わりちょうどと同じ。1 tick でも手前なら、動かす。
+    setup.push(envelope(3, 3, "track_mix/volume_db", "3.99999999:-6"));
+    setup.push(envelope(
+        2,
+        2,
+        "device_param/3/crush_bits",
+        "3.99999994:8:hold",
+    ));
+    let last = session.project().tracks.len() + 1;
+    setup.extend(along_the_song(last));
     let turning = last + 1;
     setup.extend(turned_by_lines(turning));
+    setup.extend(beaten_by_lines(turning + 1));
     for command in &setup {
         session.dispatch(command).expect("command");
     }
@@ -1996,6 +2033,16 @@ fn driven_cases() -> String {
             .expect("target"),
         launch: 1,
     };
+    // マクロの先の 1 つだけを手が持っても、マクロの線は、まだその位置を動かしている。
+    let beaten = Host::Track(project.tracks[turning].id);
+    let drive = "device_param/2/sat_drive_db".parse().expect("target");
+    let on_a_target = Override {
+        track: beaten,
+        target: project
+            .envelope_target((turning + 1).into(), drive)
+            .expect("target"),
+        launch: 1,
+    };
     let source = |track: usize, source| TrackSource {
         track: project.tracks[track - 1].id,
         source,
@@ -2008,7 +2055,12 @@ fn driven_cases() -> String {
         .into_iter()
         .flat_map(|rolling| phases.map(|phase| (rolling, phase, Vec::new(), Vec::new())))
         .chain([
-            (true, SlotPhase::Playing, vec![by_hand], Vec::new()),
+            (
+                true,
+                SlotPhase::Playing,
+                vec![by_hand, on_a_target],
+                Vec::new(),
+            ),
             // 曲から離れたトラックの、曲の線は、何も動かさない。離れるのを待っているあいだは、まだ動かす。
             (
                 true,
