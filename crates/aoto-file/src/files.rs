@@ -11,6 +11,7 @@ use std::time::SystemTime;
 
 use crate::dir::{durable, Dir};
 use crate::removal::Permit;
+use crate::watched::{touched, touched_open};
 use crate::Progress;
 
 /// 置き換えるとき、置き換える先にもうあるものをどうするか。
@@ -353,14 +354,17 @@ impl Files for Disk {
     }
 
     fn open_file(&self, path: &Path) -> std::io::Result<File> {
+        touched("open", path);
         File::open(path)
     }
 
     fn metadata(&self, path: &Path) -> std::io::Result<Metadata> {
+        touched("look", path);
         std::fs::metadata(path)
     }
 
     fn real_path(&self, path: &Path) -> std::io::Result<PathBuf> {
+        touched("look", path);
         std::fs::canonicalize(path)
     }
 
@@ -369,10 +373,12 @@ impl Files for Disk {
     }
 
     fn write(&self, file: &mut File, bytes: &[u8]) -> std::io::Result<()> {
+        touched_open("write", &*file);
         file.write_all(bytes)
     }
 
     fn sync(&self, file: &File) -> std::io::Result<()> {
+        touched_open("sync", file);
         durable(file)
     }
 
@@ -393,6 +399,7 @@ impl Files for Disk {
     }
 
     fn read(&self, file: &mut File, buffer: &mut [u8]) -> std::io::Result<usize> {
+        touched_open("read", &*file);
         file.read(buffer)
     }
 

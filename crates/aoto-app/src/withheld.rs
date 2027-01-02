@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use aoto_ipc::{Looked, Numbered, OnScreen, Protection, View};
 
-use crate::keeping::Parting;
+use crate::keeping::Leaving;
 use crate::later::{Later, Looking};
 use crate::recovery::Gate;
 
@@ -20,7 +20,7 @@ pub struct Withheld<T> {
     /// 錠を放してからする仕上げ。
     later: Option<Later>,
     /// 前の行き先のフォルダ。閉じるのも、錠を放してから。
-    parting: Vec<Parting>,
+    leaving: Vec<Leaving>,
 }
 
 /// 錠を放してから決まるものが載っている答え: 守りの状態と、音声ファイルの状態など ([`Looked`])。
@@ -99,13 +99,13 @@ impl<T: Shielded> Withheld<T> {
         value: T,
         gate: Option<Arc<Gate>>,
         later: Option<Later>,
-        parting: Vec<Parting>,
+        leaving: Vec<Leaving>,
     ) -> Self {
         Self {
             value,
             gate,
             later,
-            parting,
+            leaving,
         }
     }
 
@@ -129,7 +129,7 @@ impl<T: Shielded> Withheld<T> {
         }
         let look = self.later.as_mut().and_then(|later| later.look.take());
         let look = look.zip(self.value.project().map(OnScreen::shared));
-        let parting = std::mem::take(&mut self.parting);
+        let leaving = std::mem::take(&mut self.leaving);
         // 残るのは、絵を描くことだけ。頼んだのが絵でなければ、何もない。
         let later = self.later.take_if(|later| later.picture.is_some());
         let mut value = self.value;
@@ -137,7 +137,7 @@ impl<T: Shielded> Withheld<T> {
         if let Some(drawn) = drawn.map(|(later, project)| later.done(project)) {
             value.fill(drawn);
         }
-        (value, Looking { look, parting })
+        (value, Looking { look, leaving })
     }
 
     /// 音声ファイルを見ずに取り出すようにする: 答えを受け取る者が、ファイルの状態を読まないとき (画面の、波形の絵)。
@@ -183,7 +183,7 @@ impl<T: Shielded> Withheld<T> {
             value: change(self.value),
             gate: self.gate,
             later: self.later,
-            parting: self.parting,
+            leaving: self.leaving,
         }
     }
 }

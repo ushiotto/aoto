@@ -6,7 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-aoto-file.workspace = true
+aoto-file = { workspace = true, features = ["watched"] }
 
 [lints]
 workspace = true

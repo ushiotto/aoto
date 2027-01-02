@@ -72,7 +72,7 @@ impl App {
             return;
         }
         let next = (of != AssetsOf::Nowhere).then(|| Keeping::new(of));
-        self.parting
+        self.leaving
             .extend(std::mem::replace(&mut self.keeping, next).map(Keeping::part));
         self.reopen_assets();
     }

@@ -33,6 +33,7 @@ mod temporary;
 mod unique;
 mod v4;
 pub mod validation;
+pub mod watched;
 
 use std::collections::BTreeSet;
 use std::io::Read;

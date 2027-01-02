@@ -18,7 +18,7 @@ use aoto_pcm::{Sample, Samples, Streamed, Table};
 
 use crate::app::asset_state;
 use crate::jobs::Disk;
-use crate::keeping::{Parting, Shared};
+use crate::keeping::{Leaving, Shared};
 use crate::tempos::About;
 
 /// 答えの、まだしていない仕上げ。
@@ -173,7 +173,7 @@ impl Look {
 #[must_use = "run するか、止まってよいスレッドで手放す"]
 pub struct Looking {
     pub(crate) look: Option<(Arc<Look>, Arc<Project>)>,
-    pub(crate) parting: Vec<Parting>,
+    pub(crate) leaving: Vec<Leaving>,
 }
 
 /// [`Looking`] が、どこの何を見るか。持っていても、フォルダを開いたままにしない。
@@ -227,16 +227,16 @@ impl Looking {
     /// 何もすることがないか。
     #[must_use]
     pub fn is_idle(&self) -> bool {
-        self.look.is_none() && self.parting.is_empty()
+        self.look.is_none() && self.leaving.is_empty()
     }
 
     /// 見る。終わったら `seen` に渡し、そのあとで、前のフォルダを閉じる。
     pub fn run(self, seen: impl FnOnce(Looked)) {
-        let Self { look, parting } = self;
+        let Self { look, leaving } = self;
         if let Some((look, project)) = look {
             seen(look.at(&project));
         }
-        drop(parting);
+        drop(leaving);
     }
 }
 
