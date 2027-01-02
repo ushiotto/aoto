@@ -22,14 +22,14 @@ export function FoundPads(props: Props) {
 
 function Known({ track, ...props }: Props & { track: Track }) {
   const kit = useKnownKit(props.view, track, props.session.run);
-  return kit === null ? <p className="dim">{PADS_UNREAD}</p> : <Board {...props} {...kit} />;
+  return kit === null ? <p className="dim">{PADS_UNREAD}</p> : <Kit {...props} {...kit} />;
 }
 
 /**
  * 音を探す欄の中の、選んでいるドラムのパッド。見つけた音は、マスへ運ぶか、マスを選んでボタンで入れる (どちらも依頼は 1 つ)。
  * マス目のキーは、デバイスの欄のものと同じ: Enter でそのパッドを聞き、Delete で消す。
  */
-function Board({ view, track, busy, run, found: { list, why, start }, session }: Props & KnownKit) {
+function Kit({ view, track, busy, run, found: { list, why, start }, session }: Props & KnownKit) {
   const pads = usePads(view, track, session.sound.send, run);
   const { note } = pads.choice;
   const place = { track: track.id, note, pad: pads.pad?.id ?? null };
