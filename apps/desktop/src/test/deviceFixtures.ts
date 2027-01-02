@@ -137,3 +137,44 @@ export function arpeggiatorDevice(overrides: Partial<Placed<"arpeggiator">> = {}
     ...overrides,
   };
 }
+
+export const delayDevice = (overrides: Partial<Placed<"delay">> = {}): Placed<"delay"> => ({
+  id: 1020,
+  bypassed: false,
+  kind: "delay",
+  delay_sync: "1/8",
+  delay_time_ms: 250.0,
+  delay_offset_ms: 0.0,
+  delay_mode: "stereo",
+  delay_feedback: 0.4,
+  delay_low_cut_hz: 100.0,
+  delay_high_cut_hz: 8000.0,
+  delay_mix: 0.3,
+  ...overrides,
+});
+
+export const reverbDevice = (overrides: Partial<Placed<"reverb">> = {}): Placed<"reverb"> => ({
+  id: 1021,
+  bypassed: false,
+  kind: "reverb",
+  reverb_size: 0.5,
+  reverb_decay_s: 2.5,
+  reverb_damping: 0.4,
+  reverb_pre_delay_ms: 10.0,
+  reverb_width: 1.0,
+  reverb_mix: 0.3,
+  ...overrides,
+});
+
+export const chorusDevice = (overrides: Partial<Placed<"chorus">> = {}): Placed<"chorus"> => ({
+  id: 1022,
+  bypassed: false,
+  kind: "chorus",
+  chorus_rate_hz: 0.8,
+  chorus_depth_ms: 2.0,
+  chorus_voices: 2.0,
+  chorus_spread: 1.0,
+  chorus_dry_below_hz: 150.0,
+  chorus_mix: 0.5,
+  ...overrides,
+});
