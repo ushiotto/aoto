@@ -12,6 +12,9 @@ pub(crate) fn lfos(command: Lfos<'_>) -> Line {
             ("lfo-set-shape", vec![s(track), s(lfo), s(shape)])
         }
         Lfos::LfoSetRate { track, lfo, rate } => ("lfo-set-rate", vec![s(track), s(lfo), s(rate)]),
+        Lfos::LfoSetStart { track, lfo, start } => {
+            ("lfo-set-start", vec![s(track), s(lfo), s(start)])
+        }
         Lfos::LfoSetPhase { track, lfo, phase } => {
             ("lfo-set-phase", vec![s(track), s(lfo), s(phase)])
         }

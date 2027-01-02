@@ -12,9 +12,10 @@ use aoto_core::{AnalogFilter, AnalogWave, DeviceSettings, SampleRate};
 
 use super::amp::{Amp, Loudness, BATCH};
 use super::envelope::{Contour, Envelope};
-use super::moving::{detune, Shaping};
+use super::moving::{detune, Own, Shaping};
 use super::sampler::{frames, gain_of};
 use super::source::Fade;
+use super::sway::Sweep;
 use crate::synth::group::{Feed, Group, Memory, Shape, MAX_FILTER_HZ, MIN_FILTER_HZ, SPAN};
 use crate::synth::noise::WhiteNoise;
 use crate::synth::osc::{Oscillator, Waveform, MAX_PHASE_INCREMENT};
@@ -295,24 +296,27 @@ impl Patch {
 /// `voices` (消えていくものには、消し方がつく) を並べてフィルターに通し、`out` に、渡した順に足す。
 /// いちばん長く鳴ったものの、足したフレーム数を返す。
 pub(super) fn choir<'a>(
-    voices: impl Iterator<Item = (&'a mut Analog, Option<&'a mut Fade>)>,
+    voices: impl Iterator<Item = Part<'a>>,
     moves: Option<Shaping<'_>>,
     out: &mut [f64],
 ) -> usize {
     let mut lived = 0;
     let mut voices = voices.peekable();
-    while let Some((lead, _)) = voices.peek() {
+    while let Some((lead, ..)) = voices.peek() {
         let mut group = Group::of(lead.patch.shape);
         let mut row = [const { None }; crate::synth::group::WIDTH];
         for place in &mut row {
-            *place = voices.next_if(|(own, _)| group.admits(own.patch.shape));
+            *place = voices.next_if(|(own, ..)| group.admits(own.patch.shape));
         }
         lived = lived.max(sing(&mut group, &mut row, moves, out));
     }
     lived
 }
 
-type Singer<'a> = Option<(&'a mut Analog, Option<&'a mut Fade>)>;
+/// 並べる発音 1 つと、消し方と、自分の揺れ。
+pub(super) type Part<'a> = (&'a mut Analog, Option<&'a mut Fade>, Option<Sweep<'a>>);
+
+type Singer<'a> = Option<Part<'a>>;
 
 /// 1 組ぶん。
 fn sing(
@@ -326,11 +330,16 @@ fn sing(
         group.empty();
         let mut parts = [([0.0; BATCH], 0); crate::synth::group::WIDTH];
         let mut longest = 0;
-        for ((voice, fade), part) in row.iter_mut().flatten().zip(&mut parts) {
+        for ((voice, fade, sweep), part) in row.iter_mut().flatten().zip(&mut parts) {
             // もう終わっていれば 0 フレーム。列は空けずに、並びを保つ。
             *part = voice.amp.levels(fade.as_deref_mut(), chunk.len());
             let from = index * BATCH;
             let moves = moves.map(|own| own.part(from..from + part.1));
+            let mut own = Own::default();
+            let moves = match moves.zip(sweep.as_mut()) {
+                Some((moves, sweep)) => Some(moves.swung(&sweep.next(part.1), &mut own)),
+                None => moves,
+            };
             let [waves, warps, resonances] = voice.feed(moves, part.1);
             let feeds = waves.into_iter().zip(warps).zip(resonances);
             let feeds = feeds.map(|((wave, warp), resonance)| Feed {
@@ -346,7 +355,8 @@ fn sing(
             break;
         }
         group.run(longest);
-        for (lane, ((voice, _), (levels, count))) in row.iter_mut().flatten().zip(parts).enumerate()
+        for (lane, ((voice, ..), (levels, count))) in
+            row.iter_mut().flatten().zip(parts).enumerate()
         {
             voice.memory = group.memory(lane);
             let heard = group.heard(lane).zip(levels).take(count);
@@ -435,7 +445,7 @@ mod tests {
             let end = (at + cuts.next().expect("a cut")).min(out.len());
             let end = next.map_or(end, |own| own.min(end));
             choir(
-                own.iter_mut().map(|own| (&mut own.0, own.1.as_mut())),
+                own.iter_mut().map(|own| (&mut own.0, own.1.as_mut(), None)),
                 None,
                 &mut out[at..end],
             );
@@ -475,10 +485,10 @@ mod tests {
                 let own = patch(shape);
                 let mut whole = vec![0.0; age + 9_600];
                 let mut first = Analog::at(&own, (110.0 / RATE, 7), 1.0, 0);
-                choir(std::iter::once((&mut first, None)), None, &mut whole);
+                choir(std::iter::once((&mut first, None, None)), None, &mut whole);
                 let mut later = vec![0.0; 9_600];
                 let mut second = Analog::at(&own, (110.0 / RATE, 7), 1.0, age as u64);
-                choir(std::iter::once((&mut second, None)), None, &mut later);
+                choir(std::iter::once((&mut second, None, None)), None, &mut later);
                 let apart = later.iter().zip(&whole[age..]).map(|(a, b)| (a - b).abs());
                 let settled = apart
                     .enumerate()
@@ -565,12 +575,12 @@ mod tests {
         for _ in 0..60 {
             lap(&mut reference, |out| {
                 for voice in &mut fms {
-                    voice.render(None, None, out);
+                    voice.render(None, (None, None), out);
                 }
             });
             for (voices, best) in own.iter_mut().zip(&mut best) {
                 lap(best, |out| {
-                    choir(voices.iter_mut().map(|own| (own, None)), None, out);
+                    choir(voices.iter_mut().map(|own| (own, None, None)), None, out);
                 });
             }
         }

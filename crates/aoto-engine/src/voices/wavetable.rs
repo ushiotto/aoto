@@ -9,9 +9,10 @@ use aoto_pcm::Table;
 
 use super::amp::{Amp, Loudness, BATCH};
 use super::envelope::{Contour, Envelope};
-use super::moving::Waving;
+use super::moving::{Own, Waving};
 use super::sampler::frames;
 use super::source::Fade;
+use super::sway::Sweep;
 use super::tables::Shared;
 use crate::synth::osc::MAX_PHASE_INCREMENT;
 use crate::synth::wavetable::Steps;
@@ -120,17 +121,23 @@ impl Wave {
         self.amp.is_done()
     }
 
-    /// `out` に足す。`moves` があれば、そのフレームごとの値を聞く。足したフレーム数 (鳴り終わるか、`fade` が消えきるまで) を返す。
+    /// `out` に足す。`moves` があれば、そのフレームごとの値を、`sweep` で揺らして聞く。足したフレーム数 (鳴り終わるか、`fade` が消えきるまで) を返す。
     pub(super) fn render(
         &mut self,
         fade: Option<&mut Fade>,
-        moves: Option<Waving<'_>>,
+        (moves, mut sweep): (Option<Waving<'_>>, Option<Sweep<'_>>),
         out: &mut [f64],
     ) -> usize {
         let mut amp = self.amp;
         let written = amp.render(fade, out, |range| {
             let count = range.len();
-            self.waves(moves.map(|own| own.part(range)), count)
+            let moves = moves.map(|own| own.part(range));
+            let mut own = Own::default();
+            if let Some((moves, sweep)) = moves.zip(sweep.as_mut()) {
+                let swell = sweep.next(count);
+                return self.waves(Some(moves.swung(&swell, &mut own)), count);
+            }
+            self.waves(moves, count)
         });
         self.amp = amp;
         written
@@ -226,7 +233,7 @@ mod tests {
 
     fn play(voice: &mut Wave, frames: usize) -> Vec<f64> {
         let mut out = vec![0.0; frames];
-        voice.render(None, None, &mut out);
+        voice.render(None, (None, None), &mut out);
         out
     }
 
@@ -308,7 +315,7 @@ mod tests {
             warp: &warp,
         };
         let mut heard = vec![0.0; 1_000];
-        voice.render(None, Some(moves), &mut heard);
+        voice.render(None, (Some(moves), None), &mut heard);
         heard.extend(play(&mut voice, 1_000));
         let told = play(&mut Wave::at(&to, increment, 1.0, 0), 2_000);
         assert_eq!(heard, told);

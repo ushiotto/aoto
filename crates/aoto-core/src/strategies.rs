@@ -16,13 +16,13 @@ use crate::{
     AssetId, AssetRef, AssetSource, Automation, Beats, ChainPart, ChainPlace, ClipId, ClipParam,
     ClipRef, Command, CommandError, Device, DeviceId, DeviceKind, DeviceRef, EmptySlots,
     EnvelopeTarget, EnvelopeTargetRef, FollowDeed, FollowUnit, Host, HostRef, Identity, Instrument,
-    LaunchMode, LaunchQuantize, LfoId, LfoRate, LfoShape, Macro, MacroId, MacroRef, MacroTarget,
-    MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef, MixParam, Monitor,
-    NewNote, NoteId, NoteRef, NoteTransform, NotesRef, Pad, PadId, ParamHome, ParamId, ParamValue,
-    PlacementRef, PlacementsRef, QuantizeGrid, Rack, RackChain, RackChainId, RackChainRef, RackId,
-    RackRef, Range, Ref, ResumeScope, SceneDeed, SceneFollowUnit, SceneId, SceneRef, Session,
-    SongPosition, TrackId, TrackRef, WarpScale, LEGACY_CHAIN, MAX_MACROS_PER_RACK,
-    MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
+    LaunchMode, LaunchQuantize, LfoId, LfoRate, LfoShape, LfoStart, Macro, MacroId, MacroRef,
+    MacroTarget, MapControl, MapSource, MapTarget, MapTargetRef, MappingId, MappingRef, MixParam,
+    Monitor, NewNote, NoteId, NoteRef, NoteTransform, NotesRef, Pad, PadId, ParamHome, ParamId,
+    ParamValue, PlacementRef, PlacementsRef, QuantizeGrid, Rack, RackChain, RackChainId,
+    RackChainRef, RackId, RackRef, Range, Ref, ResumeScope, SceneDeed, SceneFollowUnit, SceneId,
+    SceneRef, Session, SongPosition, TrackId, TrackRef, WarpScale, LEGACY_CHAIN,
+    MAX_MACROS_PER_RACK, MAX_MACRO_NAME_BYTES, MAX_MACRO_TARGETS,
 };
 
 /// enum の値すべてから選ぶ。値を足しても、ここは書き換えなくてよい。
@@ -646,6 +646,8 @@ pub fn lfos() -> impl Strategy<Value = Command> {
             .prop_map(|(track, lfo, shape)| Command::LfoSetShape { track, lfo, shape }).boxed(),
         2 => (on(), lfo(), rate())
             .prop_map(|(track, lfo, rate)| Command::LfoSetRate { track, lfo, rate }).boxed(),
+        2 => (on(), lfo(), any_value::<LfoStart>())
+            .prop_map(|(track, lfo, start)| Command::LfoSetStart { track, lfo, start }).boxed(),
         2 => (on(), lfo(), share(0.0))
             .prop_map(|(track, lfo, phase)| Command::LfoSetPhase { track, lfo, phase }).boxed(),
         1 => (on(), lfo(), any::<u32>())
@@ -1191,6 +1193,7 @@ pub const fn needs_lfos(command: &Command) -> bool {
             | Command::LfoRemove { .. }
             | Command::LfoSetShape { .. }
             | Command::LfoSetRate { .. }
+            | Command::LfoSetStart { .. }
             | Command::LfoSetPhase { .. }
             | Command::LfoSetSeed { .. }
             | Command::LfoSetDepth { .. }

@@ -6,6 +6,7 @@
 use aoto_core::{BeatPosition, Beats, Bpm, SampleFrame, SampleRate, Tempo, TICKS_PER_BEAT};
 
 use crate::plan::RenderPlan;
+use crate::stream::signed;
 use crate::timeline::Timeline;
 use crate::transport::Lead;
 use crate::voices::{Onset, Paced};
@@ -43,8 +44,17 @@ impl<'a> Course<'a> {
             .tempo
             .and_then(|tempo| tempo.frames_between(since, self.clock.plain(), frame));
         let age = changing.unwrap_or_else(|| self.clock.frames_since_tick(since, frame));
+        let now = signed(self.clock.beats_at(frame).ticks());
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "鳴っている音の長さの tick 数は 2^53 よりずっと小さい"
+        )]
+        let gone = self
+            .tempo
+            .map(|_| now.saturating_sub(since).max(0) as f64 / TICKS_PER_BEAT as f64);
         Onset {
             age: Some(age),
+            gone,
             paced: self.paced(since),
         }
     }

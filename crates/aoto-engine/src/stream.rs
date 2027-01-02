@@ -574,20 +574,13 @@ impl Entrant {
 
     /// 加工せずに、そのまま鳴らす。
     fn sound(&self, out: &mut Outlet<'_>) {
-        let Onset { age, paced } = self.onset;
         match self.origin {
             Origin::Clip { index, on, .. } => {
                 let (source, tuning) = (out.source, out.tuning);
                 // 半端が要るのはオーディオクリップだけで、ここへは来ない: 音源のないトラックには、ノートのデバイスを置けない
                 // (`aoto_core::ChainError::NoPlaceForNotes`)。
-                out.pool.resume(
-                    index,
-                    &self.planned,
-                    on,
-                    source,
-                    tuning,
-                    (age.unwrap_or(0), 0.0, paced),
-                );
+                out.pool
+                    .resume(index, &self.planned, on, source, tuning, (self.onset, 0.0));
             }
             Origin::Key { index, tag } => {
                 let strike = Strike {
@@ -1114,10 +1107,7 @@ impl Flow {
             }
             if begun {
                 events += 1;
-                let onset = Onset {
-                    age: None,
-                    paced: course.paced(own.head),
-                };
+                let onset = Onset::at(course.paced(own.head));
                 let step = (at.now, at.frame, onset);
                 pass_on(
                     own,

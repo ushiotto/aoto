@@ -22,11 +22,15 @@
 //! かけてつなぐ。どこでも、つまみの端から端までを、その値の傾斜の時間 (多くは 5 ms) より速くは動かない。
 
 use aoto_core::{
-    Automated, Beats, Lfo, LfoRate, LfoShape, SampleFrame, SampleRate, TICKS_PER_BEAT,
+    Automated, Beats, Lfo, LfoRate, LfoShape, LfoStart, SampleFrame, SampleRate, TICKS_PER_BEAT,
 };
 
 use crate::envelope::{Ring, Scale};
 use crate::timeline::Timeline;
+
+mod rounded;
+
+pub(crate) use rounded::Since;
 
 /// 曲の時計の 1 点。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -162,7 +166,7 @@ struct Place {
 }
 
 impl Wave {
-    fn new(lfo: &Lfo, rate: SampleRate) -> Self {
+    pub(crate) fn new(lfo: &Lfo, rate: SampleRate) -> Self {
         Self {
             shape: lfo.shape,
             seed: lfo.seed,
@@ -352,10 +356,12 @@ pub(crate) struct TrackMods {
 }
 
 impl TrackMods {
-    /// トラックかマスターの LFO `lfos` の。確保する (制御側で呼ぶ)。
+    /// トラックかマスターの LFO `lfos` のうち、トラックの時計で回るもの。ノートの頭から始まるものは、発音が自分で読む ([`crate::voices`] の
+    /// `sway.rs`)。確保する (制御側で呼ぶ)。
     pub(crate) fn of(lfos: &[Lfo], rate: SampleRate) -> Self {
         let mut knobs: Vec<Knob> = Vec::new();
-        for (index, lfo) in lfos.iter().enumerate() {
+        let own = lfos.iter().enumerate();
+        for (index, lfo) in own.filter(|(_, own)| own.start == LfoStart::Track) {
             let wave = Wave::new(lfo, rate);
             for own in &lfo.targets {
                 let pull = (wave, f64::from(own.depth));

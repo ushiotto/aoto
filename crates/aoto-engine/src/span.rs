@@ -27,7 +27,7 @@ use crate::stream::{self, signed, Entrant, Fingers, Flow, Hand, Moment, Origin, 
 use crate::strip::{self, Mix, Paces, Strip};
 use crate::timeline::Timeline;
 use crate::transport::Lead;
-use crate::voices::{self, Bus, Moves, Moving, Onset, Paced, Pool, Trails, Tuning};
+use crate::voices::{self, Bus, Heard, Moving, Onset, Paced, Pool, Trails, Tuning};
 use crate::{mix, Engine, Slots, Work, CHUNK_FRAMES};
 
 /// 入力の音の門を開け閉めする長さ (1 秒の、これ分の 1)。
@@ -613,7 +613,10 @@ impl Voices<'_> {
         let (Some(dry), Some(broad)) = (desk.dry.get_mut(..len), desk.broad.get_mut(..len)) else {
             return None;
         };
-        let moves = moving.write(&track.dials, drive, desk.trails, len);
+        let tide = track.dials.tide(desk.tuning.pace());
+        let swaying = pool.sways_with(tide) || played.sways_with(tide);
+        let drive = (drive, swaying);
+        let heard = (moving.write(&track.dials, drive, desk.trails, len), tide);
         dry.fill(0.0);
         broad.fill([0.0; 2]);
         desk.sides.begin(len);
@@ -626,7 +629,7 @@ impl Voices<'_> {
             },
             dry,
             broad,
-            moves,
+            heard,
             sides: &mut *desk.sides,
             larder: desk.larder,
             sampled: false,
@@ -660,7 +663,7 @@ impl Voices<'_> {
         let written = stage.writes_keys();
         if !written {
             // 弾いた音は、クリップの音のあとに足す (足す順は、ブロックの切り方によらない)。
-            let mut bus = Bus::new(dry, broad, (&mut *desk.sides, 0), moves);
+            let mut bus = Bus::new(dry, broad, (&mut *desk.sides, 0), heard);
             lived = lived.max(played.render(&mut bus));
             sampled |= bus.sampled;
         }
@@ -802,8 +805,7 @@ struct Stage<'a> {
     dry: &'a mut [f64],
     /// 同じ長さの、ステレオの音源の音 (0 で埋めてある)。`sampled` は、そこに足したか。
     broad: &'a mut [Frame],
-    /// 音源の、動いている値。
-    moves: Option<Moves<'a>>,
+    heard: Heard<'a>,
     sides: &'a mut Sides,
     /// 少しずつ読む音の、借りている塊。
     larder: Option<&'a Larder>,
@@ -878,10 +880,10 @@ impl<'a> Stage<'a> {
             return;
         }
         let range = self.done..to;
-        let moves = self.moves.map(|own| own.part(range.clone()));
+        let heard = voices::part_of(self.heard, range.clone());
         let parts = (self.dry.get_mut(range.clone()), self.broad.get_mut(range));
         if let (Some(mono), Some(stereo)) = parts {
-            let mut bus = Bus::new(mono, stereo, (&mut *self.sides, self.done), moves);
+            let mut bus = Bus::new(mono, stereo, (&mut *self.sides, self.done), heard);
             bus.larder = self.larder;
             bus.fade = self.clock.map(|(clock, _)| Fading {
                 clock,
@@ -991,7 +993,7 @@ impl Sink for Stage<'_> {
             planned: *planned,
             bend: 1.0,
             on: stream::NEXT,
-            onset: Onset { age: None, paced },
+            onset: Onset::at(paced),
         };
         self.flow.wait(self.notes, own, &mut self.outlet);
     }

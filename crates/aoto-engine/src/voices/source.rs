@@ -16,6 +16,7 @@ use super::map::Lender;
 use super::moving::Moves;
 use super::reel::Reel;
 use super::sampler::{PadStrike, Patch, Sampler};
+use super::sway::{Heard, Sweep, Tide};
 use super::wavetable::{self, Wave};
 use crate::chain::{exit_of, Frame, Sides};
 use crate::larder::Larder;
@@ -95,6 +96,8 @@ impl Paced {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Onset {
     pub(crate) age: Option<u64>,
+    /// そのあいだに進んだ拍。いまのテンポがずっと続いていた (か、次に書くフレームで発音する) なら `None`。
+    pub(crate) gone: Option<f64>,
     pub(crate) paced: Paced,
 }
 
@@ -102,8 +105,14 @@ impl Onset {
     /// 次に書くフレームで、いまのテンポで。
     pub(crate) const NOW: Self = Self {
         age: None,
+        gone: None,
         paced: Paced::NOW,
     };
+
+    /// 次に書くフレームで、`paced` のテンポのところから。
+    pub(crate) const fn at(paced: Paced) -> Self {
+        Self { paced, ..Self::NOW }
+    }
 }
 
 #[expect(
@@ -608,6 +617,8 @@ pub(crate) struct Bus<'a> {
     sides: (&'a mut Sides, usize),
     /// トラックの音源の値が動いていれば、そのフレームごとの値 (`mono` と同じ長さ)。
     pub(super) moves: Option<Moves<'a>>,
+    /// ノートの頭から始まる LFO。動く値のない音源では `None`。
+    pub(crate) tide: Option<Tide<'a>>,
     /// 鳴らしている曲の配置のフェード。
     pub(crate) fade: Option<Fading<'a>>,
     /// 少しずつ読む音の、借りている塊。
@@ -619,7 +630,7 @@ impl<'a> Bus<'a> {
         mono: &'a mut [f64],
         stereo: &'a mut [Frame],
         sides: (&'a mut Sides, usize),
-        moves: Option<Moves<'a>>,
+        (moves, tide): Heard<'a>,
     ) -> Self {
         Self {
             mono,
@@ -627,6 +638,7 @@ impl<'a> Bus<'a> {
             sampled: false,
             sides,
             moves,
+            tide,
             fade: None,
             larder: None,
         }
@@ -1037,16 +1049,15 @@ impl Voice {
         }
     }
 
-    /// `out` の長さだけのフレームを足す。足したフレーム数 (鳴り終わるまで) を返す。
-    pub(super) fn render(&mut self, out: &mut Bus<'_>) -> usize {
+    /// `out` の長さだけのフレームを足す。`sweep` は、この発音だけの揺れ。足したフレーム数 (鳴り終わるまで) を返す。
+    pub(super) fn render(&mut self, out: &mut Bus<'_>, sweep: Option<Sweep<'_>>) -> usize {
+        let waving = out.moves.and_then(Moves::wavetable);
         match self {
             Self::Saw(saw) => add(saw, out.mono),
             Self::Kick(kick) => add(kick, out.mono),
             Self::Hat(hat) => add(hat, out.mono),
-            Self::Fm(fm) => fm.render(None, out.moves.and_then(Moves::fm), out.mono),
-            Self::Wavetable(wave) => {
-                wave.render(None, out.moves.and_then(Moves::wavetable), out.mono)
-            }
+            Self::Fm(fm) => fm.render(None, (out.moves.and_then(Moves::fm), sweep), out.mono),
+            Self::Wavetable(wave) => wave.render(None, (waving, sweep), out.mono),
             // 並べて鳴らす ([`Pool::render`])。
             Self::Analog(_) => 0,
             Self::Sampler(sampler) => {
@@ -1061,15 +1072,18 @@ impl Voice {
     }
 
     /// [`render`](Self::render) と同じだが、`fade` で消しながら足す。
-    pub(super) fn render_fading(&mut self, fade: &mut Fade, out: &mut Bus<'_>) -> usize {
+    pub(super) fn render_fading(
+        &mut self,
+        (fade, sweep): (&mut Fade, Option<Sweep<'_>>),
+        out: &mut Bus<'_>,
+    ) -> usize {
+        let waving = out.moves.and_then(Moves::wavetable);
         match self {
             Self::Saw(saw) => add_fading(saw, fade, out.mono),
             Self::Kick(kick) => add_fading(kick, fade, out.mono),
             Self::Hat(hat) => add_fading(hat, fade, out.mono),
-            Self::Fm(fm) => fm.render(Some(fade), out.moves.and_then(Moves::fm), out.mono),
-            Self::Wavetable(wave) => {
-                wave.render(Some(fade), out.moves.and_then(Moves::wavetable), out.mono)
-            }
+            Self::Fm(fm) => fm.render(Some(fade), (out.moves.and_then(Moves::fm), sweep), out.mono),
+            Self::Wavetable(wave) => wave.render(Some(fade), (waving, sweep), out.mono),
             Self::Analog(_) => 0,
             Self::Sampler(sampler) => {
                 let out = out.of(sampler);

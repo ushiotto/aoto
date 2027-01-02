@@ -377,6 +377,8 @@ impl Slots {
             };
             let entered = pool.reconcile(clip, position, tuning, paced) || again;
             moving.settle(&track.dials, pool.is_idle() && played.is_idle());
+            pool.unsettle();
+            played.unsettle();
             if flow.is_stepped() && live.is_some() {
                 let clip = clip.filter(|_| same).map(|clip| (clip, position));
                 flow.reconcile(&track.notes, clip, frame);
@@ -413,8 +415,8 @@ impl Slots {
                             let source = outlet.source;
                             let age = onset.age.unwrap_or(0);
                             let counted = age as f64 * tuning.pace();
-                            let age = (age, remainder(since, song, counted), onset.paced);
-                            outlet.pool.resume(index, note, on, source, tuning, age);
+                            let onset = (onset, remainder(since, song, counted));
+                            outlet.pool.resume(index, note, on, source, tuning, onset);
                             return;
                         }
                         let own = Entrant {
