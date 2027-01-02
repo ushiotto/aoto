@@ -78,8 +78,10 @@ pub struct WarpJoin {
     pub shortest: f64,
     /// 打音の頭から離す長さ (秒)。
     pub away: f64,
-    /// 音の速さとテンポの違い (割合) が、これより小さければ、伸び縮みさせない。
+    /// 音の速さとテンポの違い (割合) が、どこでもこれより小さければ、伸び縮みさせない。
     pub same: f64,
+    /// 隣りあうマーカーのあいだを、もとの速さで読んだときのずれが、これに満たなければ、そこは伸び縮みさせない (出力のフレーム)。
+    pub miss: f64,
     /// 補間の表ごとの、読んでよいいちばん速い速さと、片側に読むフレーム数 (遅いものから)。
     pub reaches: Vec<(f64, usize)>,
 }
@@ -92,6 +94,7 @@ impl WarpJoin {
             shortest: ONSET_SECONDS,
             away: AWAY_SECONDS,
             same: SAME,
+            miss: super::section::MISS,
             reaches: Kernels::shared().reaches().collect(),
         }
     }
@@ -367,12 +370,14 @@ pub(super) struct Stretcher {
 
 impl Stretcher {
     /// 鳴り始めてから `age` フレームめのところから鳴らす。`edge` でなければ、選んだフェードのほかに、ひとりでには立ち上げない。
+    /// `replays` でなければ、手前のつなぎをたどらず、写しの言うところから始める。
     pub(super) fn at(
         patch: &Patch,
         map: &Map,
         kernels: &'static Kernels,
         (rate, pace): (SampleRate, f64),
         (age, spare, edge): (u64, f64, bool),
+        replays: bool,
     ) -> Option<Self> {
         let age = i64::try_from(age).unwrap_or(i64::MAX);
         let beat = |at: u64| map.beat_at(patch.frame_of(at.cast_signed()));
@@ -427,12 +432,17 @@ impl Stretcher {
         };
         voice.grain.reach = voice.reach(voice.behind, 0);
         voice.look_ahead();
-        voice.arrive(age);
+        voice.arrive(age, replays);
         Some(voice)
     }
 
+    #[cfg(test)]
+    pub(super) const fn searched(&self) -> i64 {
+        self.searched
+    }
+
     /// フレーム `age` の状態にする: その前の、いちばん近い頭か折り返しから、音を書かずにたどる。
-    fn arrive(&mut self, age: i64) {
+    fn arrive(&mut self, age: i64, replays: bool) {
         if age >= self.end {
             self.clock.now = age;
             return;
@@ -469,7 +479,13 @@ impl Stretcher {
             self.clock.now = origin;
             self.land(anchor);
         }
-        if (age - origin) / self.lengths.grain <= REPLAYED {
+        // 頭のすぐ後ろまでは、似た場所を探さずに着くので、いつもたどる: 頭は、ちょうどそのフレームで鳴る。
+        let near = if replays {
+            (REPLAYED + 1) * self.lengths.grain - 1
+        } else {
+            self.lengths.onset
+        };
+        if age - origin <= near {
             let mut left = age - origin;
             while left > 0 && self.searched <= REPLAYED {
                 let run = self.settle().min(left);
@@ -1240,7 +1256,8 @@ mod tests {
             let (patch, map) = (patch.expect("patch"), map.expect("map"));
             // 120 BPM: 1.5 倍に伸びる。
             let start = (rate, 1.0 / 24_000.0);
-            let voice = Stretcher::at(&patch, &map, Kernels::shared(), start, (0, 0.0, true));
+            let from = (0, 0.0, true);
+            let voice = Stretcher::at(&patch, &map, Kernels::shared(), start, from, true);
             let mut voice = voice.expect("voice");
             let mut out = vec![[0.0; 2]; 48_000];
             // 打音 (6,000 フレームめ → 9,000) の直前では、頭へ移っていく切れ端も読む。仕事の量に数える。

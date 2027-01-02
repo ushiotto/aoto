@@ -40,6 +40,21 @@ impl Map {
         self.0.warp.beat_at(frame)
     }
 
+    /// `beat` を含む、隣りあうマーカーのあいだ (拍)。最初のマーカーより前と、最後のマーカーより後は、いちばん近い区間の続き。
+    pub(super) fn section(&self, beat: f64) -> (f64, f64) {
+        let markers = &*self.0.warp.markers;
+        let last = markers.len().saturating_sub(1);
+        let next = markers.partition_point(|marker| marker.beat <= beat);
+        let next = next.clamp(1, last.max(1));
+        let beat_of = |index: usize| markers.get(index).map(|marker| marker.beat);
+        let from = beat_of(next - 1).filter(|_| next > 1);
+        let to = beat_of(next).filter(|_| next < last);
+        (
+            from.unwrap_or(f64::NEG_INFINITY),
+            to.unwrap_or(f64::INFINITY),
+        )
+    }
+
     /// 1 フレームに `pace` 拍進む曲で、音がどこでも `speed` の速さで進むか (伸び縮みさせなくてよい)。
     pub(super) fn runs_at(&self, speed: f64, pace: f64) -> bool {
         let slope = self.0.slope;

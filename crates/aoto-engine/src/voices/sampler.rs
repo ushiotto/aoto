@@ -844,6 +844,11 @@ impl Sampler {
             .release(left.clamp(1, self.patch.release.max(1)));
     }
 
+    /// いま読んでいる位置 (鳴らす区間の頭から)。
+    pub(super) const fn place(&self) -> u64 {
+        self.head.at
+    }
+
     /// 鳴り始めてからのフレーム数 (速さは、変わっていないとして)。
     pub(super) const fn age(&self) -> u64 {
         self.head.gone / self.head.step

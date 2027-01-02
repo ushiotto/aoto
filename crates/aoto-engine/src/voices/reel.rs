@@ -28,6 +28,7 @@ use super::kernel::Kernels;
 use super::map::{Lender, Map};
 use super::regions::{Join, Regions};
 use super::sampler::{Patch, Sampler, LONG_LOOP_SECONDS};
+use super::section::Spot;
 use super::shade::Shade;
 use super::source::Tuning;
 use super::stretch::Stretcher;
@@ -88,6 +89,8 @@ struct Setting {
     rate: SampleRate,
     /// 1 フレームに進む拍。
     pace: f64,
+    /// 伸び縮みさせる音を途中から鳴らすとき、手前のつなぎをたどるか。
+    replays: bool,
 }
 
 impl Setting {
@@ -96,6 +99,7 @@ impl Setting {
             kernels: tuning.kernels(),
             rate: tuning.rate(),
             pace: tuning.pace(),
+            replays: true,
         }
     }
 }
@@ -115,10 +119,12 @@ enum Deck {
 }
 
 impl Deck {
-    /// `patch` を伸び縮みさせるなら、その写し。テンポが音とぴったり同じなら、させない: ワープを切ったときと、同じ音になる。
-    fn map(patch: &Patch, pace: f64) -> Option<&Map> {
+    /// `patch` を鳴らし始めてから `since` 拍のところの区間。ワープがないか、テンポが音とどこでもぴったり同じなら `None`: 区間を
+    /// 見るまでもなく、ワープを切ったときと、同じ音になる。
+    fn spot(patch: &Patch, pace: f64, since: f64) -> Option<Spot<'_>> {
         let map = patch.map.as_ref();
-        map.filter(|map| !map.runs_at(patch.pace(), pace))
+        let map = map.filter(|map| !map.runs_at(patch.pace(), pace))?;
+        Some(Spot::of(patch, map, pace, since))
     }
 
     /// オーディオクリップを、テンポ `bpm` の曲の頭から鳴らすもの。写しは `lender` が貸す。
@@ -127,16 +133,17 @@ impl Deck {
         sample: &Sample,
         rate: SampleRate,
         (bpm, lender): (f64, &mut Lender),
-    ) -> Option<(Self, Setting)> {
+    ) -> Option<(Self, Patch, Setting)> {
         let sound = Sound::Whole(sample.clone());
         let patch = Patch::of_clip(audio, &sound, rate, |warp| Some(lender.lend(warp)))?;
         let setting = Setting {
             kernels: Kernels::shared(),
             rate,
             pace: bpm / 60.0 / f64::from(rate.hz()),
+            replays: true,
         };
         let deck = Self::at(&patch, &setting, (0, 0.0), false)?;
-        Some((deck, setting))
+        Some((deck, patch, setting))
     }
 
     /// 頭から `age` フレームめのところから。
@@ -146,16 +153,61 @@ impl Deck {
             kernels,
             rate,
             pace,
+            ..
         } = *setting;
-        if let Some(map) = Self::map(patch, pace) {
-            let clock = (rate, pace);
-            return Stretcher::at(patch, map, kernels, clock, (age, spare, edge)).map(Self::Warped);
+        let since = frames(age) * pace + spare;
+        if let Some(spot) = Self::spot(patch, pace, since) {
+            if spot.stretches() {
+                return Self::stretched(patch, setting, (age, spare, edge));
+            }
+            return Self::plainly(patch, setting, (spot.start(), since), edge);
         }
         let voice = Sampler::reel(patch, kernels, age, edge)?;
         Some(match patch.sound() {
             Sound::Whole(_) => Self::Plain(voice, spare),
             Sound::Pieces(_) => Self::Streamed(voice, Gate::new(rate)),
         })
+    }
+
+    /// もとの速さで、鳴り始めてから `age` フレームめのところから。曲では、クリップの頭から `since` 拍。
+    fn plainly(
+        patch: &Patch,
+        setting: &Setting,
+        (age, since): (u64, f64),
+        edge: bool,
+    ) -> Option<Self> {
+        let voice = Sampler::reel(patch, setting.kernels, age, edge)?;
+        Some(Self::Plain(voice, since - frames(age) * setting.pace))
+    }
+
+    fn stretched(patch: &Patch, setting: &Setting, from: (u64, f64, bool)) -> Option<Self> {
+        let clock = (setting.rate, setting.pace);
+        let map = patch.map.as_ref()?;
+        let replays = setting.replays;
+        Stretcher::at(patch, map, setting.kernels, clock, from, replays).map(Self::Warped)
+    }
+
+    /// いまの読み方のまま、テンポ `pace` で、`since` 拍のところから続けられるなら、時計だけを合わせる。続けられなければ `false`。
+    ///
+    /// `is_new` は、テンポが届いたところか。マーカーを越えただけなら、伸び縮みさせている音には触らない: 時計を合わせ直すだけでも、
+    /// つなぎの選び方が変わって、音が変わる。
+    fn goes_on(&mut self, patch: &Patch, (pace, is_new): (f64, bool), since: f64) -> bool {
+        let Some(spot) = Self::spot(patch, pace, since) else {
+            return false;
+        };
+        match self {
+            Self::Warped(voice) if spot.stretches() => {
+                if is_new {
+                    voice.retempo(pace);
+                }
+                true
+            }
+            Self::Plain(voice, spare) if !spot.stretches() && spot.keeps(voice.place()) => {
+                *spare = since - frames(voice.age()) * pace;
+                true
+            }
+            Self::Warped(_) | Self::Plain(..) | Self::Streamed(..) => false,
+        }
     }
 
     /// 同じ音を、`patch` の鳴らし方で続ける。もとの速さの音は、ファイルの同じところから。伸び縮みさせる音は、曲と合っている
@@ -177,6 +229,60 @@ impl Deck {
                     .map(|voice| Self::Plain(voice, 0.0))
             }
         }
+    }
+
+    /// 前の音と同じ打音を、どちらか一方だけが鳴らすように、始めるところを 2 フレームまでずらしたもの。曲では、いま `since` 拍。
+    ///
+    /// `hits` は、前の音とこの音の、次の打音までのフレーム数。どちらの音もマーカーから 1 フレーム近くまで離れうるので、2 つが大きく違えば、
+    /// 同じ打音の、手前と後ろにいる。前の音がもう鳴らしたなら、後ろから。まだなら、手前から。
+    fn agreeing(
+        self,
+        (before, own): (i64, i64),
+        patch: &Patch,
+        setting: &Setting,
+        since: f64,
+    ) -> Self {
+        let is_due = before <= 1;
+        if before.abs_diff(own) <= 3 || (!is_due && own > 1) {
+            return self;
+        }
+        let way = if is_due { -1.0 } else { 1.0 };
+        let moved = |steps: u32| {
+            let far = way * 0.5 * f64::from(steps);
+            match &self {
+                // 刻みの上だけ。
+                Self::Plain(..) if steps % 2 == 1 => None,
+                Self::Plain(voice, _) => {
+                    let whole = i64::from(steps / 2);
+                    let whole = if is_due { -whole } else { whole };
+                    let age = voice.age().checked_add_signed(whole)?;
+                    Self::plainly(patch, setting, (age, since), false)
+                }
+                _ => {
+                    let from = (since + far * setting.pace).max(0.0);
+                    let whole = age(from, setting.pace);
+                    let spare = from - frames(whole) * setting.pace;
+                    Self::stretched(patch, setting, (whole, spare, false))
+                }
+            }
+        };
+        let found = (1..=4_u32).find_map(|steps| {
+            let mut deck = moved(steps)?;
+            let hit = deck.until_hit();
+            let fits = match (is_due, deck.is_warped()) {
+                (true, true) => hit == 0,
+                (true, false) => hit <= 1,
+                (false, _) => hit > 1,
+            };
+            if !fits {
+                return None;
+            }
+            if deck.is_warped() {
+                deck.move_clock(-way * 0.5 * f64::from(steps) * setting.pace);
+            }
+            Some(deck)
+        });
+        found.unwrap_or(self)
     }
 
     /// いま読んでいるところはそのままで、時計だけを `beats` 拍進める。
@@ -337,6 +443,8 @@ pub(super) struct Reel {
     /// これから鳴らす音のための値と、いま鳴っている音の、1 フレームに進む拍。
     setting: Option<Setting>,
     pace: f64,
+    /// 次に区間を見るまでのフレーム数 ([`super::section`])。混ぜている途中なら、0 のまま、混ぜ終わるのを待つ。
+    section: Option<u64>,
     /// 曲の配置のフェード。
     shade: Shade,
 }
@@ -402,14 +510,7 @@ impl Reel {
                     spare,
                 })
             }
-            None if same && Deck::map(patch, setting.pace).is_some() => {
-                if let Some(Deck::Warped(voice)) = &mut self.now {
-                    voice.retempo(setting.pace);
-                    self.pace = setting.pace;
-                    return;
-                }
-                Some(self.recut_now(patch, since))
-            }
+            None if same && self.goes_on(Some(setting.pace), since) => return,
             // 待っているあいだも、曲は、そのときのテンポで進んでいる。
             Some(Want::Recut { since, waited, .. }) => Some(Want::Recut {
                 patch: patch.clone(),
@@ -436,6 +537,40 @@ impl Reel {
             }
         }
         self.recut(&patch, since, tuning);
+    }
+
+    /// いまの音を、読み方を替えずに続けられるなら、続ける ([`Deck::goes_on`])。`new` は、届いたテンポ (1 フレームに進む拍)。
+    fn goes_on(&mut self, new: Option<f64>, since: f64) -> bool {
+        let pace = new.unwrap_or(self.pace);
+        let (Some(deck), Some(patch)) = (&mut self.now, &self.played) else {
+            return false;
+        };
+        let since = deck.elapsed(self.pace).unwrap_or(since);
+        let goes_on = deck.goes_on(patch, (pace, new.is_some()), since);
+        if goes_on {
+            self.pace = pace;
+            self.watch();
+        }
+        goes_on
+    }
+
+    /// 次に区間を見るところを決める。
+    fn watch(&mut self) {
+        let now = self.now.as_ref().zip(self.played.as_ref());
+        self.section = now.and_then(|(deck, patch)| {
+            let since = deck.elapsed(self.pace)?;
+            Deck::spot(patch, self.pace, since)?.until_next()
+        });
+    }
+
+    /// マーカーを越えた。次の区間が、いまの読み方のままでよければ、続ける。そうでなければ、移る。
+    fn pass_marker(&mut self) {
+        let over = self.section == Some(0) && self.want.is_none() && !self.released;
+        if over && !self.goes_on(None, 0.0) {
+            self.section = None;
+            let patch = self.played.clone().filter(|_| self.now.is_some());
+            self.want = patch.map(|patch| self.recut_now(&patch, 0.0));
+        }
     }
 
     /// いまの音の続きを、`patch` で。自分の時計があれば、クリップの頭からの拍は、それで。
@@ -531,6 +666,7 @@ impl Reel {
             }
         }
         self.pace = setting.pace;
+        self.watch();
     }
 
     /// `before` の続きを、`patch` の鳴らし方で。打音は、どちらか一方だけが鳴らす。
@@ -545,13 +681,26 @@ impl Reel {
         setting: &Setting,
         since: f64,
     ) -> Option<Deck> {
+        // もとの速さの区間は、マーカーから 1 フレーム近くまで離れうる。
+        let is_loose =
+            |deck: &Deck, pace| !deck.is_warped() && Deck::spot(patch, pace, since).is_some();
+        // もとの速さの区間には、つなぎがない: たどらずに、マーカーの言うところから始める。たどる手間は 1 つで数十 µs あり、区間の境は、
+        // 全トラックが同じブロックで何度も越えうる。
+        let setting = &Setting {
+            replays: !is_loose(before, self.pace),
+            ..*setting
+        };
         let now = before.recut(patch, setting, since)?;
         let same = self.played.as_ref().is_some_and(|it| it.map == patch.map);
         if patch.map.is_none() || !same {
             return Some(now);
         }
         let near = age(self.pace, setting.pace).cast_signed() + 1;
-        match (before.until_hit(), now.until_hit()) {
+        let hits = (before.until_hit(), now.until_hit());
+        if is_loose(before, self.pace) || is_loose(&now, setting.pace) {
+            return Some(now.agreeing(hits, patch, setting, since));
+        }
+        match hits {
             (2.., 0) => {
                 let past = 0.51 * setting.pace;
                 let mut voice = before.recut(patch, setting, since + past)?;
@@ -571,7 +720,8 @@ impl Reel {
             let age = age(since, setting.pace);
             let spare = since - frames(age) * setting.pace;
             let clock = (setting.rate, setting.pace);
-            Stretcher::at(patch, map, setting.kernels, clock, (age, spare, false))
+            let from = (age, spare, false);
+            Stretcher::at(patch, map, setting.kernels, clock, from, setting.replays)
         };
         let back = since - 0.5 * self.pace;
         let due = u64::try_from(from(back)?.until_hit()).ok()?;
@@ -604,6 +754,7 @@ impl Reel {
         while !out.is_empty() {
             let fade = fade.map(|fade| fade.later(at));
             if self.mix.is_none() {
+                self.pass_marker();
                 self.turn(fade.as_ref());
             }
             if self.released && !self.stopped {
@@ -613,7 +764,9 @@ impl Reel {
                 }
             }
             let run = self.mix.map_or(usize::MAX, |mix| mix.left() as usize);
-            let run = run.min(out.len());
+            let marker = self.section.filter(|left| *left > 0);
+            let marker = marker.and_then(|left| usize::try_from(left).ok());
+            let run = run.min(marker.unwrap_or(usize::MAX)).min(out.len());
             let (part, rest) = std::mem::take(&mut out)
                 .split_at_mut_checked(run)
                 .unwrap_or_default();
@@ -622,6 +775,7 @@ impl Reel {
                 lived = at + sounded;
             }
             let waited = part.len() as u64;
+            self.section = self.section.map(|left| left.saturating_sub(waited));
             match &mut self.want {
                 Some(Want::Start { age, .. }) => *age = age.saturating_add(waited),
                 Some(Want::Recut { waited: so_far, .. }) => *so_far += waited,
@@ -723,7 +877,12 @@ pub fn clip_slopes(
     bpm: f64,
 ) -> Option<[f64; 2]> {
     let mut lender = Lender::default();
-    let (deck, setting) = Deck::of_clip(audio, sample, rate, (bpm, &mut lender))?;
+    let (deck, patch, setting) = Deck::of_clip(audio, sample, rate, (bpm, &mut lender))?;
+    // 区間ごとに読み方が替わる音の長さは、どこも、鳴る時間で決まる。
+    let deck = match Deck::spot(&patch, setting.pace, 0.0) {
+        Some(_) => Deck::stretched(&patch, &setting, (0, 0.0, false))?,
+        None => deck,
+    };
     match deck {
         Deck::Plain(voice, _) | Deck::Streamed(voice, _) => Some(voice.slopes()),
         Deck::Warped(voice) => {
@@ -754,8 +913,15 @@ pub struct Lapped {
 #[must_use]
 pub fn clip_lap(audio: &AudioClip, sample: &Sample, rate: SampleRate, bpm: f64) -> Option<Lapped> {
     let mut lender = Lender::default();
-    let (deck, setting) = Deck::of_clip(audio, sample, rate, (bpm, &mut lender))?;
-    let Deck::Warped(voice) = deck else {
+    let (_, patch, setting) = Deck::of_clip(audio, sample, rate, (bpm, &mut lender))?;
+    // 折り返しを鳴らすのは、ループの終わりを含む区間の読み方。
+    let map = patch.map.as_ref()?;
+    let beat_at = |place: u64| map.beat_at(patch.frame_of(place.cast_signed()));
+    let turn = beat_at(patch.cycle?.end) - beat_at(patch.skip) - setting.pace;
+    if !Deck::spot(&patch, setting.pace, turn)?.stretches() {
+        return None;
+    }
+    let Deck::Warped(voice) = Deck::stretched(&patch, &setting, (0, 0.0, false))? else {
         return None;
     };
     let join = voice.lap_join()?;
@@ -800,3 +966,6 @@ impl Patch {
         Some(patch)
     }
 }
+
+#[cfg(test)]
+mod tests;
