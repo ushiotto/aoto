@@ -1,6 +1,6 @@
 import { act, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { createMovingFeed, Moving, useMoved } from "./useMoving";
+import { createMovingFeed, Moving, useMoved } from "../hooks/useMoving";
 
 const PAN = { type: "track_mix", param: "pan" } as const;
 
@@ -8,7 +8,7 @@ it("線が動かしている部品だけが、値の変わったときにだけ�
   const feed = createMovingFeed();
   const drawn = { 1: 0, 2: 0 };
   function Part({ track }: { track: 1 | 2 }) {
-    const value = useMoved({ ...PAN, track });
+    const value = useMoved({ ...PAN, track: { id: track } });
     drawn[track] += 1;
     return <output>{String(value)}</output>;
   }
@@ -18,7 +18,10 @@ it("線が動かしている部品だけが、値の変わったときにだけ�
       <Part track={2} />
     </Moving>,
   );
-  const put = (change: Parameters<typeof feed.put>[0]) => act(() => feed.put(change));
+  const put = (change: Parameters<typeof feed.put>[0]) =>
+    act(() => {
+      feed.put(change);
+    });
   put({ document: "a", list: 1, targets: [{ track: 1, target: PAN }], values: [0.5] });
   expect(screen.getAllByRole("status").map((own) => own.textContent)).toEqual(["0.5", "null"]);
   put({ document: "a", list: 1, values: [0.5] });

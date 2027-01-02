@@ -7,7 +7,6 @@ import { OutputRate } from "../hooks/useLoopHits";
 import { beatens, drives } from "../logic/driven";
 import { turnedBy } from "../logic/macroMarks";
 import { swingsOf } from "../logic/swing";
-import type { PadLanding } from "../logic/foundPads";
 import type { AudioStatus, View } from "../types";
 
 interface Props {
@@ -15,7 +14,7 @@ interface Props {
   /** 音声の状態。まだ読めていなければ null。 */
   audio: AudioStatus | null;
   /** 運んでいる音の下の、パッドのマス。 */
-  landing: PadLanding | null;
+  landing: ComponentProps<typeof PadUnder>["value"];
   /** その下の、音源の中身。 */
   sourced: ComponentProps<typeof SourceUnder>["value"];
   children: ReactNode;

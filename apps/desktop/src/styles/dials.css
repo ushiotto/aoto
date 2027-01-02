@@ -73,7 +73,19 @@
   background: var(--accent);
 }
 
-/* LFO の揺れ。帯は届くところ、印はいまの値。塗り (しまってある値) は下、こちらは上の縁に引く (文字に重ねない)。 */
+/* 線が動かしているつまみの、しまってある値。塗りと同じ縁に置く。 */
+.stored-mark {
+  position: absolute;
+  bottom: 0;
+  box-sizing: border-box;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  background: var(--panel);
+  border: var(--bw) solid var(--ink);
+}
+
+/* LFO の揺れ。帯は届くところ、印はいまの値。塗りは下、こちらは上の縁に引く (文字に重ねない)。 */
 .swing-band {
   position: absolute;
   top: 0;

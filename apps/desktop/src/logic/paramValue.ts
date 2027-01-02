@@ -164,6 +164,9 @@ export function parseParam(param: Gauged, typed: string): number | null {
 /** つまみの塗りの長さ (CSS の百分率)。 */
 export const fillOf = (param: Gauged, value: number): string => `${Math.round(positionOf(param, value) * 1000) / 10}%`;
 
+/** つまみの上に置く、幅 6 px の印の、まん中の位置。端でも、枠の中に収まる。 */
+export const markOn = (param: Gauged, value: number): string => `clamp(3px, ${fillOf(param, value)}, calc(100% - 3px))`;
+
 /** 読み上げに使う、つまみの範囲。オフのあるパラメータは、オフの値も範囲に入れる。 */
 export function spokenRange(param: Gauged): { min: number; max: number } {
   const { min, max, off } = range(param);
