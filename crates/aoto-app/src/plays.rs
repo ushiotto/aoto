@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use aoto_core::{Bpm, LaunchQuantize};
+use aoto_core::{Beats, Bpm, LaunchQuantize};
 use aoto_file::sounds::{hear, Listener};
 use aoto_file::{Heard, Progress};
 use aoto_ipc::{Refusal, SoundSeen};
@@ -20,20 +20,33 @@ use crate::answering::Answering;
 use crate::jobs::{AssetsOf, Disk};
 use crate::{refusal, Error};
 
+/// 音を合わせる曲の、鳴り始めるはずのところ。
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Beside {
+    /// そこでの曲のテンポ。
+    pub tempo: Bpm,
+    /// 曲が動いているなら、起動が待つ境界。待たないなら `None`。
+    pub beat: Option<LaunchQuantize>,
+    /// 鳴り始めるはずの拍。読み終わるまでに過ぎれば、もっと先になる。
+    pub place: Beats,
+    /// そこでの 1 小節の長さ。拍より前の音 (弱起) は、これより長くは鳴らさない。
+    pub bar: Beats,
+}
+
 /// 鳴らすと頼まれた音 1 つの、読む部分。
 #[must_use = "run するまで、何も読まれない"]
 pub struct Play {
     files: Disk,
+    /// 進み具合を数えない、もとのディスク。もう 1 度作るとき ([`Play::again`]) のもの。
+    disk: Disk,
     progress: Arc<Progress>,
     path: PathBuf,
     /// プロジェクトの音なら、どのフォルダの、どのファイルか。探すのは、読むスレッド: 答えないドライブで、アプリを止めない。
     stored: Option<(AssetsOf, String)>,
     seen: Option<SoundSeen>,
     only: Option<Range<u64>>,
-    /// 頼まれたときの、再生位置での曲のテンポ。曲に合わせて鳴らせないもの (クリップの音の一部) なら `None`。
-    song: Option<Bpm>,
-    /// 頼まれたとき、曲が動いていたなら、起動が待つ境界。待たないなら `None`。
-    beat: Option<LaunchQuantize>,
+    /// 合わせる曲。曲に合わせて鳴らせないもの (クリップの音の一部) なら `None`。
+    song: Option<Beside>,
 }
 
 /// 切る前のスライスを聞けない理由。何も鳴らしていない。
@@ -53,13 +66,13 @@ impl Play {
                 files: Arc::clone(files),
                 progress: Arc::clone(&progress),
             }),
+            disk: Arc::clone(files),
             progress,
             path: path.to_owned(),
             stored: None,
             seen: seen.cloned(),
             only: None,
             song: None,
-            beat: None,
         }
     }
 
@@ -73,23 +86,22 @@ impl Play {
         }
     }
 
-    /// 曲のテンポ `song` に合わせて鳴らせるもの ([`Play::run_in_time`])。曲が動いていれば、起動と同じ境界 `beat` を待てる。
+    /// 曲の `song` に合わせて鳴らせるもの ([`Play::run_in_time`])。曲が動いていれば、起動と同じ境界を待てる。
     /// 合わせるかは、設定しだい。
-    pub(crate) fn beside(mut self, song: Bpm, beat: Option<LaunchQuantize>) -> Self {
-        self.song = Some(song);
-        self.beat = beat.filter(|own| *own != LaunchQuantize::None);
+    pub(crate) fn beside(mut self, song: Beside) -> Self {
+        let beat = song.beat.filter(|own| *own != LaunchQuantize::None);
+        self.song = Some(Beside { beat, ..song });
         self
     }
 
-    /// 曲に合わせるなら、どの境界から鳴らすか。すぐ鳴らすなら `None`。
-    #[must_use]
-    pub const fn beat(&self) -> Option<LaunchQuantize> {
-        self.beat
+    /// 同じ音を、曲のほかのところ `song` に合わせて、はじめから読み直すもの。
+    pub fn again(&self, song: Beside) -> Self {
+        Self::new(&self.disk, &self.path, self.seen.as_ref()).beside(song)
     }
 
-    /// 曲に合わせるなら、どのテンポか。
+    /// 曲に合わせるなら、曲のどこに。
     #[must_use]
-    pub const fn song(&self) -> Option<Bpm> {
+    pub const fn song(&self) -> Option<Beside> {
         self.song
     }
 

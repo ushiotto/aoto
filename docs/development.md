@@ -415,7 +415,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | CLI のヘルプが言うサチュレーターの遅れは、エンジンの遅れと同じ | `aoto-cli` の `the_help_tells_the_latency_of_the_saturator` | 3 |
 | 0 dB を超える音を勝手に止めない | 同 `gain_can_push_past_0db_and_nothing_limits_it` ほか | 3 |
 | 試し聞きは、鳴らしていなければ出力を 1 ビットも変えず、鳴らせば足すだけ。古い番号の音は 1 フレームも鳴らず、確保も解放もせず、ブロックの切り方によらない。許し (`over`) のない音は、鳴らす・止める・大きさ・読むのがどの順でも、同時でも、0 dBFS を超えて出ない | `aoto-engine/tests/preview.rs`、`aoto-harness/tests/preview_threads.rs`、`apps/desktop/src-tauri/src/preview_tests.rs` | 3 |
-| 曲の次の境界は、同じ格子を待つ起動と同じフレームに、1 度だけ来る (でたらめなテンポ・拍子・ループ・頭出し・ブロック)。待っても、曲の音・演奏の印・弾いた鍵の印・録音の境は、1 つも変わらない | `aoto-engine/tests/boundary.rs` | 3 |
+| 曲の次の境界は、同じ格子を待つ起動と同じフレームに、1 度だけ来る (でたらめなテンポ・拍子・ループ・頭出し・ブロック)。決まったフレーム数だけ前に知らせるときも、ちょうどその分だけ前。待っても、曲の音・演奏の印・弾いた鍵の印・録音の境は、1 つも変わらない | `aoto-engine/tests/boundary.rs` | 3 |
 | 試し聞きで聞こえるのは、最後に頼んだ、止めていない音だけ。`over` と頼まないかぎり、0 dBFS を超えて出ない。文書は変わらず、答えないディスクに誰も待たされない | `apps/desktop/src-tauri/src/previews_tests.rs`、`aoto-harness/tests/hung_read.rs` | 3 |
 | WAV の往復精度、不正入力と書き込み時のメモリ確保 | `aoto-audiofile/tests/wav.rs` | 3 |
 | 音の書き出しは、どこで失敗しても・どのバイトでディスクがいっぱいになっても、前のファイルを変えず、何も残さない | `aoto-file/tests/durable/export.rs` | 3 |

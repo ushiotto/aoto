@@ -2,13 +2,13 @@
 
 use crate::app::{asset_state, Reply};
 use crate::later::{Drawing, Drawn, Listening, Picture};
-use crate::plays::{HearError, Play};
+use crate::plays::{Beside, HearError, Play};
 use crate::samples::Loaded;
 use crate::tempos::{About, Hand, LongListening};
 use crate::{App, AudioAsk, Error};
 use aoto_core::{
     asset_file_name, BandSwitch, Beats, Bpm, ClipContent, ClipRef, CommandError, FrameSpan,
-    Instrument, Need, PadRef, SceneRef, Track, TrackRef,
+    Instrument, LaunchQuantize, Need, PadRef, SceneRef, Track, TrackRef,
 };
 use aoto_ipc::{
     AssetDepth, AudioRefusal, OutlinePart, SampleForm, SampleStatus, SamplesChange, View,
@@ -271,10 +271,19 @@ impl App {
         }
         let position = Beats::from_f64(self.playhead().playhead.beats).unwrap_or(Beats::ZERO);
         let session = self.document.session();
-        let song = session.project().song_tempo().at(position);
+        let project = session.project();
         let is_playing = session.runtime().transport().playing();
-        let beat = is_playing.then_some(session.project().launch.quantize);
-        let play = Play::new(&self.files, path, seen).beside(song, beat);
+        let beat = is_playing.then_some(project.launch.quantize);
+        // 速さは、いまではなく、鳴り始めるところのテンポに合わせる。
+        let meter = project.meter();
+        let grid = beat.unwrap_or(LaunchQuantize::None).grid();
+        let place = meter.at_or_after(grid, position);
+        let play = Play::new(&self.files, path, seen).beside(Beside {
+            tempo: project.song_tempo().at(place),
+            beat,
+            place,
+            bar: meter.at(place).bar(),
+        });
         Ok(self.sound.play(play, over, &self.document)?)
     }
 
