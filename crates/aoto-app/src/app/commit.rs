@@ -53,12 +53,12 @@ impl App {
             }),
             None => self.settle(commit, what, left),
         };
-        let sounds = sounds.map(|sounds| match &done {
-            Ok(_) => Settled::kept(sounds, self.keeping.as_ref(), &self.files),
-            Err(_) => {
-                named.note(self.document.session().project());
-                Settled::dropped(sounds, &named, &self.going)
+        let sounds = sounds.map(|sounds| {
+            if done.is_ok() {
+                return Settled::kept(sounds, self.keeping.as_ref(), &self.files);
             }
+            named.note(self.document.session().project());
+            Settled::dropped(sounds, &named, &self.going)
         });
         let sounds = sounds.map(Box::new).map(Leaving::Sounds);
         self.leaving.extend(sounds);
@@ -76,7 +76,6 @@ impl App {
     }
 
     /// 準備したもの `prepared` を、いまの文書に入れる。断るなら、文書は何も変わらない。`left` は、写せなかった音。
-    #[expect(clippy::too_many_lines, reason = "仕事の種類ごとに分けるまで (#392)")]
     fn settle(
         &mut self,
         commit: Commit,

@@ -134,7 +134,7 @@ fn a_sound_named_meanwhile_is_never_taken_from_under_its_reference() {
                 setting.0,
                 states(&view)
             );
-            assert!(drafts(&put.scene.workspace).is_empty());
+            assert_eq!(drafts(&put.scene.workspace), [] as [PathBuf; 0]);
         }
     }
     assert_eq!(placing, BTreeSet::from(PLACING));
@@ -186,7 +186,7 @@ fn a_sound_being_put_away_cannot_be_named_until_it_is_gone() {
             "{}",
             setting.0
         );
-        assert!(drafts(&put.scene.workspace).is_empty());
+        assert_eq!(drafts(&put.scene.workspace), [] as [PathBuf; 0]);
         // 済んだので、指せる (ファイルは、もうない)。
         run(app, &dispatch(commands[0].clone()));
     }

@@ -33,7 +33,8 @@ use aoto_ipc::{
     PresetSeen, PresetState, SoundDepth, SoundUse,
 };
 
-use crate::jobs::{AssetsOf, Disk, Stopped};
+use crate::jobs::{AssetsOf, Disk, Prepared, Stopped};
+use crate::placing::Made;
 use crate::preset_racks::{seat, turn, Base, Seat};
 use crate::Error;
 
@@ -166,26 +167,25 @@ pub(crate) struct PresetReady {
 pub(crate) fn fetch(
     home: &LibraryHome,
     name: &str,
-    folder: &AssetsOf,
+    folder: AssetsOf,
     task: Task<'_, Disk>,
-) -> Result<(PresetReady, Option<Ready<Disk>>), Error> {
+) -> Result<Made<Ready<Disk>>, Error> {
     let library = home.library()?;
     let preset = library.read(name)?;
     let wanted = preset.sounds();
-    let (sounds, ready) = if wanted.is_empty() {
+    let (sources, sounds) = if wanted.is_empty() {
         (Vec::new(), None)
     } else {
-        let folder = folder.find(&task.files)?;
-        let (sources, ready) = library.lend(task, &wanted, &folder)?;
-        (sources, Some(ready))
+        let found = folder.find(&task.files)?;
+        let (sources, ready) = library.lend(task, &wanted, &found)?;
+        (sources, Some((folder, ready)))
     };
-    let folder = shown(&library);
-    let preset = PresetReady {
+    let what = Prepared::Preset(Box::new(PresetReady {
         preset,
-        sounds,
-        folder,
-    };
-    Ok((preset, ready))
+        sounds: sources,
+        folder: shown(&library),
+    }));
+    Ok(Made { what, sounds })
 }
 
 fn shown(library: &Library) -> String {

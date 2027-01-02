@@ -12,7 +12,8 @@ use aoto_ipc::{SoundSeen, TableCutOrder, TableCutReport, TableCycle, TableWave};
 use aoto_pcm::table::WAVETABLE_SIZE;
 use aoto_pcm::{resident_bytes, CutError, Cutter, Cutting, CycleLength, Pcm};
 
-use crate::jobs::{AssetsOf, Disk, Stopped};
+use crate::jobs::{AssetsOf, Disk, Prepared, Stopped};
+use crate::placing::Made;
 use crate::recording::sound_name;
 use crate::samples::SAMPLE_BUDGET_BYTES;
 use crate::Error;
@@ -69,16 +70,14 @@ pub(crate) struct TableReady {
 }
 
 impl TableCutting {
-    pub(crate) fn run(
-        self,
-        task: Task<'_, Disk>,
-    ) -> Result<(TableReady, Option<(AssetsOf, Ready<Disk>)>), Error> {
+    pub(crate) fn run(self, task: Task<'_, Disk>) -> Result<Made<Ready<Disk>>, Error> {
         let Self { from, into, order } = self;
         let LooseSound { name, sound, seen } = from.read(&task.files, task.progress)?;
         let (cycles, mut report) = cut(&sound, name, &order, task.progress)?;
         report.seen = seen.map(|seen| SoundSeen(seen.as_str().to_owned()));
+        let done = |made, report| Prepared::TableCut(Box::new(TableReady { made, report }));
         let Some(into) = into else {
-            return Ok((TableReady { made: None, report }, None));
+            return Ok(done(None, report).into());
         };
         let folder = into.find(&task.files)?;
         let stem = std::path::Path::new(&report.name).file_stem();
@@ -98,8 +97,10 @@ impl TableCutting {
                 Ok::<_, Error>(())
             },
         )?;
-        let made = Some(source);
-        Ok((TableReady { made, report }, Some((into, ready))))
+        Ok(Made {
+            what: done(Some(source), report),
+            sounds: Some((into, ready)),
+        })
     }
 }
 

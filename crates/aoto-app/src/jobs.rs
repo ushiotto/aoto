@@ -472,11 +472,7 @@ impl Plan {
             }
             Self::Library { home, act } => Prepared::Library(Box::new(act.run(&home, task)?)),
             Self::Preset { home, name, folder } => {
-                let (preset, ready) = fetch(&home, &name, &folder, task)?;
-                return Ok(Made {
-                    what: Prepared::Preset(Box::new(preset)),
-                    sounds: ready.map(|ready| (folder, ready)),
-                });
+                return fetch(&home, &name, folder, task);
             }
             Self::Bounce {
                 folder,
@@ -486,13 +482,7 @@ impl Plan {
                 let (source, ready, heard) = performance.write((task, job), &found)?;
                 return Ok(with(Prepared::Bounce(source, heard), folder, ready));
             }
-            Self::TableCut(cutting) => {
-                let (cut, sounds) = cutting.run(task)?;
-                return Ok(Made {
-                    what: Prepared::TableCut(Box::new(cut)),
-                    sounds,
-                });
-            }
+            Self::TableCut(cutting) => return cutting.run(task),
             Self::Midi { path, want, meter } => want.read(&path, meter, task.progress)?,
             Self::MidiExport(writing) => {
                 Prepared::MidiWritten(Box::new(writing.run(task.files, task.progress)?))
