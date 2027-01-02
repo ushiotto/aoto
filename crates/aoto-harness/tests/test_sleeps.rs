@@ -72,7 +72,7 @@ fn measure(root: &Path, dir: &Path, found: &mut BTreeMap<String, usize>) {
         let shown = name.to_string_lossy().into_owned();
         if path.is_dir() {
             measure(root, &name, found);
-        } else if shown.contains("tests") && shown.ends_with(".rs") {
+        } else if shown.contains("tests") && name.extension().is_some_and(|own| own == "rs") {
             let text = std::fs::read_to_string(&path).expect("a source file");
             found.insert(shown, sleeps(&text));
         }
