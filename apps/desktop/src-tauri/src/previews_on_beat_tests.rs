@@ -416,3 +416,59 @@ fn a_sound_is_made_for_the_tempo_where_it_starts() {
     assert_eq!(rig.sound_now().state, waiting_at(3, 1));
     assert_eq!(song(&rig), 80.0);
 }
+
+/// もとの速さで鳴る音は、テンポが変わっても作り直さない。そのまま、次の拍を待つ。
+#[test]
+fn a_sound_at_its_own_speed_is_not_made_again() {
+    let rig = rolling();
+    first(&rig, BLOCK);
+    rig.play_and_read(&two_sounds(&rig).1);
+    first(&rig, BLOCK);
+    assert_eq!(rig.sound_now().state, waiting_at(1, 2));
+    rig.run(&dispatch(Command::TempoSet { bpm: 90.0 }));
+    assert!(rig.errand().is_none());
+    assert_eq!(rig.sound_now().state, waiting_at(1, 2));
+}
+
+/// 0 dBFS を超えても鳴らすと頼んだことは、作り直しても残る。
+#[test]
+fn a_sound_made_again_is_still_allowed_to_be_loud() {
+    let rig = rolling();
+    first(&rig, BLOCK);
+    rig.run(&play_over(&rig.sound(
+        "Loud 120bpm.wav",
+        RATE,
+        &[(4_800, 8.0)],
+    )));
+    rig.read();
+    first(&rig, BLOCK);
+    rig.run(&dispatch(Command::TempoSet { bpm: 90.0 }));
+    rig.read();
+    assert!(first(&rig, BAR * 2).is_some());
+    let state = rig.sound_now().state;
+    assert!(state != PreviewState::TooLoud, "{state:?}");
+}
+
+/// 読むのがいつも境界に遅れ、小節ごとにテンポが違っても、作り直しは終わり、音は鳴る。
+#[test]
+fn making_a_sound_again_comes_to_an_end() {
+    let rig = rolling();
+    for bar in 1..30_u32 {
+        let at = SongPosition::Beats(f64::from(bar * 4));
+        let bpm = 100.0 + f64::from(bar);
+        rig.run(&dispatch(Command::TempoChangeSet { at, bpm }));
+    }
+    rig.play(&two_sounds(&rig).0);
+    let mut made = 0;
+    let mut heard = false;
+    for _ in 0..16 {
+        // どのテンポでも、1 小節より長い。
+        heard |= first(&rig, BAR * 5 / 4).is_some();
+        if let Some(errand) = rig.errand() {
+            preview_through(&rig.state.audio, errand);
+            made += 1;
+        }
+    }
+    assert_eq!(made, 1 + usize::from(MOST_REMADE));
+    assert!(heard);
+}

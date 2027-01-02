@@ -358,3 +358,38 @@ fn a_first_beat_that_cannot_be_trusted_is_not_used() {
     let named = shelf.sound("Loop 150bpm.wav", upbeat());
     assert_eq!(lead(&named, beside(100.0)).0, 0, "待たないなら、推定しない");
 }
+
+/// ファイルのレートが出力と違っても、はじめの拍は、出力のフレームで言う。曲と同じテンポの音 (値のまま渡す) でも。
+#[test]
+fn the_first_beat_is_told_in_frames_of_the_output() {
+    let shelf = Shelfful::new("upbeat-rate");
+    let path = shelf.0.join("Loop 150bpm.wav");
+    let drums = aoto_cases::drums(44_100, 17_640, 9, 3);
+    let data: Vec<u8> = drums.iter().flat_map(|own| own.to_le_bytes()).collect();
+    let shape = Shape {
+        rate: 44_100,
+        is_float: true,
+        ..Shape::MONO
+    };
+    std::fs::write(&path, aoto_cases::wav(shape, &data)).expect("write");
+    for song in [150.0, 100.0] {
+        let beat = f64::from(RATE) * 60.0 / song;
+        let (told, _) = lead(&path, waiting(song));
+        assert!((told as f64 - beat).abs() < 150.0, "{song}: {told}");
+    }
+}
+
+/// テンポがゆれる音の拍は、場所があっても使わない。
+#[test]
+fn the_first_beat_of_an_unsteady_sound_is_not_used() {
+    let found = |steady| TempoEstimate::Known {
+        bpm: bpm(150.0),
+        half: bpm(75.0),
+        double: bpm(300.0),
+        first_frame: Some(19_200),
+        steady,
+    };
+    let bar = beside(150.0).bar;
+    assert_eq!(first_beat(&found(true), bpm(150.0), RATE, bar), Some(1.0));
+    assert_eq!(first_beat(&found(false), bpm(150.0), RATE, bar), None);
+}
