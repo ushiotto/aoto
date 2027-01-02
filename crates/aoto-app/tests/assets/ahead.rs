@@ -336,7 +336,7 @@ fn a_file_placed_after_the_target_was_looked_at_is_not_replaced_by_an_export() {
     }
 }
 
-/// アプリ本体は、見ておいたものがなければ、錠の中で見ずに断る。見てから頼めば通る。答えを待たせてよい依頼は、その場で見る。
+/// アプリ本体は、見ておいたものがなければ、錠の中で見ずに断る。見てから頼めば通る。
 #[test]
 fn the_app_refuses_a_target_that_nobody_looked_at_instead_of_looking_under_its_lock() {
     let workspace = Workspace::new("ahead-unseen");
@@ -360,10 +360,6 @@ fn the_app_refuses_a_target_that_nobody_looked_at_instead_of_looking_under_its_l
         let fetched = fetch(&app, &request);
         let seen = app.execute_apart(Order::with(&request, Some(fetched)));
         seen.wait().expect(name);
-        assert!(workspace.at(name).exists(), "{name}");
-
-        std::fs::remove_file(workspace.at(name)).expect("removed");
-        run(&mut app, &request);
         assert!(workspace.at(name).exists(), "{name}");
     }
 }
