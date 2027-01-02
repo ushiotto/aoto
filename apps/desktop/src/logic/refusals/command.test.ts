@@ -79,6 +79,14 @@ describe("the values in a text", () => {
   });
 });
 
+test("an LFO from the head of each note says what it cannot do", () => {
+  const target = { type: "track_mix", param: "pan" } as const;
+  expect(say({ name: "lfo", of: { name: "not_of_notes", of: { target } } })).toMatch(
+    /は、ノートの頭から始まる LFO では動かせません。/u,
+  );
+  expect(say({ name: "lfo", of: { name: "no_notes" } })).toMatch(/^マスターにはノートがないので/u);
+});
+
 test("a step of a batch says which one, and why", () => {
   expect(say({ name: "in_batch", of: { position: 3, source: { name: "chain", of: { name: "full" } } } })).toMatch(
     /^まとめて実行した 3 番目: デバイスは、.*消してください。何も変えていません$/u,

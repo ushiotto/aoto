@@ -388,35 +388,44 @@ fn an_edit_makes_no_step_in_the_sound() {
 }
 
 /// 横取りされて消えていく発音も、揺れたまま続く: 鳴っている音は、横取りのないときの音から、消えたぶんを引いて、新しい音を足したもの。
+/// LFO を替えた直後の、つないでいる途中で横取りされても。
 #[test]
 fn a_stolen_note_goes_on_from_where_it_was() {
-    let lfo = Own {
+    let lfo = |depth| Own {
         shape: LfoShape::Sine,
         rate: LfoRate::Hz(11.0),
         phase: 0.0,
         start: LfoStart::Note,
-        depths: vec![(ParamId::FmIndex, 0.8)],
+        depths: vec![(ParamId::FmIndex, depth)],
     };
     let full: Vec<Key> = (0..VOICES_PER_TRACK)
         .map(|own| (40 + own as u8, own / 8, 64))
         .collect();
     let new = (90, 9, 64);
     let more = [&full[..], &[new]].concat();
-    for lfos in [&[][..], std::slice::from_ref(&lfo)] {
+    let (still, deep, shallow) = (vec![], vec![lfo(0.8)], vec![lfo(0.2)]);
+    for (before, after) in [
+        (&still, &still),
+        (&deep, &deep),
+        (&deep, &shallow),
+        (&deep, &still),
+    ] {
         let at = 9 * SLOT;
-        let heard =
-            |keys: &[Key]| alone(&stage(Instrument::Fm, keys, lfos), at + 600)[at..].to_vec();
+        let heard = |keys: &[Key]| {
+            let mut engine = Engine::new(SR);
+            let first = stage(Instrument::Fm, keys, before);
+            listen(&mut engine, &first, at - 50, (&[512], false));
+            let second = stage(Instrument::Fm, keys, after);
+            listen(&mut engine, &second, 650, (&[512], false))[50..].to_vec()
+        };
         let (kept, stolen) = (heard(&full), heard(&more));
         // いちばん古い発音が譲る。
         let (victim, new) = (heard(&full[..1]), heard(&[new]));
         for frame in 0..600 {
             let gone = (frame as f32 / FADE).min(1.0);
             let want = kept[frame] - victim[frame] * gone + new[frame];
-            assert!(
-                (stolen[frame] - want).abs() < 1e-5,
-                "{frame}: {} {want}",
-                stolen[frame]
-            );
+            let apart = (stolen[frame] - want).abs();
+            assert!(apart < 1e-5, "{frame}: {} {want}", stolen[frame]);
         }
         assert!(victim.iter().any(|own| own.abs() > 0.05));
     }

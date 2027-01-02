@@ -81,6 +81,7 @@ export const STEPPED: Readonly<Record<(typeof MERGES)[number], "steps" | "once">
   lfo_set_rate: "once",
   lfo_set_seed: "once",
   lfo_set_shape: "once",
+  lfo_set_start: "once",
   loop_set: "once",
   loop_set_enabled: "once",
   macro_set: "steps",
