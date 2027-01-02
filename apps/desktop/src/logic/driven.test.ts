@@ -102,6 +102,10 @@ test("a knob says whose line moves it, and a macro whether the hand has all of i
   });
   expect(marks([RESONANCE], MACRO)).toMatchObject({ [MACRO_NAME]: "partly", [CUTOFF_NAME]: "by_macro" });
   expect(marks([RESONANCE, CUTOFF], MACRO)).toMatchObject({ [MACRO_NAME]: "by_hand" });
+  // どの先も自分の線のほうが勝っていても、マクロの位置は動いている。
+  expect(marks([], MACRO, CUTOFF, RESONANCE)).toMatchObject({ [MACRO_NAME]: "driven", [RESONANCE_NAME]: "driven" });
+  // 自分の線のある先が残っているので、マクロの線は、まだ手のものではない。
+  expect(marks([RESONANCE], MACRO, CUTOFF)).toMatchObject({ [MACRO_NAME]: "partly", [CUTOFF_NAME]: "driven" });
   // マクロの線が動かさない先を手で回しても、マクロの線は、そのまま。
   expect(marks([CUTOFF], MACRO, CUTOFF)).toMatchObject({ [MACRO_NAME]: "driven", [CUTOFF_NAME]: "by_hand" });
   expect([markOf("partly"), markOf("by_macro")].map(({ byHand }) => byHand)).toEqual([true, false]);

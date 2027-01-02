@@ -17,6 +17,10 @@ const placeOf = ({ device, param }: MacroTarget): KnobTarget => ({ type: "device
 const targetsOf = (racks: Racks = [], id: MacroId): readonly MacroTarget[] =>
   racks.flatMap((rack) => macrosOf(rack)).find((macro) => macro.id === id)?.targets ?? [];
 
+/** {@link targetsOf} を、線の先の形で。 */
+export const placesOf = (racks: Racks, id: MacroId): readonly KnobTarget[] =>
+  targetsOf(racks, id).map((one) => placeOf(one));
+
 /** 線 1 本が動かす先 1 つ。`line` は、`lines` のどれか。 */
 export interface Aim<L> {
   target: KnobTarget;
@@ -31,8 +35,7 @@ export function aimsOf<L extends { target: LaneTarget }>(racks: Racks, lines: re
   return lines.flatMap((line): Aim<L>[] => {
     const { target } = line;
     if (target.type !== "macro") return [{ target, line, macro: null }];
-    return targetsOf(racks, target.macro)
-      .map((one) => placeOf(one))
+    return placesOf(racks, target.macro)
       .filter((one) => !own.has(laneKey(one)))
       .map((one) => ({ target: one, line, macro: target.macro }));
   });

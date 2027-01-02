@@ -33,8 +33,9 @@
 //!   発音したばかり」になっていて、そこから先の発音は、いちばん古いものを順に入れ替えるだけ (`burst` 個で 1 周する)。
 //!   飛ばしたぶんは、1 フレームも鳴らずに入れ替わる発音。
 //!
-//! 短いノートの発音を飛ばすのは、あとから渡したものが残る受け取り手 ([`Sink::skips_short`]) だけ。ノートのデバイスのあるトラックは、
-//! 拍の新しいものを残すので、短いノートは 1 つずつ受け取る (仕事は、1 つにつき一定)。
+//! 短いノートの発音をこう飛ばすのは、あとから渡したものが残る受け取り手 ([`Sink::skips_short`]) だけ。ノートのデバイスのあるトラックは、
+//! 渡した順によらず、拍の新しいものを残す。短いノートは拍の順に渡していないので、はじめの `burst` 個のあとは、始まりの順の列を後ろから読み、
+//! 拍の新しい `burst` 個のうち、まだ渡していないものだけを渡して、残りは数だけを渡す ([`ClipPlan::newest_short_ons`])。
 //!
 //! 短いノート (フレームの境をまたぐもの) の残りの数は、木の節ごとの二分探索で数える ([`crate::plan`] の `stab`)。
 //!
@@ -52,6 +53,7 @@
 //! まとめて渡すときは、まとまり 1 つにつき `log2(n) + 2` を足し、飛ばした・まとめた数は「渡したイベントの数」に入らない:
 //! 同じフレームのイベントは、回ごと、長いノートと短いノートのそれぞれで、消音が `burst` 個、発音が `3 × burst` 個まで。
 //! 短いノートのまとまりは、木を引き直すぶん (`3 × (log2(n) + 3)`) と、節ごとの二分探索 2 回ぶん (`2 × (log2(n) + 2)²`) も足す。
+//! 拍の新しいほうから渡すまとまりでは、このフレームで始まる短いノートのうち、鳴らないもの (次の境をまたがない) を読み飛ばすぶんも。
 
 //!
 //! # テンポの変わる曲
@@ -75,13 +77,13 @@ pub trait Sink {
     /// 同時に鳴らせる発音の数。同じフレーム・同じ回の、長いノートか短いノートのイベントがこれを超えたら、残りをまとめて受け取る
     /// (モジュール先頭の「まとまり」)。まとめずに 1 つずつ受け取るなら、`usize::MAX`。
     fn burst(&self) -> usize;
-    /// 短いノートの発音も飛ばしてよいか。よいのは、同じフレームの発音のうち、**あとから渡した**ものが残る受け取り手だけ:
-    /// 短いノートは、拍の順には渡さない。
+    /// 同じフレームの発音のうち、**あとから渡した**ものが残るか。偽なら、残るのは拍の新しいもの (同じなら、添字の大きいもの) で、
+    /// 渡す順にはよらない。短いノートは拍の順には渡さないので、どれを飛ばしてよいかが、これで変わる。
     fn skips_short(&self) -> bool;
     /// ループの頭が `base` (クリップの頭からの tick) の回の、`offs` のノートが、すべて `frame` で消音する (その順に)。
     fn note_offs(&mut self, frame: SampleFrame, base: u64, offs: Offs);
-    /// `frame` の発音を `count` 個 ([`burst`](Self::burst) の倍数) 飛ばした。このあとに続く発音が、それらを
-    /// 鳴る前に入れ替える。
+    /// `frame` の発音を `count` 個飛ばした。あとから渡したものが残る受け取り手には、[`burst`](Self::burst) の倍数で、このあとに続く発音が、
+    /// それらを鳴る前に入れ替える。拍の新しいものが残る受け取り手には、短いノートなら、残らないものすべて。
     fn note_ons_skipped(&mut self, frame: SampleFrame, count: usize);
     /// 添字 `note` のノートのうち、`tick` で発音したものが、`frame` で消音する。
     fn note_off(&mut self, frame: SampleFrame, note: usize, tick: u64);
@@ -491,9 +493,8 @@ impl ClipPlan {
         // このフレームが、短いノートより長ければ、またぐものはどれも、このフレームで始まる。頭出しの最初のフレームなどでは、
         // 前から鳴っているものが混ざるので、数えずに 1 つずつ見る。
         let all_begin = base.saturating_add(point) >= at.saturating_add(self.longest_short);
-        let bundles = all_begin && sink.skips_short();
         let burst = sink.burst();
-        let mut given = 0;
+        let (mut given, mut last) = (0, None);
         let mut give = |span: Span| {
             // このフレームより前に発音したノートは、折り返した先で鳴っている途中のもの (短いので鳴らさない)。
             if base + span.start >= at {
@@ -501,18 +502,23 @@ impl ClipPlan {
             }
         };
         let rest = self.short.stab(&self.table, (point, 0), visited, |span| {
-            if bundles && given == burst {
+            if all_begin && given == burst {
                 return ControlFlow::Break(());
             }
             given += 1;
+            last = Some(span);
             give(span);
             ControlFlow::Continue(())
         });
         if rest.is_continue() {
             return;
         }
-        // 長いノート ([`Pass::ons_before`]) と同じに、残りの頭から burst の倍数だけ飛ばす。
         let rest = self.short.count(&self.table, point, visited) - burst;
+        if let Some(last) = last.filter(|_| !sink.skips_short()) {
+            self.newest_short_ons(base, (point, last), rest, frame, visited, sink);
+            return;
+        }
+        // 長いノート ([`Pass::ons_before`]) と同じに、残りの頭から burst の倍数だけ飛ばす。
         let skipped = (rest / burst).saturating_sub(1).saturating_mul(burst);
         if skipped > 0 {
             sink.note_ons_skipped(frame, skipped);
@@ -523,6 +529,37 @@ impl ClipPlan {
                 sink.note_on(frame, usize::from(span.note), base + span.start);
                 ControlFlow::Continue(())
             });
+    }
+
+    /// `point` (ループの頭からの tick) をまたぐ短いノートを、木の順で `last` まで渡した。まだ渡していない `rest` 個のうち、またぐものすべての中で
+    /// 始まりの新しい [`Sink::burst`] 個に入るものだけを、`frame` の発音として渡し、残りは数を渡す。
+    fn newest_short_ons(
+        &self,
+        base: u64,
+        (point, last): (u64, Span),
+        rest: usize,
+        frame: SampleFrame,
+        visited: &mut u64,
+        sink: &mut impl Sink,
+    ) {
+        let place = |span: &Span| (self.short.place((span.start, span.end), point), span.note);
+        let given = place(&last);
+        let ids = &self.short_by_start;
+        let begun = ids.partition_point(|id| {
+            let span = self.table.span(*id, visited);
+            span.is_some_and(|span| span.start < point)
+        });
+        let newest = ids.iter().take(begun).rev();
+        let newest = newest.filter_map(|id| self.table.span(*id, visited));
+        let newest = newest.filter(|span| span.end >= point).take(sink.burst());
+        let mut left = rest;
+        for span in newest.filter(|span| place(span) > given) {
+            sink.note_on(frame, usize::from(span.note), base + span.start);
+            left = left.saturating_sub(1);
+        }
+        if left > 0 {
+            sink.note_ons_skipped(frame, left);
+        }
     }
 }
 
