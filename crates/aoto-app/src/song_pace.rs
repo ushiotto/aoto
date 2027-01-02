@@ -2,7 +2,7 @@
 //!
 //! 途中でテンポの変わらない曲では、どの式も、曲のテンポ 1 つの割り算と掛け算。変わる曲では、変化をたどる。
 
-use aoto_core::{Beats, Bpm, Project, Tempo};
+use aoto_core::{Beats, Bpm, Project, Tempo, TempoChange};
 use aoto_engine::{frame_in, frames_to};
 
 /// 曲の進み方。
@@ -46,6 +46,11 @@ impl SongPace {
             .then_some(self.start)
     }
 
+    /// 曲の頭のテンポと、途中の変化。始まる順。
+    pub(crate) fn tempos(&self) -> (f64, &[TempoChange]) {
+        (self.start, self.tempo.after(Beats::ZERO))
+    }
+
     /// 曲の頭から鳴らした音で、`beat` を含むフレーム。
     pub(crate) fn frame(&self, beat: Beats, rate: u32) -> u64 {
         frame_in(&self.tempo, beat, rate)
@@ -82,7 +87,7 @@ impl SongPace {
 
 #[cfg(test)]
 mod tests {
-    use aoto_core::{TempoChange, TempoMap};
+    use aoto_core::TempoMap;
 
     use super::*;
 

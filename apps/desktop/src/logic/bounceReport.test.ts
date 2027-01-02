@@ -13,6 +13,7 @@ const REPORT: BounceReport = {
   frames: 96000,
   peak_db: -3.25,
   samples_over_0db: 0,
+  follows_tempo: true,
   follow_left: false,
 };
 const PLACED: Track = {
@@ -90,9 +91,11 @@ test("in a song whose tempo changes, the news says at which tempo the sound was 
   const now = { ...changing, project: { ...changing.project, tempos: [{ at: 4, bpm: 90 }] } };
   const clipAt = { ...REPORT, scene: 1, tempo: 137.504 };
   expect(firstNote(now, clipAt)).toBe("曲の頭のテンポ (137.5 BPM) の音");
-  expect(firstNote(now, REPORT)).toBe("途中でテンポが変わるので、あとでテンポを変えても、この音はついていかない");
-  // 変化が鳴らしたところより後ろの曲と、変わらない曲では、言うことがない。
+  const fixed = { ...REPORT, follows_tempo: false };
+  expect(firstNote(now, fixed)).toBe("途中でテンポが変わるので、あとでテンポを変えても、この音はついていかない");
+  // 変化についていく音と、変化が鳴らしたところより後ろの曲と、変わらない曲では、言うことがない。
   const undo = "Undo 1 回で戻る (音声ファイルは残る)";
+  expect(firstNote(now, REPORT)).toBe(undo);
   expect([firstNote(now, { ...REPORT, tempo: 137.5 }), firstNote(changing, clipAt)]).toEqual([undo, undo]);
 });
 

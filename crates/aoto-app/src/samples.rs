@@ -34,7 +34,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
-use aoto_core::{AssetId, AssetSource, Clip, Identity, Need, Project};
+use aoto_core::{AssetId, AssetSource, Clip, Identity, Need, Project, Track};
 use aoto_file::{AssetCheck, AssetFolder, Files, Progress, Unloaded};
 use aoto_ipc::{SampleForm, SampleState, SampleStatus};
 use aoto_pcm::table::WavetableError;
@@ -343,8 +343,11 @@ fn other_way(Wanted { source, key, .. }: &Wanted<'_>) -> Option<SoundKey> {
 }
 
 /// まるごと置かなければ鳴らせない音: サンプラー、パッド、表、伸び縮みさせるクリップが使うもの。
-fn whole_only(project: &Project) -> BTreeSet<SoundKey> {
-    let clips = project.tracks.iter().flat_map(|track| {
+pub(crate) fn whole_only<'a>(
+    project: &'a Project,
+    tracks: impl Iterator<Item = &'a Track> + Clone,
+) -> BTreeSet<SoundKey> {
+    let clips = tracks.clone().flat_map(|track| {
         let slots = track.clips.iter().flatten();
         slots.chain(track.song.iter().map(|own| &own.clip))
     });
@@ -352,7 +355,7 @@ fn whole_only(project: &Project) -> BTreeSet<SoundKey> {
         .filter_map(Clip::audio)
         .filter(|own| own.warped().is_some());
     let warped = warped.map(|own| Need::Sound(own.asset));
-    let played = project.tracks.iter().flat_map(aoto_core::Track::played);
+    let played = tracks.flat_map(Track::played);
     let needs = played.chain(warped);
     needs
         .filter_map(|need| Some(Wanted::of(project, need)?.key))
@@ -382,7 +385,7 @@ fn kept_for_slots(project: &Project, content: &Identity) -> usize {
 /// 間に合うように先に貸しておくので、それが [`KEPT_FOR_SLOTS`] 個に入らない音は、鳴らせない。
 fn share(project: &Project, budget: u64) -> Share<'_> {
     let mut wanted = needed(project);
-    let whole_only = whole_only(project);
+    let whole_only = whole_only(project, project.tracks.iter());
     let streams = |wanted: &Wanted<'_>| !whole_only.contains(&wanted.key);
     let all = wanted.iter().map(|own| own.key.bytes());
     if all.fold(0, u64::saturating_add) > budget {
