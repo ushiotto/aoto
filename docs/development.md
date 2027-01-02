@@ -49,7 +49,7 @@ CI (`.github/workflows/ci.yml`) は同じスクリプトをジョブごとに呼
 | `lint` | `frontend` のはじめの部分だけ: Prettier、oxlint、stylelint、`tsc`。テストは動かさないので、書いているあいだに使う |
 | `visual` | 画面のスクリーンショット・機能地図・デザインの決まり (`apps/desktop/visual`)。画像を基準と比べるのは Linux (CI) だけ |
 | `map` | `visual` のうち、機能地図だけ。画面の部品を足した・消した・名前や送るものを変えたら、push の前に (落ちたら `scripts/update-visual.sh`) |
-| `desktop` | アプリ本体 (`aoto-desktop`) の clippy とテスト (依頼の処理がドキュメントと音声スレッドに届くこと)。macOS のみ |
+| `desktop` | アプリ本体 (`aoto-desktop`) の clippy とテスト (依頼の処理がドキュメントと音声スレッドに届くこと)。音のフォルダのテストのうち、macOS のボリュームでしか起きないもの。macOS のみ |
 | `bench` | 性能の計測が動くこと (`scripts/bench.sh --smoke`)。時間は検査しない |
 
 ### テストを組に分けて動かす (CI)

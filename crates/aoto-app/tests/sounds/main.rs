@@ -5,6 +5,7 @@
 
 mod reads;
 mod searches;
+mod spellings;
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::channel;

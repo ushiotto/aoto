@@ -100,7 +100,8 @@ pub(crate) fn ids_of(folders: &[PathBuf]) -> Vec<Option<Id>> {
     folders.iter().map(|folder| id_of(folder)).collect()
 }
 
-fn id_of(folder: &Path) -> Option<Id> {
+/// `folder` が、いま、どのフォルダか。
+pub(crate) fn id_of(folder: &Path) -> Option<Id> {
     Dir::open_whole(folder).and_then(|folder| folder.id()).ok()
 }
 
