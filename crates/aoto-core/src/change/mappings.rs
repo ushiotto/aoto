@@ -7,6 +7,9 @@ use crate::command::CommandError;
 use crate::mapping::{check_mapping_count, Mapping};
 use crate::project::Project;
 
+#[cfg(doc)]
+use crate::change::Change;
+
 impl Mappings<'_> {
     /// [`Change::apply`]
     pub(super) fn apply(

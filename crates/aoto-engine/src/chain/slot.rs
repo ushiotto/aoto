@@ -13,6 +13,13 @@ use crate::envelope::{
 };
 use crate::route::SWITCH;
 
+#[cfg(doc)]
+use crate::chain::layers::Layer;
+#[cfg(doc)]
+use crate::chain::Chain;
+#[cfg(doc)]
+use aoto_core::DeviceKind;
+
 /// デバイスのどこで、値が効くか: そこまでの、デバイスの中での遅れ。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Acts {

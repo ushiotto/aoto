@@ -33,7 +33,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: scripts/check.sh ci fmt clippy types
+      - run: scripts/check.sh ci fmt clippy doc types
 
   # Rust のテスト。1 組めは確保を見張るテストと文書のテスト。残りは scripts/ci-tests.py が、
   # かかる時間がそろうように、テストのファイルごとに組へ配る (組は、自分のものだけをビルドする)。

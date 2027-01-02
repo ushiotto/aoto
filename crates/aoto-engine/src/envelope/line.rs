@@ -21,6 +21,9 @@ use super::bent::Bent;
 use super::Scale;
 use crate::course::ticks_at;
 
+#[cfg(doc)]
+use crate::envelope::bent;
+
 /// 区間の中での動き方。
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Shape {

@@ -28,6 +28,9 @@ use tauri::{Emitter, Manager};
 
 use super::{notify_window, report, AppState};
 
+#[cfg(doc)]
+use aoto_app::App;
+
 /// 進んでいる仕事が変わったことを、画面に知らせるイベントの名前 ([`aoto_ipc::JobChange`])。
 pub const JOB_CHANGED: &str = "job_changed";
 /// 録音が変わったことを画面に知らせるイベントの名前 ([`aoto_ipc::RecordingChange`])。

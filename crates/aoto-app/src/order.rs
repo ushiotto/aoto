@@ -10,6 +10,9 @@ use crate::searches::Searched;
 use crate::sounds::Scanned;
 use aoto_ipc::Request;
 
+#[cfg(doc)]
+use crate::{App, Loaded};
+
 /// [`App::execute`] に渡すもの: 依頼、準備の終わった仕事 ([`Finished`])、読み込んだ音 ([`Loaded`])、終わった録音 ([`Recorded`])。どれも、そのまま渡せる。
 pub struct Order<'r>(pub(crate) Asked<'r>);
 

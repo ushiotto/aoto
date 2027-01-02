@@ -125,6 +125,9 @@ pub(crate) use smoothed::Smoothed;
 pub use tail::{TailBound, INAUDIBLE};
 use unit::Unit;
 
+#[cfg(doc)]
+use crate::chain::tail::{TAIL_FADE, TAIL_LIMIT_SECONDS};
+
 /// 1 トラックのエフェクトの数の上限。制御側が断る数 ([`aoto_core::MAX_DEVICES_PER_TRACK`]) と同じ定数から決まる。
 pub(crate) const MAX_EFFECTS: usize = MAX_EFFECTS_PER_TRACK;
 

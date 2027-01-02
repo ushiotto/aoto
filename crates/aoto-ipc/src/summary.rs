@@ -4,7 +4,7 @@
 //! 表示 ([`crate::View`]) は依頼のたびに作るので、全部の中身を入れると、ノートの多い曲では、つまみを 1 つ動かすたびに何 MB も
 //! 書いて読むことになる。中身を同じ表示の中に入れるのは、いつも同じ revision のものだと言い切れるようにするため。
 //!
-//! CLI の答え ([`crate::ProjectView`]) とプロジェクトファイルは、いつも全部を持つ。
+//! CLI の答え ([`aoto_core::ProjectView`]) とプロジェクトファイルは、いつも全部を持つ。
 
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;

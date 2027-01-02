@@ -6,7 +6,10 @@ use aoto_core::{AssetRef, TrackRef};
 use aoto_ipc::{Expected, Request, SoundSeen, TableCutOrder, TableCycle, TableSource};
 use clap::Subcommand;
 
-/// 表を切る。別の型なのは、[`super::TakeAction`] と同じ理由。
+#[cfg(doc)]
+use crate::args::take::TakeAction;
+
+/// 表を切る。別の型なのは、[`TakeAction`] と同じ理由。
 #[derive(Debug, PartialEq, Subcommand)]
 pub(crate) enum TableAction {
     /// どんな音からでも波形を切り、ウェーブテーブルの表にして、トラックで鳴らす

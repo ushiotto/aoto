@@ -18,6 +18,9 @@ use super::effect::{no_history, no_key, no_sweep, Effect, Values};
 use super::{db_to_gain, finite, peak, Acts, Around, DevicePlan, Frame, Tanks};
 use crate::route::Line;
 
+#[cfg(doc)]
+use crate::chain::dynamics::Compressor;
+
 /// リミッターの音量の 1 (整数で足し引きする)。2 の 48 乗: 先読みのフレーム数だけ足しても、64 bit に収まる。
 const ONE: u64 = 1 << 48;
 

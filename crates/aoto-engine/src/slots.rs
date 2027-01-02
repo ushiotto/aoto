@@ -18,6 +18,9 @@ use crate::transport::Lead;
 use crate::voices::{self, Moving, Paced, Pool, Tuning};
 use crate::Work;
 
+#[cfg(doc)]
+use crate::{chain, live, monitor, row};
+
 /// 計画のトラックに、置き場がないときの印。
 const NO_SLOT: usize = usize::MAX;
 

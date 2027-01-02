@@ -790,7 +790,7 @@ commands! {
             #[cfg_attr(feature = "cli", arg(long, allow_negative_numbers = true, default_value_t = 0))]
             pitch: i16,
         },
-        /// いくつものノートを、書いた順に足す。ノートは <音程>:<始まり>:<長さ>[:<強さ>]。例: `notes-add 1 2 60:0:0.5:100 62:0.5:0.5`
+        /// いくつものノートを、書いた順に足す。ノートは `<音程>:<始まり>:<長さ>[:<強さ>]`。例: `notes-add 1 2 60:0:0.5:100 62:0.5:0.5`
         NotesAdd {
             track: TrackRef,
             scene: ClipRef,
@@ -927,7 +927,7 @@ commands! {
             from: SongPosition,
             to: SongPosition,
         },
-        /// ループの範囲を設定する。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭)。end は範囲の外
+        /// ループの範囲を設定する。位置は `<小節>:<拍>[:<tick>]` (1 始まり) か、曲の頭からの拍 (0 が頭)。end は範囲の外
         LoopSet {
             start: SongPosition,
             end: SongPosition,
@@ -970,7 +970,7 @@ commands! {
         /// 止まっていれば再生を始め (transport-start と同じ)、再生中なら止める (transport-stop と同じ)。どちらにするかは、
         /// 実行するときの状態で決まる (再生のコマンド)
         TransportToggle,
-        /// 再生位置を移す。位置は <小節>:<拍>[:<tick>] (1 始まり) か、曲の頭からの拍 (0 が頭) (再生のコマンド)
+        /// 再生位置を移す。位置は `<小節>:<拍>[:<tick>]` (1 始まり) か、曲の頭からの拍 (0 が頭) (再生のコマンド)
         TransportSeek { position: SongPosition },
     }
     edit SeveralPlacements {

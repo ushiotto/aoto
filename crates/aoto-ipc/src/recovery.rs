@@ -6,6 +6,9 @@ use serde::{Deserialize, Serialize};
 use crate::decimal;
 use crate::DocumentId;
 
+#[cfg(doc)]
+use crate::{Request, View};
+
 /// 保存していない編集が、アプリが落ちても取り戻せるように書き留められているか。
 ///
 /// `Protected` 以外は、**いま落ちると、保存していない編集を失いうる**。1 度そうなったら、記録が働いていると確かめ直せるまで

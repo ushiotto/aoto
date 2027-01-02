@@ -13,7 +13,7 @@
 //!   確かめられなかった)。そのときは、**依頼は実行されていて**、アプリの状態は、ディスクにいまあるものに合わせてある
 //!   (通し番号も進む)。同じ依頼を送り直すと、2 度実行することになる。
 //!   ディスクについての例外は 1 つだけ: 保存しようとした場所の隣に、排他のための `.<ファイル名>.lock` が新しくできることがある
-//!   (消さない決まり。[`aoto_file::save`])。ほかのファイルは、書きかけを置く名前にもとからあったものも含めて、変わらない。
+//!   (消さない決まり。[`aoto_file::save()`])。ほかのファイルは、書きかけを置く名前にもとからあったものも含めて、変わらない。
 //! - 成功して、鳴らすものが変わりうる依頼のあとは、`App::new` に渡した `publish` が必ず 1 度呼ばれる
 //!   (編集をまとめたバッチも、中のコマンドの数によらず 1 度。履歴も revision も 1 つぶん)。
 //!   そう呼ぶ場所は 1 つだけ
@@ -236,6 +236,9 @@ pub use streaming::{Brought, Errand, Reading, SoundFiles, Trouble, MOST_STUCK};
 pub use table_cuts::TableCutError;
 pub use withheld::{Shielded, Withheld};
 pub use writing::{JOINED_MS, LATE_MS, LET_GO_HELD_MS, LET_GO_MS, REMEMBERED_MS};
+
+#[cfg(doc)]
+use aoto_ipc::{Request, View};
 
 /// 開いている文書と、それを変える 1 つの入口。
 pub struct App {

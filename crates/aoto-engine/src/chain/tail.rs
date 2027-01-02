@@ -5,6 +5,11 @@ use aoto_core::{SampleRate, Smoothing};
 use super::slot::DeviceSlot;
 use super::{Around, Chain, Frame, MAX_SLOTS};
 
+#[cfg(doc)]
+use crate::chain::layout;
+#[cfg(doc)]
+use crate::chain::unit::Unit;
+
 /// 止めたトラックの余韻の終わり: チェーンの出口に、これから先これより大きな音が出ないと言えたら、そこで切る (-140 dBFS)。
 ///
 /// 24 bit の最下位ビット (-138.5 dBFS) より小さい。ストリップとマスターを上限 (+6 dB ずつ) にした

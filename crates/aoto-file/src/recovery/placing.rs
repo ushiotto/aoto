@@ -9,6 +9,9 @@ use crate::save::temporary_name;
 use crate::temporary::{Draft, Sealed};
 use crate::{moves, removal, Files};
 
+#[cfg(doc)]
+use crate::recovery::Folder;
+
 /// 文書のまるごとを書き終えて、まだ名前を付けていない記録 ([`Journal::draft`])。
 #[derive(Debug)]
 #[must_use = "place か discard を呼ぶまで、書きかけが残る"]
