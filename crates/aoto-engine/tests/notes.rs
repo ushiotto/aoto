@@ -1987,7 +1987,7 @@ fn the_sounding_notes_are_the_ones_the_definition_gives() {
         test_name: Some("the_sounding_notes_are_the_ones_the_definition_gives"),
         ..aoto_cases::usual(600)
     };
-    let (hurried, crowded, all) = (Cell::new(0), Cell::new(0), Cell::new(0));
+    let (hurried, crowded, all) = (Cell::new(0_usize), Cell::new(0), Cell::new(0));
     let result = TestRunner::new(config).run(&(a_song(), some_acts(2_500)), |(session, acts)| {
         let outcome = compare(&session, 2_500, &acts)?;
         all.set(all.get() + 1);
@@ -2002,15 +2002,10 @@ fn the_sounding_notes_are_the_ones_the_definition_gives() {
         panic!("{error}");
     }
     let (hurried, crowded, all) = (hurried.get(), crowded.get(), all.get());
-    println!("{all} 例: 上限を超えた {crowded}、途中まで {hurried}");
-    assert!(
-        hurried * 50 <= all,
-        "途中までしか比べなかった例が {hurried} / {all}"
-    );
-    assert!(
-        crowded * 40 >= all,
-        "上限を超えた例が {crowded} / {all} しかない"
-    );
+    aoto_cases::met([
+        ("終わりまで比べた例", all - hurried, all - all / 50),
+        ("上限を超えた例", crowded, all.div_ceil(40)),
+    ]);
 }
 
 proptest! {
