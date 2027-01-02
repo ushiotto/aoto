@@ -10,6 +10,8 @@
 
 #![cfg(test)]
 
+#[path = "warp/last_hit.rs"]
+mod last_hit;
 #[expect(dead_code, reason = "ここでは、サンプラーの音源は鳴らさない")]
 mod sampler_support;
 #[path = "warp/sections.rs"]
@@ -3180,7 +3182,7 @@ fn a_loop_end_read_plainly_lets_no_more_through_than_without_the_warp() {
 /// ちょうどのフレームで変わる: 前の音が打音を鳴らし、次の音はそのすぐ後ろから読む。4 つめは、頭出しと
 /// 同じフレームの打音が、1 フレーム早く鳴り終えている。5 つめは、もとの速さで鳴っている音が、止めたあとも同じ速さで読み、ループの
 /// 終わりの外の音を、ワープを切ったときと同じだけ拾う。6 つめは、もとの速さで鳴るループの 1 フレーム手前に打音があり、重ねるときに
-/// 読まれていた。
+/// 読まれていた。7 つめは、遅くした低い音の、ループの終わりの手前の打音で、つなぎ直しが打音の頭から始まっていた。
 #[test]
 fn a_hit_that_a_seek_cuts_off_is_still_heard_coming() {
     let low = Scene {
@@ -3275,7 +3277,22 @@ fn a_hit_that_a_seek_cuts_off_is_still_heard_coming() {
         snap: vec![None, None],
         ..low.clone()
     };
-    for scene in [low, plain, handed, early, stopped, before_the_loop] {
+    let slowed = Scene {
+        gaps: vec![3_126, 3_913],
+        source_bpm: 158.571_427_663_404_4,
+        semitones: -39.422_84,
+        cents: -74.430_305,
+        region: (0.124_419_726_202_038_84, 0.794_857_597_954_610_8),
+        looped: Some((0.589_019_868_212_924_5, 0.765_491_828_098_052_2)),
+        fade: 17.985_043,
+        steps: vec![
+            (1, 158.571_427_663_404_4, None),
+            (59, 135.204_110_489_002_32, Some(Turn::Gain(0.0))),
+        ],
+        snap: vec![Some(0), None],
+        ..low.clone()
+    };
+    for scene in [low, plain, handed, early, stopped, before_the_loop, slowed] {
         if let Err(error) = scene.check() {
             panic!("{error}: {scene:?}");
         }
