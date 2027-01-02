@@ -290,6 +290,76 @@ proptest! {
     }
 }
 
+proptest! {
+    #![proptest_config(aoto_cases::usual(64))]
+
+    /// ノートのデバイスのあるトラックで、集まった短いノートの残りを数だけで断っても (#459)、アルペジエーターが持つ音も、コードが鳴らす音も、
+    /// 断った数も、1 つずつ受け取ったときと同じ。短いノートは次のフレームで終わるので、断ったノートの消音も、必ずブロックの中に来る。
+    #[test]
+    fn refusing_a_crowd_by_count_leaves_the_same_notes_held(
+        crowds in prop::collection::vec((0usize..40, 70usize..400, 0.0f64..0.2), 1..4),
+        // 集まりと同じフレームの、長いノート。
+        long in prop::collection::vec((0usize..40, 0.000_2f64..0.02), 0..40),
+        kinds in prop::sample::select(&[
+            &[DeviceKind::Chord][..],
+            &[DeviceKind::Arpeggiator],
+            &[DeviceKind::Scale, DeviceKind::Arpeggiator],
+            &[DeviceKind::Chord, DeviceKind::Arpeggiator],
+            &[DeviceKind::Arpeggiator, DeviceKind::Chord],
+        ][..]),
+        hold in any::<bool>(),
+        blocks in prop::collection::vec(1usize..90, 4..12),
+    ) {
+        // 120 BPM・48 kHz の 1 フレーム。短いノートは、どれも次の境をまたぐ。
+        let frame = 1.0 / 24_000.0;
+        let short = crowds.iter().flat_map(|(at, count, apart)| {
+            (0..*count).map(move |own| {
+                let late = own as f64 / *count as f64 * apart;
+                ((*at as f64 + 0.3 + late) * frame, 0.8 * frame)
+            })
+        });
+        let long = long.iter().map(|(at, long)| ((*at as f64 + 0.35) * frame, *long));
+        let notes: Vec<(f64, f64)> = short.chain(long).collect();
+        let mut session = session(Instrument::Saw, 0.01, &notes);
+        for (kind, position) in kinds.iter().zip(1..) {
+            let insert = Command::DeviceInsert { track: 1.into(), position, kind: *kind, chain: None };
+            session.dispatch(&insert).expect("a note device");
+            match kind {
+                DeviceKind::Chord => {
+                    session.dispatch(&set(position, ParamId::Chord1, 7.0)).expect("a tone");
+                }
+                DeviceKind::Arpeggiator if hold => {
+                    let hold = Command::DeviceSetParam {
+                        track: 1.into(),
+                        device: position.into(),
+                        param: ParamId::ArpHold,
+                        value: true.into(),
+                    };
+                    session.dispatch(&hold).expect("hold");
+                }
+                _ => {}
+            }
+        }
+        let plan = RenderPlan::new(Generation::FIRST, session.project(), session.runtime(), SR);
+        let same = plan.clone();
+        let (mut bulk, mut single) = (Engine::new(SR), Engine::new(SR));
+        single.burst = usize::MAX;
+        let mut given = [0, 0];
+        for frames in blocks.into_iter().chain([240]) {
+            let mut heard = [vec![0.0f32; frames * 2], vec![0.0f32; frames * 2]];
+            bulk.render(&plan, &mut heard[0]);
+            single.render(&same, &mut heard[1]);
+            let bits = |out: &[f32]| out.iter().map(|x| x.to_bits()).collect::<Vec<u32>>();
+            prop_assert_eq!(bits(&heard[0]), bits(&heard[1]));
+            prop_assert_eq!(bulk.census(), single.census());
+            prop_assert_eq!(format!("{:?}", bulk.flows), format!("{:?}", single.flows));
+            given = [given[0] + bulk.work().events, given[1] + single.work().events];
+        }
+        prop_assert!(given[0] < given[1], "どの例でも、数だけで断ったものがある: {:?}", given);
+        prop_assert!(bulk.census().rejected > 0);
+    }
+}
+
 /// 渡された発音と、飛ばした数を覚える。
 struct Counted {
     burst: usize,
