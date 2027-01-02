@@ -126,8 +126,11 @@ export function lapOf(
   /** `before` より手前の、いちばん近い打音。 */
   const hitBefore = (before: number) => onsets.findLast((onset) => onset >= from && onset < before);
   const head = Math.min(start, Math.max(start - plain.overlap, (hitBefore(start) ?? -Infinity) + clear));
-  const tail = Math.max(start, hitBefore(end) ?? from) + clear;
-  const room = Math.trunc(Math.floor((end - tail) / speed) / 3);
+  // 終わりの手前は、読める音の 1/3 まで。曲が進むより遅く読む音は、読み終わるより先に折り返すので、そこまでの時間の半分も超えない。
+  const hit = Math.max(start, hitBefore(end) ?? from);
+  const read = Math.floor((end - hit - clear) / speed);
+  const time = Math.floor((map.beatAt(end) - map.beatAt(hit)) / pace) - clear;
+  const room = Math.min(Math.trunc(read / 3), Math.floor(time / 2));
   const most = Math.min(Math.floor((start - head) / speed), frames(WARP_JOIN.longest), room);
   const isCrossed = plain.overlap > 0;
   const dipped = plain.dipped || (isCrossed && most < frames(WARP_JOIN.shortest));
