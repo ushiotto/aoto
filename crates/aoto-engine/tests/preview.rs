@@ -158,7 +158,9 @@ fn a_sound_asked_for_during_the_fall_takes_the_place_of_the_one_before_it() {
 fn play_on_the_bar(booth: &mut Booth, value: [f32; 2], frames: usize) -> (Feeder, Dial) {
     let (mut feeder, reel, dial) = booth.reel(level(0.0), true);
     assert_eq!(feeder.pour(&vec![value; frames]).frames, frames);
-    booth.play_on(DOC, Some(Grid::Bar), reel).expect("played");
+    booth
+        .play_on(DOC, Some(Grid::Bar.into()), reel)
+        .expect("played");
     (feeder, dial)
 }
 
@@ -169,7 +171,10 @@ fn a_sound_that_waits_starts_on_the_frame_of_the_boundary() {
     let (feeder, dial) = play_on_the_bar(&mut booth, [0.5; 2], READY);
     let room = feeder.room();
     for _ in 0..5 {
-        assert_eq!(assert_no_alloc(|| stage.awaits(DOC)), Some(Grid::Bar));
+        assert_eq!(
+            assert_no_alloc(|| stage.awaits(DOC)),
+            Some(Grid::Bar.into())
+        );
         assert_eq!(call(&mut stage, DOC, 1_000), [[0.0; 2]; 1_000]);
         assert_eq!((dial.look().phase, feeder.room()), (Phase::Waiting, room));
     }
@@ -192,13 +197,13 @@ fn a_sound_that_is_not_ready_lets_the_boundary_pass() {
     assert_eq!(stage.awaits(DOC), None);
     call(&mut stage, DOC, 100);
     feeder.pour(&[[0.5; 2]]);
-    assert_eq!(stage.awaits(DOC), Some(Grid::Bar));
+    assert_eq!(stage.awaits(DOC), Some(Grid::Bar.into()));
     // 短い音は、終わりまで入れば、たまったのと同じ。
     let (feeder, short) = play_on_the_bar(&mut booth, [0.5; 2], 3);
     feeder.finish();
     call(&mut stage, DOC, 100);
     assert_eq!((dial.look().phase, dial.look().frames), (Phase::Over, 0));
-    assert_eq!(stage.awaits(DOC), Some(Grid::Bar));
+    assert_eq!(stage.awaits(DOC), Some(Grid::Bar.into()));
     assert_eq!(short.look().phase, Phase::Waiting);
 }
 
@@ -209,7 +214,7 @@ fn a_waiting_sound_taken_back_is_never_heard() {
         for way in 0..3 {
             let (mut booth, mut stage) = stage();
             let (_feeder, dial) = play_on_the_bar(&mut booth, [0.5; 2], READY);
-            assert_eq!(stage.awaits(DOC), Some(Grid::Bar));
+            assert_eq!(stage.awaits(DOC), Some(Grid::Bar.into()));
             if reached {
                 stage.reach(10);
             }
@@ -253,7 +258,7 @@ fn the_sound_before_ends_at_once_while_the_next_one_waits() {
     let out = call(&mut stage, DOC, 1_000);
     assert!(out[FALL..].iter().all(|frame| *frame == [0.0; 2]));
     assert_eq!(old.look().phase, Phase::Over);
-    assert_eq!(stage.awaits(DOC), Some(Grid::Bar));
+    assert_eq!(stage.awaits(DOC), Some(Grid::Bar.into()));
     assert_eq!(next.look().frames, 0);
 }
 
