@@ -5,6 +5,7 @@ use crate::imports::Landing;
 use crate::jobs::{Commit, Line, Plan, Running, Stopped, Work};
 use crate::midi_files::MidiWant;
 use crate::placing::Named;
+use crate::purging::Onward;
 use crate::samples::is_streamed;
 use crate::slices::{SliceError, Slicing};
 use crate::table_cuts::{CutFrom, TableCutting};
@@ -65,7 +66,10 @@ impl App {
             return Ok(Begun::Started(id));
         }
         self.jobs.named(id);
-        let finished = work.run();
+        let finished = match self.onward(&running, work.run()) {
+            Onward::Commit(finished) => finished,
+            Onward::Again(work) => work.run(),
+        };
         self.commit(running, finished)
             .map(|work| Begun::Done(Box::new(work)))
     }

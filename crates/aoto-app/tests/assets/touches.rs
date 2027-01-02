@@ -39,21 +39,11 @@ const NEVER: Allowed = Allowed {
     commit: None,
 };
 
-/// 片付ける・戻す・どれを片付けられるかを答える。
-const MOVES: &str = "使われていない音かは、参照がもう増えないところでしか決まらない";
-
 /// 決まり。依頼を足すと、ここがコンパイルできなくなる: まず [`NEVER`] に入れ、触るなら理由を書く。
 ///
 /// 始まりと確定は、別に数える。例外は、場面 ([`SETTINGS`]) で本当に触るものだけ: 触らなくなったら、ここから消すまで落ちる。
 pub fn allowed(request: &Request) -> Allowed {
-    let commit = |why| Allowed {
-        commit: Some(why),
-        ..NEVER
-    };
     match request {
-        Request::AssetPurge { .. } | Request::AssetRestore { .. } | Request::AssetUnused => {
-            commit(MOVES)
-        }
         // 書くのは、アプリ本体では、いつも別のスレッド。
         Request::Save { .. }
         | Request::MidiExport { .. }
@@ -93,6 +83,10 @@ pub fn allowed(request: &Request) -> Allowed {
         | Request::TakeDiscard { .. }
         | Request::ClipSlice { .. }
         | Request::TableCut { .. }
+        // 片付けるものを決めるのは錠の中、移すのは、もう 1 度の準備。
+        | Request::AssetPurge { .. }
+        | Request::AssetRestore { .. }
+        | Request::AssetUnused
         // 音を置くのは、準備の終わり。
         | Request::Recover { .. }
         | Request::AssetImport { .. }
@@ -594,6 +588,13 @@ fn see(setting: Setting) -> Seen {
         _ => None,
     });
     if let Some(answer) = answer {
+        answer.wait().expect(name);
+    }
+    // 片付けるものが決まったら、もう 1 度準備する。
+    if let Ok(work) = scene.works.try_recv() {
+        let finished = work.run();
+        let (answer, more) = locked.run(|| scene.app.execute_apart(finished));
+        commit.extend(more);
         answer.wait().expect(name);
     }
     // 保存は、写し終えてから始まることもある。

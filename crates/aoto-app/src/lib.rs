@@ -153,6 +153,7 @@ mod plays;
 mod preset_racks;
 mod presets;
 mod protection;
+mod purging;
 mod reads;
 mod reasons;
 mod recording;

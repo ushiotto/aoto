@@ -215,6 +215,11 @@ impl Expired {
         Ok(())
     }
 
+    /// 確かめたものの中身。
+    pub(crate) fn contents(&self) -> impl Iterator<Item = Identity> + '_ {
+        self.0.values().map(|(content, _)| *content)
+    }
+
     /// `now` が、`content` だと確かめたときのままか。
     fn holds(&self, content: &Identity, now: &Stamp) -> bool {
         self.0.get(&now.file()) == Some(&(*content, *now))

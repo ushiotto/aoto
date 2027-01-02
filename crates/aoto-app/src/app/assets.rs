@@ -12,8 +12,8 @@ use crate::{App, AssetWork, Begun, Error};
 use aoto_core::AssetRef;
 use aoto_file::sounds::Token;
 use aoto_file::{
-    assets::Kept, AssetCheck, AssetError, AssetFolder, FileError, Files, Identity, LeftFile,
-    Quarantined, References, Unused, UnusedFile,
+    AssetCheck, AssetError, AssetFolder, FileError, Files, Identity, LeftFile, Quarantined,
+    References, Unused, UnusedFile,
 };
 use aoto_ipc::{
     AssetDepth, AssetFile, AssetReport, AssetState, AssetStatus, ImportTarget, LeftAsset,
@@ -89,12 +89,7 @@ impl App {
         }
     }
 
-    /// いまの文書の押さえ。片付けは、これを通す。
-    pub(crate) fn kept(&self) -> Result<&Kept, Error> {
-        self.keeping().map(Keeping::kept)
-    }
-
-    fn keeping(&self) -> Result<&Keeping, Error> {
+    pub(crate) fn keeping(&self) -> Result<&Keeping, Error> {
         let none = || Error::from(FileError::from(AssetError::NoFolder));
         self.keeping.as_ref().ok_or_else(none)
     }
@@ -195,15 +190,6 @@ impl App {
         }
         let folder = self.assets_of();
         self.begin(request, Commit::Verify, Plan::Verify { folder, contents })
-    }
-
-    /// いま使われている音声ファイルすべてと、プロジェクトが使っているもの (保存してあるファイルが指すものも)。
-    pub(crate) fn references(&self) -> Result<References, Error> {
-        let references = references(&self.document, &self.recovery, &self.saves)?;
-        Ok(match self.document.path() {
-            Some(path) => aoto_file::references_of(&*self.files, path, references)?,
-            None => references,
-        })
     }
 
     /// 使われていない音声ファイルを確かめる仕事を始める。`purge` なら、確定で隔離する。
