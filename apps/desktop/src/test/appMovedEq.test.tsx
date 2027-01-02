@@ -6,11 +6,12 @@ import { down, handleOf, move, settled, turnsSent, up } from "./chainHarness";
 import { eqDevice } from "./deviceFixtures";
 import { playhead, slotState } from "./fixtures";
 import { tellMoving } from "./movingScreens";
+import { key } from "./pressHarness";
 
 vi.mock(import("../api"));
 
 const { id } = eqDevice();
-const at = (param: "eq_bell1_hz" | "eq_bell1_q") => ({
+const at = (param: "eq_bell1_hz" | "eq_bell1_db" | "eq_bell1_q") => ({
   track: 10,
   target: { type: "device_param", device: id, param } as const,
 });
@@ -71,4 +72,35 @@ test("a handle in the hand stays with the hand, and a key says the new value", a
   await tellMoving({ document: DOC, list: 1, values: [null, null] });
   const said = handle.getAttribute("aria-valuenow");
   expect(said).not.toBe("5000");
+});
+
+// 横が周波数、縦がゲイン。線があるのは、片方だけ。
+const oneLine = (param: "eq_bell1_hz" | "eq_bell1_db", value: number) =>
+  tellMoving({ document: DOC, list: 1, targets: [at(param)], values: [value] });
+/** 送った書き換えの、パラメータの名前。 */
+const named = () => turnsSent().map(({ values }) => values.replaceAll(/=\S+/gu, ""));
+
+test.each([
+  { lined: "eq_bell1_db", value: 7.5, arrow: "ArrowRight", sent: "eq_bell1_hz" },
+  { lined: "eq_bell1_hz", value: 5000, arrow: "ArrowUp", sent: "eq_bell1_db" },
+] as const)("$arrow leaves $lined, that a line moves, with its line", async ({ lined, value, arrow, sent }) => {
+  const handle = await opened();
+  await oneLine(lined, value);
+  act(() => {
+    handle.focus();
+  });
+  key(arrow);
+  await settled();
+  expect(named()).toEqual([sent]);
+});
+
+test("a drag holds both, and the one with a line keeps the value that is heard", async () => {
+  const handle = await opened();
+  await oneLine("eq_bell1_db", 7.5);
+  down(handle, 100, 50);
+  move(handle, 110, 50);
+  await settled();
+  up(handle, 110, 50);
+  expect(named()).toEqual(["eq_bell1_hz eq_bell1_db"]);
+  expect(turnsSent()[0]?.values).toContain("eq_bell1_db=7.5");
 });
