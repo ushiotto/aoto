@@ -2373,6 +2373,81 @@ fn warped_clips_cost_the_callback_no_allocation_and_no_free() {
     assert!(heard >= 80, "{heard}");
 }
 
+/// マーカーが上限近くまである音も同じ: 1 つのブロックで何十ものマーカーを越え、区間ごとに、もとの速さと伸び縮みが入れ替わっても、コールバックは
+/// 確保も解放もしない。
+#[test]
+fn a_thousand_sections_cost_the_callback_no_allocation_and_no_free() {
+    use aoto_core::{ClipRef, WarpMarker};
+    use sampler_support::{sound, Studio, SR};
+
+    const MARKERS: u64 = 1_000;
+    const GAP: u64 = 60;
+    let frames = MARKERS * GAP;
+    let (track, scene) = (2.into(), ClipRef::from(1));
+    let mut studio = Studio::new(4.0, &[]);
+    let wave = |n: u64| 0.4 * (n as f64 * 0.05).cos();
+    let asset = studio.add(sound(SR, &[(0..frames).map(wave).collect()]));
+    studio.run(&[
+        Command::AudioTrackAdd {
+            name: "Written".to_owned(),
+        },
+        Command::LaunchSetQuantize {
+            quantize: aoto_core::LaunchQuantize::None,
+        },
+        Command::ClipSetAudio {
+            track,
+            scene: 1.into(),
+            asset: asset.into(),
+            name: None,
+        },
+        Command::TempoSet { bpm: 120.0 },
+    ]);
+    // 60 フレームずつ、120 BPM と、その 1.5 倍の長さを、3 区間ごとに。
+    let own = 120.0 / 60.0 / f64::from(SR);
+    let mut beat = 0.0;
+    let mut markers = Vec::new();
+    for marker in 0..=MARKERS {
+        markers.push(WarpMarker {
+            frame: marker * GAP,
+            beat,
+        });
+        beat += GAP as f64 * own * if marker / 3 % 2 == 0 { 1.0 } else { 1.5 };
+    }
+    let whole = beat * 60.0 * f64::from(SR) / frames as f64;
+    let inner = &markers[1..markers.len() - 1];
+    studio.run(&[Command::ClipSetWarpTempo {
+        track,
+        scene,
+        bpm: whole,
+    }]);
+    studio.run(
+        &inner
+            .iter()
+            .map(|own| Command::WarpMarkerAdd {
+                track,
+                scene,
+                frame: own.frame,
+                beat: Some(own.beat),
+            })
+            .collect::<Vec<_>>(),
+    );
+    studio.run(&[Command::ClipLaunch { track, scene }]);
+    let (mut sender, mut receiver) = exchange(Capacity::of::<4>());
+    let mut engine = Engine::new(SR);
+    let mut out = vec![0.0_f32; 2_048 * 2];
+    let mut heard = 0;
+    for round in 0..40_u32 {
+        // ときどき、区間の途中でテンポが動く: どの区間も、読み方が入れ替わる。
+        let bpm = if round % 10 < 7 { 120.0 } else { 80.0 };
+        studio.run(&[Command::TempoSet { bpm }]);
+        sender.send(studio.plan());
+        assert_no_alloc(|| callback(&mut receiver, &mut engine, &mut out));
+        sender.reclaim();
+        heard += usize::from(out.iter().any(|x| *x != 0.0));
+    }
+    assert!(heard >= 30, "{heard}");
+}
+
 /// 弾いたサンプラーの音も同じ: 離したあとのワンショットを横取りしても、止めても、音を外した計画に替わっても、確保も解放もしない。
 #[test]
 fn played_sampler_notes_never_allocate_or_free() {

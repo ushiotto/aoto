@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 671767c9827b6b52f2d8bd8581b9a4fa0f4881285647e5ef819d09e4b76c4e52 # shrinks to parts = [(2, 116.72673605354044, None), (5, 91.87954493826213, None), (1, 116.54311500451243, None), (2, 147.41801524292055, Some(60.0)), (1, 60.0, None)], cuts = [1]
+cc 61a593645b55992aadfd70ddddfc5037bdf9026536fda940ac3924a27ee4122e # shrinks to parts = [(4, 63.23040699322143, Some(78.35673310944378)), (1, 174.43592064271184, None)], cuts = [1]
+cc 4a0425c45a3a4f09f7ab468891776462bf0579941f2eec6d51a8055b97b5c512 # shrinks to parts = [(3, 96.10351668300177, Some(106.38844712140428)), (3, 68.83267357597262, Some(170.6342281141469)), (2, 111.96862198710592, None), (1, 133.6741591273034, None), (5, 66.62312293890733, Some(79.49276052118701)), (5, 94.96489646054695, Some(79.86491951225887)), (1, 89.81230122981931, Some(111.17510549588745)), (5, 105.5992732481096, Some(143.71003318822602)), (1, 82.86721974756489, Some(69.67643724502071)), (5, 158.006085417452, None), (1, 60.0, Some(140.1824032384389))], cuts = [1]
