@@ -215,5 +215,6 @@ fn a_folder_whose_case_was_changed_is_still_the_same_folder() {
     let after = listed(&mut app);
     assert!(after.path.contains("DRUMS"), "{}", after.path);
     use_it(&mut app, "after a scan", Path::new(&after.path), &after);
-    assert!(folders(&run(&mut app, &remove(&now))).is_empty());
+    let left = folders(&run(&mut app, &remove(&now)));
+    assert_eq!(left.len(), 0, "{left:?}");
 }
