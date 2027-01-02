@@ -4,7 +4,7 @@
 import { aftermathOf } from "./stepAftermath";
 import { answerKeys, expectsCurrent, isAudio, isJob, isKeys, isOwnRead } from "./fakeOps";
 import type { AudioRequest, DocumentRequest, JobRequest } from "./fakeOps";
-import { performances } from "./fakePerformances";
+import { performances, tellMoving } from "./fakePerformances";
 import type * as Api from "../src/api";
 import { requestToCli, toCli } from "../src/logic/cli";
 import type { Outcome } from "../src/logic/refusal";
@@ -52,6 +52,7 @@ const tellJob = ({ view: { job, scan, export: exporting, saving } }: Stage) => {
 function accept(current: Stage, change: Partial<WholeView>): Promise<Outcome> {
   current.view = { ...current.view, ...change, sequence: String(BigInt(current.view.sequence) + 1n) };
   hearMeters(metersNow(current));
+  tellMoving(current);
   return Promise.resolve({ ok: true, view: given(current.view) });
 }
 
@@ -137,6 +138,7 @@ function answer(current: Stage, request: DocumentRequest): Promise<Outcome> {
     return Promise.resolve({ ok: false, refusal: { kind: "rejected", message: next.error, why: next.why } });
   // 再生 (起動・停止) は project の revision を進めず、未保存にもしない。
   const edited = next.revision !== current.view.revision;
+  current.moving = next.moving;
   return accept(current, {
     project: next.project,
     revision: next.revision,
@@ -191,8 +193,6 @@ const fake: typeof Api = {
     handler(metersNow(stage()));
     return Promise.resolve(() => {});
   },
-  onMoving: () => Promise.resolve(() => {}),
-  wantMoving: () => Promise.resolve(),
   // 撮影では、窓を閉じる操作はキー (⌘W) から始める。アプリからの知らせは来ない。
   onCloseRequested: () => Promise.resolve(() => {}),
 

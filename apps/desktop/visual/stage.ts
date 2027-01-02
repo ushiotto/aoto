@@ -8,6 +8,7 @@ import type {
   Aftermath,
   Meter,
   Meters,
+  MovingChange,
   OnDisk,
   PerformanceChange,
   Playhead,
@@ -28,6 +29,9 @@ import type {
 /** アプリの答えのもと: 中身の全部を持つ。画面に渡す形にするのは、偽の API ({@link Stage.open} を見る)。 */
 export type WholeView = Omit<View, "project" | keyof DrawnDisk> & { project: WholeProject; on_disk?: OnDisk };
 
+/** 線が動かしている先と、その値。音声の流れのあるアプリの台本で、線があるときだけ。 */
+export type Moving = Required<Pick<MovingChange, "targets" | "values">>;
+
 /** 台本の 1 手: この Command を送ると、こうなる。crates/aoto-harness/tests/gui_scripts.rs が実際のモデルから作る。 */
 export type Step =
   | {
@@ -40,6 +44,7 @@ export type Step =
       refused_adds?: RefusedAdd[];
       refused_keys?: RefusedKeys[];
       aftermath?: Aftermath;
+      moving?: Moving;
     }
   | { command: Command; error: string; why: CommandError };
 
@@ -59,6 +64,7 @@ export interface Script {
   aftermath?: Aftermath;
   /** 再生位置 (音声の流れのないアプリが答えるもの: 命じた位置で、時刻がないので、画面は時間で進めない)。 */
   playhead: Playhead;
+  moving?: Moving;
   /** 台本の最後の状態を 0.5 秒鳴らしたときのメーター (エンジンが測ったもの。dB は整数に丸めてある)。 */
   meters: Meters;
   steps: Step[];
@@ -116,6 +122,8 @@ export interface Stage {
   input?: Meter;
   /** 録っている演奏の、曲に並ぶことになるもの。画面が頼んだら、届ける。 */
   performed?: PerformanceChange;
+  /** 線が動かしている先と、その値。 */
+  moving: Moving | undefined;
   /** 音声の、いまの状態とデバイスの一覧。 */
   audio: AudioReport;
   /** 音声の台本の、まだ起きていない手 (先頭が次)。 */
