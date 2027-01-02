@@ -9,6 +9,7 @@ const note = (of: "clip" | "new" | "copy") =>
   say({ name: "note", of: { note: of, number: 3, why: { name: "pitch" } } });
 const early = (clip: number) =>
   say({ name: "placement", of: { placement: { clip }, why: { name: "too_early", of: { start: 2, by: 4 } } } });
+const long = (most: number) => say({ name: "clip_length", of: { most } });
 
 test("the limits are those of the tables", () => {
   expect(say({ name: "tempo" })).toBe("テンポは 20 から 999 BPM です");
@@ -17,7 +18,6 @@ test("the limits are those of the tables", () => {
 });
 
 test("the length of a clip names the limit of what the clip holds", () => {
-  const long = (most: number) => say({ name: "clip_length", of: { most } });
   expect(long(1024)).toBe("このクリップの長さは、0 より大きく 1024 拍までです");
   expect(long(16_384)).toBe("このクリップの長さは、0 より大きく 16384 拍までです");
 });
