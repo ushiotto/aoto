@@ -4,6 +4,8 @@ import { view } from "../test/fixtures";
 import { outboxApp as app } from "../test/outboxHarness";
 import type { View } from "../types";
 import { ANSWER_TIMEOUT_MS, WAITING_NOTICE_MS } from "./courier";
+import { PATIENCE_MS } from "./hurry";
+import { nameOf, press, settle } from "../test/stopRandom";
 import type { Outcome } from "./refusal";
 import { believedOf, commandsRequest } from "./request";
 import { tempoAtStart } from "./timed";
@@ -75,4 +77,27 @@ test("what the screen reads by itself is waited for without a notice, and given 
   advance(ANSWER_TIMEOUT_MS);
   await expect(read).resolves.toMatchObject({ outcome: { refusal: { kind: "outcome_unknown" } } });
   expect(waiting).not.toHaveBeenCalled();
+});
+
+// アプリは、あとから送った同じ設定が届くと、前のものをまるごと断る。だから、ふつうに答えが返るあいだ、2 つを同時に送らない。
+test("a setting is never sent while another one is unanswered, also when a stop goes past", async () => {
+  const bench = app();
+  const level = bench.outbox.aside(() => ({ op: "sound_play_set", level_db: -6 }));
+  const beat = bench.outbox.aside(() => ({ op: "sound_play_set", follow_tempo: true }));
+  void press(bench, { type: "transport_stop" });
+  await settle();
+  bench.advance(PATIENCE_MS);
+  expect(bench.execute.mock.calls.map(([request]) => nameOf(request))).toEqual(["sound_play_set", "transport_stop"]);
+  await bench.answer(ok(1));
+  await settle();
+  expect(await level).toMatchObject({ outcome: { ok: true } });
+  expect(bench.execute).toHaveBeenCalledTimes(2);
+  await bench.answer(ok(1));
+  await bench.answer(ok(1));
+  expect(await beat).toMatchObject({ outcome: { ok: true } });
+  expect(bench.execute.mock.calls.map(([request]) => nameOf(request))).toEqual([
+    "sound_play_set",
+    "transport_stop",
+    "sound_play_set",
+  ]);
 });

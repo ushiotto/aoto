@@ -35,7 +35,7 @@ pub struct AppState {
     pub wanted: performing::Wanted,
     /// 画面が、線の動かしている先の並びを頼んだか。
     pub moving_wanted: AtomicBool,
-    /// 画面が止めた音 ([`silence`])。中の錠は、`app` を持ったまま取ってよい。
+    /// 画面が止めた音と、替えた設定 ([`silence`])。中の錠は、`app` を持ったまま取ってよい。
     pub silence: silence::Silence,
     /// 前回のプロジェクトを覚えるところ ([`reopening`])。
     pub last: reopening::Desk,
