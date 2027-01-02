@@ -196,7 +196,10 @@ mod tests {
         let rate = 8_000;
         let most = 4 * 60 * 60 * 8_000;
         let about = |length| About {
-            named: (AssetId::from(1), Identity::from_digest(1, [0; 32])),
+            named: (
+                serde_json::from_str("1").expect("an id"),
+                Identity::from_digest(1, [0; 32]),
+            ),
             named_bpm: None,
             span: FrameSpan {
                 start: 500,
