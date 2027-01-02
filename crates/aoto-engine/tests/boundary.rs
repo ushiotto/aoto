@@ -281,7 +281,8 @@ fn a_boundary_can_be_told_ahead_of_its_frame() {
         let mut all = vec![Command::TempoSet { bpm: 120.0 }];
         all.extend(changes);
         let (session, track, _) = song(&all);
-        for sizes in [&[512][..], &[1_000, 1, 77], &[9 * BEAT]] {
+        // 100 なら、知らせるフレームが、ブロックの頭に来る。
+        for sizes in [&[512][..], &[1_000, 1, 77], &[100], &[9 * BEAT]] {
             let early = (100, Ask::Early(LaunchQuantize::Bar, ahead));
             let (_, reached) = play((&session, track), early, &[], 9 * BEAT, sizes);
             let beat = Beats::from_f64(beat).expect("beats");
