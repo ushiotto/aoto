@@ -5,7 +5,7 @@ import { hasClips } from "./clips";
 import type { Context, UiOp } from "./keyPress";
 import { clearClip } from "./rollDrag";
 import { duplicateClip, pasteClip, type Way } from "./clipMoves";
-import { chosenSlot, createClip, openClip, sameChosen, slotAt, slotsOf } from "./slots";
+import { chosenSlot, createClip, openClip, sameChosen, slotsOf } from "./slots";
 import { clipToSong } from "./songPut";
 
 /** Delete (セッションのマス目): 選んでいるスロットのクリップを消す。 */
@@ -18,7 +18,7 @@ export function deleteClip({ state }: Context): readonly Action[] {
 /** ⇧⌘M (セッションのマス目): 選んでいる空のスロットに、クリップを作る。トラックが鳴っていても、止めない。 */
 export function createSelected({ state }: Context): readonly Action[] {
   const at = chosenSlot(state.selected);
-  return at === null || state.view === null || slotAt(state.view.project, at) === null ? [] : [createClip(at)];
+  return at === null ? [] : [createClip(at)];
 }
 
 /** ⌘X / ⌘C (セッションのマス目): 選んでいるスロットのクリップを持つ。⌘V で置くまで、何も送らない。 */

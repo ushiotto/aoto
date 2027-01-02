@@ -64,6 +64,8 @@ test("no key changes what is in slots that are not known, and the chosen one is 
     key(name, more);
   await settled();
   expect(requests()).toEqual([]);
+  // 無くなったのではない。
+  expect(document.body.textContent).not.toContain("もう無いか");
   await deliver();
   expect(requests()).toEqual([]);
   key("Delete");
