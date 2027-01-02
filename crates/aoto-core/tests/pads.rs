@@ -389,12 +389,26 @@ fn a_full_kit_and_many_turns_stay_within_the_budget() {
     read.validate_history().expect("a sound history");
 }
 
+/// トラック 1 に並んでいるパッドへの、通る編集 (パッドが残っていれば)。
+fn fitting() -> impl Strategy<Value = Command> {
+    let name = (1usize..20, "[a-z]{1,4}").prop_map(|(pad, name)| Command::PadRename {
+        track: TRACK,
+        pad: pad.into(),
+        name,
+    });
+    let pan = (1usize..20, -1.0f32..1.0).prop_map(|(pad, value)| turn(pad, ParamId::PadPan, value));
+    prop_oneof![name, pan]
+}
+
 /// 何をどの順にしても、表は決まりどおりで、断られたら何も変わらず、Undo と Redo は同じ状態を通り、保存した履歴も読める。
 #[test]
 fn any_edits_keep_the_table_sound_and_the_history_exact() {
+    let any = || prop_oneof![12 => pads(), 1 => edit()];
+    // 何でもありの編集を 2 つ以上並べると、まとめて通ることは少ない。だから、たいてい通るもので挟んだものも混ぜる。
+    let wrapped = (fitting(), any(), fitting()).prop_map(|(a, b, c)| vec![a, b, c]);
     let steps = prop::collection::vec(
-        prop::collection::vec(prop_oneof![12 => pads(), 1 => edit()], 1..4),
-        1..30,
+        prop_oneof![6 => prop::collection::vec(any(), 1..4), 1 => wrapped],
+        1..34,
     );
     let (passed, batches, full) = (Cell::new(0), Cell::new(0), Cell::new(0));
     let mut runner = TestRunner::new(aoto_cases::usual(160));
@@ -445,9 +459,9 @@ fn any_edits_keep_the_table_sound_and_the_history_exact() {
         Ok(())
     });
     checked.expect("the property holds");
-    let counts = (passed.get(), batches.get(), full.get());
-    assert!(
-        counts.0 > 500 && counts.1 > 50 && counts.2 > 50,
-        "{counts:?}"
-    );
+    aoto_cases::met([
+        ("passed", passed.get(), 501),
+        ("batches passed", batches.get(), 51),
+        ("more than 36 pads", full.get(), 51),
+    ]);
 }

@@ -190,6 +190,7 @@ fn no_command_says_that_the_history_is_broken() {
         .expect("nothing panics");
     let found = found.into_inner();
     assert!(found.is_empty(), "{found:#?}");
-    let refused = refused.into_inner();
-    assert!(refused.iter().all(|count| *count > 100), "{refused:?}");
+    let names = ["refused on the demo", "refused at the limits"];
+    let refused = names.into_iter().zip(refused.into_inner());
+    aoto_cases::met(refused.map(|(name, met)| (name, met, 101)));
 }

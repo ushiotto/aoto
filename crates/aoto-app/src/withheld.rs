@@ -94,6 +94,24 @@ impl<T: Shielded, E> Shielded for Result<T, E> {
     }
 }
 
+impl<T: Shielded + Clone, E> Withheld<Result<T, E>> {
+    /// 通った答えを、頼んだ者のほかにも言うためのもの。言ってよくなるのは、同じとき (落ちても戻ると決まってから)。音声ファイルを見るのは、
+    /// 2 つで 1 度だけ。頼んだ者だけの絵は、載せない。
+    pub fn for_others(&self) -> Option<Withheld<T>> {
+        let value = self.value.as_ref().ok()?.clone();
+        let look = self.later.as_ref().and_then(|later| later.look.clone());
+        Some(Withheld {
+            value,
+            gate: self.gate.clone(),
+            later: Some(Later {
+                look,
+                picture: None,
+            }),
+            leaving: Vec::new(),
+        })
+    }
+}
+
 impl<T: Shielded> Withheld<T> {
     pub(crate) const fn new(
         value: T,

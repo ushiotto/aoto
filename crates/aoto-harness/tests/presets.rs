@@ -303,8 +303,13 @@ fn racks_loaded_into_another_project_render_bit_for_bit_the_same() {
         Ok(())
     });
     done.unwrap_or_else(|error| panic!("{error}"));
-    println!("targets, off, reversed = {:?}", met.get());
-    assert!(met.get().iter().all(|count| *count > 0), "{:?}", met.get());
+    let names = ["targets", "off", "reversed"];
+    aoto_cases::met(
+        names
+            .into_iter()
+            .zip(met.get())
+            .map(|(name, met)| (name, met, 1)),
+    );
 }
 
 /// `TRACK` のラック 1 を動かす LFO を 1 つ足す。パンも一緒に動かす。中に線の引けるつまみがなければ、パンだけ。

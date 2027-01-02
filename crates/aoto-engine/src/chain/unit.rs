@@ -256,8 +256,8 @@ effects! {
     // 音を通さない: 音源と、ノートを加工するデバイス。
     silent: Instrument, Scale, Chord, Arpeggiator;
     // 小さいものは、置き場にじかに。大きいものは箱に入れる: 置き場の大きさは、いちばん大きいものに合わせて、どのデバイスにも要る。
-    in_place: Drive, Crush, Filter, Gain;
-    boxed: Eq, Saturator, Delay, Reverb, Chorus, Compressor, Limiter;
+    in_place: Drive, Crush, Gain;
+    boxed: Filter, Eq, Saturator, Delay, Reverb, Chorus, Compressor, Limiter;
 }
 
 /// 置き場の大きさを見張る: 毎ブロック、鳴っているトラックのすべてのデバイスを、順に読む。大きくなったら、増えたものを箱に入れられないか、
@@ -297,7 +297,7 @@ impl Unit {
 impl Unit {
     pub(super) const fn filter(&self) -> Option<&Filter> {
         match &self.0 {
-            Any::Filter(filter) => Some(filter),
+            Any::Filter(filter) => Some(&**filter),
             _ => None,
         }
     }

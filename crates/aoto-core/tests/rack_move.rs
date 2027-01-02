@@ -180,11 +180,20 @@ fn a_rack_goes_where_an_effect_could_and_nothing_else_changes() {
         Ok(())
     });
     done.unwrap_or_else(|error| panic!("{error}"));
-    println!(
-        "moved, same, refused, past a rack, master, macros = {:?}",
-        met.get()
+    let names = [
+        "moved",
+        "same",
+        "refused",
+        "past a rack",
+        "master",
+        "macros",
+    ];
+    aoto_cases::met(
+        names
+            .into_iter()
+            .zip(met.get())
+            .map(|(name, met)| (name, met, 11)),
     );
-    assert!(met.get().iter().all(|own| *own > 10), "{:?}", met.get());
 }
 
 /// 隣のデバイス 1 つを越えるのは、そのデバイスがラックを越えるのと、同じこと (`device-move`)。鳴らしながらでも、同じ音になる。

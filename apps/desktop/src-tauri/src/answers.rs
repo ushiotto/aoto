@@ -24,15 +24,17 @@ pub fn handle(
     request: &Request,
     from: jobs::From,
 ) -> Result<Numbered, aoto_app::Error> {
-    in_turn(state, request, from, None)
+    in_turn(state, request, from, None, None)
 }
 
 /// [`handle`]。画面が送った順 `turn` が分かっていれば、もう止めた音を出す依頼と、設定を前のものに戻す依頼を断る ([`crate::silence`])。
+/// `tell` は、あとから足すもののない変更を、音声ファイルを見る前に画面に知らせる口。
 fn in_turn(
     state: &AppState,
     request: &Request,
     from: jobs::From,
     turn: Option<&SendTurn>,
+    tell: Option<&dyn Fn(Numbered)>,
 ) -> Result<Numbered, aoto_app::Error> {
     if let Some(turn) = turn {
         state.silence.heard(turn);
@@ -43,6 +45,7 @@ fn in_turn(
     let look = |look| crate::looking::within_limit(&state.looking, look);
     let fetched = ahead.map(|ahead| ahead.read_by(look));
     let saving;
+    let mut whole = false;
     let (view, shown) = {
         let mut app = state.app();
         turn.map_or(Ok(()), |turn| state.silence.in_time(turn))?;
@@ -54,6 +57,7 @@ fn in_turn(
             if let Ok(view) = &view {
                 state.job_started(view, request, from);
                 started = view.started;
+                whole = view.started.is_none() && view.audio.is_none();
             }
             view
         });
@@ -72,6 +76,13 @@ fn in_turn(
             (view, from_window)
         }
     };
+    // 答えないドライブで待つのは、頼んだ CLI だけ。画面には、変わったことを先に知らせる。始まっただけのものと、このあとで音声の状態を
+    // 足すものは、済んでから。表示を写すのは、錠を放してから: 大きな曲では、写すだけで時間がかかる。
+    if let Some(tell) = tell.filter(|_| whole) {
+        if let Some(view) = view.for_others() {
+            tell(state.seeing.finish(view));
+        }
+    }
     let waited = saving.is_some();
     if let Some(asked) = saving {
         // ふつうの保存は、すぐに済む: 答えは、済んだもの。済まなければ、始まったとだけ答える (画面も CLI も、仕事として待つ)。
@@ -114,7 +125,8 @@ pub fn answer(
     request: &Request,
     turn: Option<&SendTurn>,
 ) -> Result<Numbered, Refusal> {
-    in_turn(state, request, jobs::From::Window, turn).map_err(|error| aoto_app::refusal(&error))
+    in_turn(state, request, jobs::From::Window, turn, None)
+        .map_err(|error| aoto_app::refusal(&error))
 }
 
 /// 画面への答え。波形の絵には、表示の全体を付けない。
@@ -165,7 +177,8 @@ pub fn give(
     })
 }
 
-/// CLI からの依頼を実行して、応答と、通ったあとの表示を返す。
+/// CLI からの依頼を実行して、応答を返す。それで変わったことは、`tell` に 1 度だけ渡す ([`reaches_the_window`])。たいていは、CLI が
+/// 音声ファイルを見終えるより先: 答えないドライブで CLI が待っていても、画面は、変わったことを知っている。
 ///
 /// 終える依頼が通ったら、応答を接続に書き終えてから `end` を 1 度呼ぶ (渡すのは、最後まで書けたか)。読まない相手を
 /// 待つのは `aoto_ipc::Limits::write_timeout` (2 秒) まで: そのときも終える (終えてよいことは、もう決まっている)。
@@ -173,15 +186,25 @@ pub fn give(
 pub fn reply_to_cli(
     state: &AppState,
     request: &Request,
+    tell: impl Fn(Numbered),
     end: impl FnOnce(bool) + Send + 'static,
-) -> (aoto_ipc::Reply, Option<Numbered>) {
-    let result = handle(state, request, jobs::From::Cli);
+) -> aoto_ipc::Reply {
+    let told = std::cell::Cell::new(false);
+    let first = |view| {
+        told.set(true);
+        tell(view);
+    };
+    let first = reaches_the_window(request).then_some(&first as &dyn Fn(Numbered));
+    let result = in_turn(state, request, jobs::From::Cli, None, first);
     let reply = aoto_ipc::Reply::new(aoto_app::answer(result.as_deref()));
     if ends_the_app(request, &result) {
-        (reply.then(end), None)
-    } else {
-        (reply, result.ok())
+        return reply.then(end);
     }
+    let late = result.ok().filter(|view| view.started.is_none());
+    if let Some(view) = late.filter(|_| reaches_the_window(request) && !told.get()) {
+        tell(view);
+    }
+    reply
 }
 
 /// 返ってきた `Server` を持っているあいだ、待ち受けが続く。
@@ -189,18 +212,20 @@ pub fn serve_cli(handle_: tauri::AppHandle) -> Option<aoto_ipc::Server> {
     let path = aoto_ipc::socket_path();
     let result = aoto_ipc::serve(&path, move |request: Request| {
         let app = handle_.clone();
-        let (reply, view) = reply_to_cli(&handle_.state::<AppState>(), &request, move |complete| {
-            if !complete {
-                report(format_args!(
-                    "the command line did not read the whole answer to its quit request"
-                ));
-            }
-            closing::end_the_process(&app);
-        });
-        if let Some(view) = view {
-            notify_window(&handle_, view, request);
-        }
-        reply
+        let tell = |view| tell_window(&handle_, view, request.clone());
+        reply_to_cli(
+            &handle_.state::<AppState>(),
+            &request,
+            tell,
+            move |complete| {
+                if !complete {
+                    report(format_args!(
+                        "the command line did not read the whole answer to its quit request"
+                    ));
+                }
+                closing::end_the_process(&app);
+            },
+        )
     });
     match result {
         Ok(server) => Some(server),
@@ -218,22 +243,26 @@ pub fn tell_sounds_seen(handle: &tauri::AppHandle, seen: &SoundsSeen) {
     }
 }
 
-/// CLI から来た依頼で変わったことを、画面に知らせる。読むだけの依頼と、仕事を始めただけの依頼は知らせない
-/// (仕事の結果は、終わったときに知らせる: [`jobs`])。
-pub fn notify_window(handle: &tauri::AppHandle, view: Numbered, request: Request) {
-    if view.started.is_some() {
-        return;
-    }
+/// CLI から来た依頼 `request` で変わったことを、画面に知らせるか。読むだけの依頼と、アプリを終える依頼は知らせない。仕事を始めただけのときも
+/// 知らせない (仕事の結果は、終わったときに知らせる: [`jobs`])。
+fn reaches_the_window(request: &Request) -> bool {
     match request.class() {
         // 音声の設定が変わったことは、`audio_changed` で届く (状態が変わるたびに。画面の外からでも、ひとりでにでも)。
         // ライブラリは文書の外で、画面にはまだ出ない。
         RequestClass::Read
         | RequestClass::Check
         | RequestClass::Settings
-        | RequestClass::Library => {}
+        | RequestClass::Library => false,
         RequestClass::Command(_) | RequestClass::Document => {
-            tell_window(handle, view, request);
+            !matches!(request, Request::Quit { .. })
         }
+    }
+}
+
+/// 画面の外で変わったことを、画面に知らせる ([`reaches_the_window`])。
+pub fn notify_window(handle: &tauri::AppHandle, view: Numbered, request: Request) {
+    if view.started.is_none() && reaches_the_window(&request) {
+        tell_window(handle, view, request);
     }
 }
 

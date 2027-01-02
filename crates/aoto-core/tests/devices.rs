@@ -330,7 +330,12 @@ fn every_parameter_accepts_its_range_and_refuses_everything_else_without_changin
 fn every_parameter_says_how_long_a_change_takes() {
     use aoto_core::{MixParam, SampleRate, Smoothing};
     let five = Smoothing::Ramp { ms: 5 };
-    for param in [ParamId::GainDb, ParamId::CutoffHz, ParamId::Resonance] {
+    for param in [
+        ParamId::GainDb,
+        ParamId::Filter,
+        ParamId::CutoffHz,
+        ParamId::Resonance,
+    ] {
         assert_eq!(param.descriptor().smoothing, five, "{param}");
     }
     for param in [
@@ -339,7 +344,6 @@ fn every_parameter_says_how_long_a_change_takes() {
         ParamId::Distortion,
         ParamId::CrushBits,
         ParamId::CrushRateHz,
-        ParamId::Filter,
     ] {
         assert_eq!(param.descriptor().smoothing, Smoothing::Step, "{param}");
     }
@@ -359,12 +363,13 @@ fn every_parameter_says_how_long_a_change_takes() {
     assert_eq!(frames(five, 44_100), 220);
     assert_eq!(frames(Smoothing::Ramp { ms: 10 }, 44_100), 441);
     assert_eq!(frames(Smoothing::Step, 48_000), 0);
-    // 動かしている途中の値がある (数か、スイッチ) パラメータだけが、時間をかけて動く。歪みの形は、前と後の形を混ぜて動く。
+    // 動かしている途中の値がある (数か、スイッチ) パラメータだけが、時間をかけて動く。サチュレーターの形とフィルターの種類は、
+    // 前と後の音を混ぜて動く。
     for param in ParamId::all() {
         let descriptor = param.descriptor();
         if let Smoothing::Ramp { ms } = descriptor.smoothing {
             assert!((1..=50).contains(&ms), "{param}: {ms} ms");
-            let blended = param == ParamId::SatShape;
+            let blended = matches!(param, ParamId::SatShape | ParamId::Filter);
             assert!(blended || descriptor.default.level().is_some(), "{param}");
         }
     }

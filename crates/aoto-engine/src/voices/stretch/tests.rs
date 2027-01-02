@@ -204,5 +204,8 @@ fn a_loop_with_time_to_fold_sounds_as_it_did_to_the_bit() {
     });
     run.unwrap_or_else(|error| panic!("{error}"));
     // 比べているのが、本当に違う 2 つの決め方であること。
-    assert!(same.get() > 20 && other.get() > 5, "{same:?} {other:?}");
+    aoto_cases::met([
+        ("時間が足りて、同じ", same.get(), 21),
+        ("足りなくて、違う", other.get(), 6),
+    ]);
 }

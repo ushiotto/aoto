@@ -96,6 +96,9 @@ CI の `test` は、Rust のテストを組に分けて、別々のマシンで�
   aoto-harness knob_writing`)。めったに起きない例を探すときと、ランダムなテストを足した・直したときに使う。
 - まれな例が見つかったら、出てきた `cc …` の行を `proptest-regressions` のファイルに足し、直しと一緒に、それだけの PR にする。
   次からは、普段の CI が必ずその例を試す。
+- 例が見たい場面に何度当たったかは、`aoto_cases::met([(場面, 回数, 下限)])` で確かめる (`TestRunner::new` のあとで、自分で比べると
+  `check.sh ci` が落ちる)。「性質は、どの例でも成り立った」と言って落ちたら、壊れたのではなく、当たりが足りない。下限を下げる前に、
+  作る例を、その場面に当たりやすくする。
 - 種は、テストのファイルの場所で探される。`proptest!` を別のファイルへ動かしたら、種も一緒に `git mv` する
   (忘れると `aoto-harness/tests/stored_failures.rs` が落ちる)。
 
@@ -306,6 +309,7 @@ PR を squash マージした commit の中身 (git の tree) は、PR の `desk
 | スクリーンショットの台本に、ファイルの形式の版で変わる値 (保存したファイルの指紋) を残さない | `aoto-harness/tests/gui_dialogs.rs` の `Place::pin_versions` (残っていると止まる) | 3 |
 | 音を止める依頼は、答えの返らない依頼を 100 ms で追い越し、先に頼んだ起動は、あとから鳴らない | 型 (`src/logic/silencing.ts` の表は、再生の Command と、文書の外の依頼のすべてを決める)、`src/logic/outboxStop.test.ts`、`src/test/appStop.test.tsx`、`apps/desktop/src-tauri/src/answers_tests.rs` | 1・3 |
 | 画面が待つのを諦めた設定 (音声・MIDI・試し聞き) は、あとから選んだ設定を元に戻さない | 型 (`src/logic/silencing.ts` の表)、`apps/desktop/src-tauri/src/answers_tests.rs` の `a_setting_given_up_by_the_window_never_undoes_a_newer_one` | 1・3 |
+| CLI の編集は、その CLI がドライブを待っていても画面に届く。1 度だけ、した順に、記録が書けてから | `apps/desktop/src-tauri/src/answers_tests.rs`・`journalist_tests.rs`・`saving_tests.rs` の `the_window_hears_of_…`・`the_window_does_not_hear_…` | 3 |
 | 送らなかった操作の数を知らせる。答えが返らない依頼は、待ちを知らせ、10 秒でやめて読み直す (送り直さない) | `src/logic/outboxTimeout.test.ts`、`sessionStatus.test.ts`、`src/test/appRace.test.tsx` | 3 |
 | 番号は 1 始まり | 同 `numbers_are_one_based_so_zero_is_never_valid` / `number_one_is_the_first_and_the_count_is_the_last` | 3 |
 | ID の種類 (track / scene / clip / note) を取り違えない。ID を数から作らない | 種類ごとに別の型で、中身は非公開 (`aoto-core/src/ids.rs`。先頭の `compile_fail` が確かめる) | 1 |

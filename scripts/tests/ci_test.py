@@ -1028,7 +1028,50 @@ def fixed_cases(source):
     return found + [own[0] for own in bare]
 
 
+def own_floors(source):
+    """毎回違う例で回したあと、当たった回数を、aoto_cases::met を通さずに比べているところ。落ちたとき、性質が破れたのと見分けがつかない。"""
+    found = []
+    source = re.sub(r"//[^\n]*", "", source)
+    for body in re.finditer(r"^( *)(?:pub(?:\([^)]*\))? )?fn \w+[^\n]*\{\n(.*?)^\1\}$", source, re.M | re.S):
+        # 中の閉包の assert は、例ごとのもの。整形された関数のいちばん外の段だけを見る。
+        outside = rf"^{body[1]}    (?:debug_)?assert!\(.*?\);$|^{body[1]}    for [^\n]*\{{\n.*?^{body[1]}    \}}$"
+        begun = body[2].find("TestRunner::new(")
+        if begun < 0:
+            continue
+        for own in re.finditer(outside, body[2][begun:], re.M | re.S):
+            if "assert!" in own[0] and re.search(r"\s(?:[<>]=?)\s", own[0]):
+                found.append(" ".join(own[0].split()))
+    return found
+
+
 class Cases(unittest.TestCase):
+    def test_what_random_examples_met_is_counted_in_one_place(self):
+        found = []
+        for folder in ("crates", "apps/desktop/src-tauri"):
+            for path in sorted((ROOT / folder).rglob("*.rs")):
+                inside = path.relative_to(ROOT)
+                if "target" not in inside.parts:
+                    found += [f"{inside}: {own}" for own in own_floors(path.read_text(encoding="utf-8"))]
+        self.assertEqual(
+            found,
+            [],
+            "毎回違う例が場面に当たった回数は、`aoto_cases::met([(場面, 回数, 下限)])` で確かめてください。"
+            "足りずに落ちたとき、性質が破れたのではないことと、直し方を言います",
+        )
+
+    def test_each_floor_of_ones_own_is_found(self):
+        run = "fn own() {\n    let mut runner = TestRunner::new(aoto_cases::usual(9));\n    runner.run(&x, |x| {\n        assert!(x > 1);\n        Ok(())\n    });\n%s\n}\n"
+        for wrong in (
+            "    assert!(met.get() > 5);",
+            "    assert!(met.iter().all(|own| *own >= 5), \"{met:?}\");",
+            "    assert!(\n        few * 50 <= all,\n        \"few\"\n    );",
+            "    for what in wanted {\n        assert!(met[what] > 5);\n    }",
+        ):
+            self.assertEqual(len(own_floors(run % wrong)), 1, wrong)
+            self.assertEqual(own_floors((run % wrong).replace("::new(aoto_cases::usual(9))", "::deterministic()")), [], wrong)
+        for right in ("    aoto_cases::met([(\"a\", met.get(), 5)]);", "    assert!(found.is_empty(), \"{found:?}\");", ""):
+            self.assertEqual(own_floors(run % right), [], right)
+
     def test_every_random_test_takes_its_number_from_one_place(self):
         found = []
         for folder in ("crates", "apps/desktop/src-tauri"):

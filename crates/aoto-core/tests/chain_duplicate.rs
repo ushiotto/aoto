@@ -82,13 +82,15 @@ struct Start {
 fn start() -> impl Strategy<Value = Start> {
     let level = prop::sample::select(vec![0.0_f32, -0.0, 6.0, -70.0, -3.3]);
     let chain = (0_usize..4, (level, any::<bool>()));
+    // バイパス (5) は、多めに: 入る余地のあるチェーンの中のデバイスに当たったものだけが、数に入る。
+    let how = prop_oneof![7 => 0_u8..7, 3 => Just(5)];
     (
         4_usize..=15,
         0_usize..4,
         prop::collection::vec(chain, 1..=4),
         prop::collection::vec(0_usize..=8, 0..4),
         prop_oneof![4 => Just(0_usize), 1 => Just(1)],
-        prop::collection::vec((0_u8..7, 2_usize..17), 0..12),
+        prop::collection::vec((how, 2_usize..17), 0..24),
     )
         .prop_map(|(effects, first, chains, macros, host, driven)| Start {
             effects,
@@ -371,11 +373,24 @@ fn a_copy_is_the_same_chain_and_removing_it_leaves_no_trace() {
         },
     );
     done.unwrap_or_else(|error| panic!("{error}"));
-    println!(
-        "went, refused, master, macros, empty, stayed, full rack, full chain, full macro, bypassed = {:?}",
-        met.get()
+    let names = [
+        "went",
+        "refused",
+        "master",
+        "macros",
+        "empty",
+        "stayed",
+        "full rack",
+        "full chain",
+        "full macro",
+        "bypassed",
+    ];
+    aoto_cases::met(
+        names
+            .into_iter()
+            .zip(met.get())
+            .map(|(name, met)| (name, met, 6)),
     );
-    assert!(met.get().iter().all(|own| *own > 5), "{:?}", met.get());
 }
 
 /// マスターの曲の時間の線も、もとのデバイスに残る。そう言う。
