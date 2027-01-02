@@ -111,6 +111,17 @@ pub fn opened_to(lines: &[Envelope], racks: &[Rack], target: Automated) -> Optio
     ))
 }
 
+/// マクロの位置の点 `points` を、そのマクロが回す `target` の値にしたもの。だれも回していなければ、空。
+pub(crate) fn through_to(
+    racks: &[Rack],
+    target: Automated,
+    points: &[EnvelopePoint],
+) -> Vec<EnvelopePoint> {
+    let turning = crate::macros::turning(racks, target);
+    let own = turning.and_then(|own| own.targets.iter().find(|own| own.place() == target));
+    own.map_or_else(Vec::new, |own| through(own, points))
+}
+
 /// マクロの位置の点 `points` を、`target` の値にしたもの。
 fn through(target: &MacroTarget, points: &[EnvelopePoint]) -> Vec<EnvelopePoint> {
     let flips = target.to < target.from;

@@ -2,9 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use aoto_app::ProtectionWatch;
+use aoto_app::{MovingFeed, ProtectionWatch};
 use aoto_ipc::{JobChange, Meters, Protection, Recording, RecordingChange, TakeResult};
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter, Listener, Manager};
 
 use crate::answers::notify_window;
 use crate::state::AppState;
@@ -176,16 +176,34 @@ impl MeterFeed {
     }
 }
 
-/// 窓が見えているあいだ、メーターの値を画面に送る。値は CLI の `aoto --live meters` ([`Request::Meters`]) と同じ。
+/// 線が動かしている値の知らせ ([`aoto_ipc::MovingChange`])。
+pub const MOVING: &str = "moving";
+/// 画面が、線が動かしている先の並びを頼む知らせ: 開いたとき・開き直したとき。答えは、次の [`MOVING`]。
+pub const MOVING_WANTED: &str = "moving_wanted";
+
+/// 画面が並びを頼むのを、聞きはじめる。
+pub fn listen(handle: &AppHandle) {
+    let app = handle.clone();
+    handle.listen(MOVING_WANTED, move |_| {
+        app.state::<AppState>().want_moving();
+    });
+}
+
+/// 窓が見えているあいだ、メーターの値と、線が動かしている値を画面に送る。どちらも、刻みは同じ。メーターの値は CLI の `aoto --live meters` ([`Request::Meters`]) と同じ。
 /// 読むだけで、文書も通し番号も音も変えない。プロジェクトは運ばない (1 秒に 20 回、曲ぜんぶを JSON にしない)。
 pub fn metering() -> impl FnMut(&AppHandle, &AppState) + Send {
     let mut feed = MeterFeed::default();
+    let mut moving = MovingFeed::default();
     move |handle, state| {
         let visible = handle.get_webview_window("main").is_some_and(|window| {
             window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false)
         });
         let now = feed.next(visible, || state.meters());
         if let Some(Err(e)) = now.map(|meters| handle.emit("meters", meters)) {
+            report(format_args!("could not notify the window: {e}"));
+        }
+        let now = state.moving(&mut moving, visible);
+        if let Some(Err(e)) = now.map(|change| handle.emit(MOVING, change)) {
             report(format_args!("could not notify the window: {e}"));
         }
     }

@@ -14,6 +14,7 @@ mod found;
 mod macro_song;
 mod macros;
 mod model;
+mod moving;
 mod notes;
 mod overdub;
 mod punch;

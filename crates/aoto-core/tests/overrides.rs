@@ -414,7 +414,8 @@ fn an_overridden_value_is_not_driven_and_the_file_does_not_know() {
     let track = &s.project().tracks[0];
     let sounding = (track.id, track.clips[0].as_ref().expect("clip").id);
     let driven = driven_values(s.project(), [sounding], |_| false, s.runtime().overrides());
-    let targets: Vec<Automated> = driven.iter().map(|own| own.target).collect();
+    let straight = driven.iter().filter_map(|own| own.target.straight().ok());
+    let targets: Vec<Automated> = straight.collect();
     assert_eq!(targets.len(), TARGETS.len() - 1);
     assert!(!targets.contains(&Automated::TrackMix {
         param: MixParam::Pan
@@ -672,7 +673,7 @@ fn lines_along_the_song_drive_where_no_clip_does() {
         let found = driven_values(s.project(), playing, on_the_song, s.runtime().overrides());
         let own = found
             .iter()
-            .filter(|own| own.target == id(s, 1, PAN) || own.track != Host::Track(first));
+            .filter(|own| own.target == id(s, 1, PAN).into() || own.track != Host::Track(first));
         own.map(|own| (own.track, own.clip)).collect()
     };
     let third = s.project().tracks[2].id;

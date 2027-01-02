@@ -197,6 +197,8 @@ export type { MixParam } from "./MixParam";
 export type { Monitor } from "./Monitor";
 export type { MonitorState } from "./MonitorState";
 export type { Monitoring } from "./Monitoring";
+export type { MovingChange } from "./MovingChange";
+export type { MovingTarget } from "./MovingTarget";
 export type { NewNote } from "./NewNote";
 export type { NoMacro } from "./NoMacro";
 export type { NoRackChain } from "./NoRackChain";
