@@ -37,10 +37,11 @@ impl Movers {
     pub fn of(project: &Project, runtime: &Runtime, report: &LaunchReport) -> Self {
         let (mut clips, mut away) = (Vec::new(), Vec::new());
         for track in project.tracks.iter().map(|own| own.id) {
-            match runtime.heard_on(project, report, track) {
-                Ok((clip, origin)) => clips.push((track, clip, origin)),
-                Err(true) => continue,
-                Err(false) => {}
+            let course = runtime.course(project, report, track);
+            match course.active {
+                Some((clip, own)) => clips.push((track, clip, own.origin)),
+                None if course.in_song => continue,
+                None => {}
             }
             away.push(track);
         }

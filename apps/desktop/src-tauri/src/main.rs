@@ -45,6 +45,8 @@ mod midi;
 mod midi_devices;
 #[cfg(test)]
 mod midi_tests;
+#[cfg(test)]
+mod moving_tests;
 mod performing;
 mod places;
 mod preferences;

@@ -273,11 +273,11 @@ pub struct TrackSource {
 }
 
 /// トラック 1 つの、エンジンの報告に、まだ当たっていない依頼を重ねたもの ([`Runtime::course`])。
-struct Course<'a> {
+pub(crate) struct Course<'a> {
     /// 鳴っている起動の、クリップと報告。
-    active: Option<(ClipId, ActiveReport)>,
+    pub(crate) active: Option<(ClipId, ActiveReport)>,
     /// 起動が鳴っていないとき、曲を鳴らしているか (でなければ、止めてある)。
-    in_song: bool,
+    pub(crate) in_song: bool,
     /// 待っている依頼と、起きる拍。
     queued: Option<(&'a LaunchRequest, Option<Beats>)>,
 }
@@ -1316,7 +1316,12 @@ impl Runtime {
     }
 
     /// `track` の、いまの出所と、待っているもの。エンジンの報告に、まだ当たっていない依頼を順に重ねる。
-    fn course(&self, project: &Project, report: &LaunchReport, track: TrackId) -> Course<'_> {
+    pub(crate) fn course(
+        &self,
+        project: &Project,
+        report: &LaunchReport,
+        track: TrackId,
+    ) -> Course<'_> {
         let requests = self.requests_of(track);
         let lane = report.lanes.iter().find(|lane| lane.track == track);
         let find = |launch: u64| {
@@ -1363,18 +1368,6 @@ impl Runtime {
             }
         }
         course
-    }
-
-    /// `track` で鳴っているクリップと、その頭。なければ、曲を鳴らしているか。[`slots`](Self::slots) と [`sources`](Self::sources) が言うものと同じ。
-    pub(crate) fn heard_on(
-        &self,
-        project: &Project,
-        report: &LaunchReport,
-        track: TrackId,
-    ) -> Result<(ClipId, ClipOrigin), bool> {
-        let course = self.course(project, report, track);
-        let active = course.active.map(|(clip, own)| (clip, own.origin));
-        active.ok_or(course.in_song)
     }
 
     /// トラックの音の出所。曲を鳴らしていて、何も待っていないトラックは入らない。

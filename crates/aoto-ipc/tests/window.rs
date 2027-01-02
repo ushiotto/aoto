@@ -36,6 +36,8 @@ const WINDOW_ONLY: &[&str] = &[
     "OnDisk",
     "FilesSeen",
     "OverdubChange",
+    "MovingChange",
+    "MovingTarget",
     "PerformanceChange",
     "PerformedTrack",
     "PerformedSpan",
