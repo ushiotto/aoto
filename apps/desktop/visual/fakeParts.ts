@@ -4,7 +4,8 @@ import { drawnDisk } from "../src/logic/onDisk";
 import type { ClipRequest, LineRequest } from "../src/logic/request";
 import type { SentOutcome } from "../src/logic/refusal";
 import { createOpenedLines } from "../src/test/linesSent";
-import { clipOf, createOpened, createSentLists, summarize } from "../src/test/summary";
+import { createSentLists } from "../src/test/sentLists";
+import { clipOf, createOpened, summarize } from "../src/test/summary";
 import type { View } from "../src/types";
 import type { WholeView } from "./stage";
 

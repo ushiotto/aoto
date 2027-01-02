@@ -1,11 +1,11 @@
 // スロットの中身が届かなかったトラック: 分かるまで、ボタンでもキーでも、そこにあるクリップを変えられない。開いている欄は、そのまま。
-import { act, fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import * as api from "../api";
-import { answering, external, requests, sent } from "./appHarness";
-import { advance, app, forWindow } from "./appRole";
+import { answering, requests, sent } from "./appHarness";
+import { app } from "./appRole";
 import { down, move, settled, up } from "./chainHarness";
 import { clip, note, track } from "./fixtures";
+import { loseLists } from "./lostLists";
 import { contentReads, HOOK, notes, onlyNote, openRiff, songOf } from "./openClipSteps";
 
 vi.mock(import("../api"));
@@ -24,26 +24,10 @@ async function loseSlots(riffNotes = [note({ id: 101, pitch: 48 })]) {
   const [bass = track(), lead = track()] = song.tracks;
   const riff = clip({ id: 50, name: "Riff", notes: riffNotes });
   const changed = { ...bass, clips: track({ clips: [riff, clip({ id: 52, name: "New" })] }).clips };
-  const execute = vi.mocked(api.execute).getMockImplementation();
-  let open: (() => void) | undefined;
-  const gate = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  vi.mocked(api.execute).mockImplementation(async (request) => {
-    if (request.op === "show") await gate;
-    const outcome = await execute?.(request);
-    if (!outcome) throw new Error("no app");
-    return outcome;
-  });
-  forWindow(advance({ revision: 1, project: { ...song, tracks: [changed, lead] } }));
-  act(() => {
-    external({}, { op: "audio_restart" });
-  });
-  await settled();
+  const deliver = await loseLists({ ...song, tracks: [changed, lead] });
   expect(slots()).toEqual([]);
   return async () => {
-    open?.();
-    await settled();
+    await deliver();
     expect(slots()).toHaveLength(app.current.project.scenes.length);
   };
 }

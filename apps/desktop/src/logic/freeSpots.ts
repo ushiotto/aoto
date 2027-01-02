@@ -18,9 +18,10 @@ export function freeScenes(project: Project, track: Track, scene: SceneId): Scen
         .map((slot) => slot.scene.id);
 }
 
-/** `track` の、`note` から上の空いているノート。足せるパッドの数まで。 */
-export function freeNotes(track: Track, note: number): number[] {
+/** `track` の、`note` から上の空いているノート。足せるパッドの数まで。まだ分からなければ null。 */
+export function freeNotes(track: Track, note: number): number[] | null {
   const pads = padsOf(track);
+  if (pads === null) return null;
   const above = Array.from({ length: Math.max(LAST_NOTE + 1 - note, 0) }, (_, index) => note + index);
   return above.filter((one) => pads.every((pad) => pad.note !== one)).slice(0, PAD_LIMITS.pads - pads.length);
 }

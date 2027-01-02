@@ -5,21 +5,37 @@ import type { ScreenCommand } from "./action";
 import { padKey } from "./owner";
 import type { PadPlayRequest } from "./request";
 import { assetOf } from "./sampler";
+import { lacksPads } from "./toldLists";
 
 /** `track` の音源がドラムか。パッドは、ほかの音源を選んでいるあいだも残っているが、鳴らない。 */
 export const isDrums = ({ devices }: { devices: readonly Device[] }): boolean =>
   devices.some((device) => device.kind === "instrument" && device.instrument === "drums");
 
-export const padsOf = ({ pads = [] }: Pick<Track, "pads">): readonly Pad[] => pads;
+type HasPads = Pick<Track, "pads">;
+/**
+ * トラックのパッド。まだ分からなければ null: 「空のマス」とも「もう無い」とも言えない。1 枚も無いトラックには、並びそのものが無いので、
+ * 分からないなら、少なくとも 1 枚はある。見つからなくても困らないところだけ、{@link knownPads} を使う。
+ */
+export const padsOf = ({ pads }: HasPads): readonly Pad[] | null => (pads === undefined ? [] : pads.list);
+/** 分かっているパッドだけ。見つからなくても「無い」とは言えない。 */
+export const knownPads = (track: HasPads): readonly Pad[] => padsOf(track) ?? [];
 
-/** `project` の中の、パッド `id` と、それがあるトラック。もう無ければ null。 */
+/** パッドの分かっているトラック。マス目 (src/logic/padGrid.ts) は、これからだけ作る。 */
+export type Kit = Track & { pads?: { at: number; list: Pad[] } };
+export const isKit = (track: Track): track is Kit => padsOf(track) !== null;
+
+/** `project` の中の、パッド `id` と、それがあるトラック。もう無いか、分からなければ null。 */
 export function findPad(project: Project, id: PadId): { track: Track; pad: Pad } | null {
   for (const track of project.tracks) {
-    const pad = padsOf(track).find((own) => own.id === id);
+    const pad = knownPads(track).find((own) => own.id === id);
     if (pad !== undefined) return { track, pad };
   }
   return null;
 }
+
+/** パッド `id` があるか、まだ読んでいない並びにあるかもしれない。「もう無い」と言えるのは、これが偽のときだけ。 */
+export const padMayBeThere = (project: Project, id: PadId): boolean =>
+  findPad(project, id) !== null || lacksPads(project);
 
 /** パッド `id` で鳴る音の名前: どのパッドの、どの音声ファイルの、どの中身か。音がなければ null。 */
 export function padSound(project: Project, id: PadId): string | null {

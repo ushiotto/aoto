@@ -7,7 +7,7 @@ import { isClipKnob, type KnobParam } from "./chain";
 import { clipIn, clipSoundOf, mayBeThere } from "./clips";
 import { findDevice } from "./devices";
 import { chainKey, clipOwner, macroKey, padOwner, sendKey, type Owner } from "./owner";
-import { padSound } from "./pads";
+import { findPad, padMayBeThere, padSound } from "./pads";
 import { isPlace, soundOf } from "./sampler";
 
 /** つまみの持ち主と、そのとき鳴らしていた音 (どの音声ファイルの、どの中身か。音に関わらないなら null)。 */
@@ -36,9 +36,11 @@ export const holdingMacro = (macro: MacroId): Held => ({ owner: macroKey(macro),
 export const sameHeld = (a: Held, b: Held, params: readonly KnobParam[]): boolean =>
   a.owner === b.owner && (a.sound === b.sound || !params.some((param) => isClipKnob(param) || isPlace(param)));
 
-/** クリップが見つからないが、まだ読んでいない並びにあるかもしれない。送るときに、また確かめる。 */
+/** クリップかパッドが見つからないが、まだ読んでいない並びにあるかもしれない。送るときに、また確かめる。 */
 const isUnread = (project: Project, owner: Owner): boolean => {
   const clip = clipOwner(owner);
+  const pad = padOwner(owner);
+  if (pad !== null) return findPad(project, pad) === null && padMayBeThere(project, pad);
   return clip !== null && clipIn(project, clip) === null && mayBeThere(project, clip);
 };
 /** `held` に対して決めた `params` の値が、`project` でも、見ていた音のものか。 */

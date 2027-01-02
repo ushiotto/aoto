@@ -1,6 +1,6 @@
 // 画面の操作を、依頼にするまでの決まり: 送る Command、ジェスチャーの合言葉、行く末を知らせるところ。いつ送るかは src/logic/editor.ts。
 import type { Project, Request, View } from "../types";
-import { isFromNow, refusedBy, told, withinOf, type Action, type Ends, type SentCommand } from "./action";
+import { endsOf, isFromNow, refusedBy, told, withinOf, type Action, type SentCommand } from "./action";
 import { endGesture, gestureKey, grippedGesture, nextGesture, type Gesture } from "./gesture";
 import { edgeOf, type Send } from "./hand";
 import type { Made } from "./heardSteps";
@@ -11,9 +11,6 @@ import { believedOf } from "./request";
 
 /** 送ったもの (送らなかったもの) の行く末を、画面に出す。 */
 export type Show = (delivery: Delivery) => void;
-
-const endsOf = (action: Action): Ends =>
-  "alone" in action || "steps" in action || "confirmed" in action ? action : {};
 
 /** 作った依頼を、これから送る。送るなら、行く末を待つところに知らせる。 */
 export function sending<T extends Request | null>(action: Action, command: SentCommand, base: View, request: T): T {

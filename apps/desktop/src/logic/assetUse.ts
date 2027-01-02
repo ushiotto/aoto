@@ -3,11 +3,11 @@
 // (答え合わせ: src/test/assetUses.test.ts)。
 import type { AssetId, Project, Track } from "../types";
 import { knownClips, isNoteClip } from "./clips";
-import { padsOf } from "./pads";
+import { knownPads } from "./pads";
 
 const uses = (track: Track, asset: AssetId): boolean =>
   track.devices.some((device) => device.kind === "instrument" && device.sample === asset) ||
-  padsOf(track).some(({ sample }) => sample === asset) ||
+  knownPads(track).some(({ sample }) => sample === asset) ||
   [...knownClips(track), ...(track.song?.list ?? []).map(({ clip }) => clip)].some(
     (clip) => clip !== null && !isNoteClip(clip) && clip.audio.asset === asset,
   );

@@ -2,7 +2,7 @@
 import type { Project, Scene, SoundEntry, Track, TrackId } from "../types";
 import { DRAG_THRESHOLD, type Pointing, type SlotMark } from "./clipMoves";
 import { foundTargets, sourceTarget, unusable, type FoundTarget } from "./foundImport";
-import { isPlaceThere, PADS_FULL, padTarget, type PadLanding, type PadPlace } from "./foundPads";
+import { isPlaceThere, padTarget, whyNoPad, type PadLanding, type PadPlace } from "./foundPads";
 import type { SourceLanding } from "./foundSource";
 import { plain } from "./plainText";
 import { isSelected, isSlotThere, type Slot } from "./slots";
@@ -98,7 +98,7 @@ export function arrivalAt(project: Project, name: string, { over: at, pad }: Und
   if (pad !== null && !busy) {
     const target = padTarget(project, pad);
     return target === null
-      ? { ...none, words: PADS_FULL }
+      ? { ...none, words: whyNoPad(project, pad) }
       : { ...none, words: `「${name}」を ${target.label} に取り込む`, target };
   }
   const target = foundTargets(project, at).find(

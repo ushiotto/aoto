@@ -3,7 +3,7 @@
 // 1 マスは、パッドではなくノート 1 つ。空のマスも選べ (そこに足す)、強さで分けた何枚かは、1 マスに重なる。
 import type { Pad, PadId, Project, SampleStatus, Track, View } from "../types";
 import { exitOf, type Exit } from "./padExits";
-import { padsOf } from "./pads";
+import { knownPads, type Kit } from "./pads";
 import { plain } from "./plainText";
 import { noteName } from "./rollMath";
 import { assetOf } from "./sampler";
@@ -45,13 +45,13 @@ export function noteToward(note: number, arrow: Arrow): number {
 }
 
 /** ノート `note` のパッド (弱い順)。 */
-export const layersOn = (track: Track, note: number): Pad[] =>
-  padsOf(track)
+export const layersOn = (track: Kit, note: number): Pad[] =>
+  knownPads(track)
     .filter((pad) => pad.note === note)
     .toSorted((a, b) => a.low - b.low);
 
 /** そのマスで選ぶパッド。`pad` がそこにもう無ければ、いちばん弱いもの。 */
-export const chosenOn = (track: Track, { note, pad }: Pick<PadChoice, "note" | "pad">): Pad | null => {
+export const chosenOn = (track: Kit, { note, pad }: Pick<PadChoice, "note" | "pad">): Pad | null => {
   const layers = layersOn(track, note);
   return layers.find(({ id }) => id === pad) ?? layers.at(0) ?? null;
 };
@@ -113,7 +113,7 @@ export interface PadCell {
 const exitWords = ({ name, resting }: Exit): string => (resting ? `出口 ${name} は休み` : `出口 ${name}`);
 
 /** 見えている 16 マス。描く順 (上の段から、左から右)。いちばん低いノートが左下。 */
-export function cellsOf(view: Seen, track: Track, lowest: number, choice: PadChoice | null): PadCell[] {
+export function cellsOf(view: Seen, track: Kit, lowest: number, choice: PadChoice | null): PadCell[] {
   const cells: PadCell[] = [];
   for (let row = SIDE - 1; row >= 0; row -= 1)
     for (let column = 0; column < SIDE; column += 1) {
@@ -150,8 +150,8 @@ export function cellsOf(view: Seen, track: Track, lowest: number, choice: PadCho
 }
 
 /** 見えていないところにあるパッドの枚数。 */
-export function padsOutside(track: Track, lowest: number): { below: number; above: number } {
-  const notes = padsOf(track).map(({ note }) => note);
+export function padsOutside(track: Kit, lowest: number): { below: number; above: number } {
+  const notes = knownPads(track).map(({ note }) => note);
   return {
     below: notes.filter((note) => note < lowest).length,
     above: notes.filter((note) => note >= lowest + CELLS).length,

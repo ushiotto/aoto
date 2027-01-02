@@ -1,4 +1,4 @@
-// トラックの並び (スロットと、曲の配置) の、ただ 1 つの持ち主。並びは、読んだときと、変わったときにだけ、表示に付いて届く (付かないトラックには、番号だけが
+// トラックの並び (スロット、曲の配置、ドラムのパッド) の、ただ 1 つの持ち主。並びは、読んだときと、変わったときにだけ、表示に付いて届く (付かないトラックには、番号だけが
 // ある)。ここは、届いた並びを番号と一緒に持ち、そのあとに届く表示に、番号が合えば入れる。合うものが無ければ読む。部品は読まない。
 //
 // アプリから届いた表示 (`SentView`) は、ここを通って初めて、画面の表示 (`View`) になる: 通し忘れると、型が合わない。無い並びは null で、
@@ -42,19 +42,20 @@ export function createHeldLists({ read, after, filled }: HeldListsDeps): HeldLis
   let asking = false;
 
   const keep = ({ project }: SentView) => {
-    for (const { id, clips, song } of project.tracks) {
+    for (const { id, clips, song, pads } of project.tracks) {
       const known = held.get(id);
-      const [slots, placed] = [newer(clips, known?.clips), newer(song, known?.song)];
-      held.set(id, { ...(slots && { clips: slots }), ...(placed && { song: placed }) });
+      const [slots, placed, kit] = [newer(clips, known?.clips), newer(song, known?.song), newer(pads, known?.pads)];
+      held.set(id, { ...(slots && { clips: slots }), ...(placed && { song: placed }), ...(kit && { pads: kit }) });
     }
   };
   const drawn = ({ on_disk: disk, ...sent }: SentView, own: ReadonlyMap<TrackId, Held>): View => {
-    const tracks = sent.project.tracks.map(({ clips, song, ...track }): Track => {
+    const tracks = sent.project.tracks.map(({ clips, song, pads, ...track }): Track => {
       const known = own.get(track.id);
       return {
         ...track,
         clips: filledFrom(clips, known?.clips),
         ...(song && { song: filledFrom(song, known?.song) }),
+        ...(pads && { pads: filledFrom(pads, known?.pads) }),
       };
     });
     return { ...sent, ...drawnDisk(disk), project: { ...sent.project, tracks } };

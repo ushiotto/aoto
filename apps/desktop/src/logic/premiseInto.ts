@@ -1,8 +1,10 @@
 // 音の入る先が、押したときに見ていたままか (src/logic/premise.ts の一部)。
 import type { ImportTarget, SlotRef, Spread, View } from "../types";
 import { clipsOf } from "./clips";
-import { sameInstrument, samePad, sameSampler, sameSound, sameTable, trackIn } from "./premiseParts";
+import { samePad } from "./premisePads";
+import { sameInstrument, sameSampler, sameSound, sameTable, trackIn } from "./premiseParts";
 import { freeNotes, freeScenes } from "./freeSpots";
+import { knownPads, padsOf } from "./pads";
 import { isEmptyFor, openBlank, slotAt } from "./slots";
 
 const SLOT_TAKEN = "そのスロットは、もう空ではないか、無くなっています。何もしていません";
@@ -12,6 +14,7 @@ const SAMPLER_CHANGED = "そのサンプラーは、もう無いか、別の音�
 const TABLE_CHANGED = "そのトラックは、もう無いか、音源か表が替わっています。何もしていません";
 const PAD_CHANGED = "そのパッドは、もう無いか、別の音に替わっています。何もしていません";
 const NOTE_TAKEN = "そのトラックは、もう無いか、音源が替わったか、そのノートのパッドができています。何もしていません";
+const PADS_UNREAD = "そのトラックのパッドを、まだ読んでいます。何もしていません";
 const SPOTS_CHANGED = "落としたところの空きが、見ていたときと変わっています。何もしていません";
 const NO_SCENE = "そのシーンは、もうありません。何もしていません";
 
@@ -19,6 +22,12 @@ const NO_SCENE = "そのシーンは、もうありません。何もしてい�
 export const slotTaken = ({ track }: SlotRef, { project }: View): string => {
   const own = typeof track === "number" ? undefined : trackIn(project, track);
   return own && clipsOf(own) === null ? SLOT_UNREAD : SLOT_TAKEN;
+};
+
+/** 依頼が指すトラックに、まだ読んでいないパッドがあるか。 */
+const padsUnread = ({ track }: Pick<SlotRef, "track">, { project }: View): boolean => {
+  const own = typeof track === "number" ? undefined : trackIn(project, track);
+  return own !== undefined && padsOf(own) === null;
 };
 
 /** 依頼が指すスロットが、まだ空のスロットか。画面は、いつも ID で指す。 */
@@ -53,10 +62,11 @@ export function spreadObjection(into: Spread, count: number, seen: View, now: Vi
   const spots = ({ project }: View): string | null => {
     const own = trackIn(project, track);
     if (own === undefined) return null;
-    if (into.type === "pads") return freeNotes(own, into.note).slice(0, count).join();
+    if (into.type === "pads") return freeNotes(own, into.note)?.slice(0, count).join() ?? null;
     const { scene } = into;
     return typeof scene === "number" ? null : freeScenes(project, own, scene.id).slice(0, count).join();
   };
+  if (into.type === "pads" && padsUnread(into, now)) return PADS_UNREAD;
   const between = { seen: seen.project, now: now.project };
   const same = into.type === "slots" || sameInstrument({ track }, between);
   const found = spots(now);
@@ -82,6 +92,7 @@ export function intoObjection(into: ImportTarget, seen: View, now: View): string
     case "pad": {
       const { track, pad } = into;
       const same = typeof track !== "number" && typeof pad !== "number" && samePad({ track, pad }, between);
+      if (padsUnread(into, now)) return PADS_UNREAD;
       return same ? null : PAD_CHANGED;
     }
     case "new_pad": {
@@ -89,7 +100,8 @@ export function intoObjection(into: ImportTarget, seen: View, now: View): string
       const free =
         typeof track !== "number" &&
         sameInstrument({ track }, between) &&
-        trackIn(now.project, track)?.pads?.some((pad) => pad.note === note) !== true;
+        !knownPads(trackIn(now.project, track) ?? {}).some((pad) => pad.note === note);
+      if (padsUnread(into, now)) return PADS_UNREAD;
       return free ? null : NOTE_TAKEN;
     }
     case "new_audio_track":
