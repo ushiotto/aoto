@@ -369,3 +369,42 @@ fn a_conflict_at_the_late_end_of_a_save_is_reported_like_one_at_once() {
     assert_eq!(late, failure_report(&CliError::App(conflict())));
     assert!(late.0.contains(&"ab".repeat(32)), "{}", late.0);
 }
+
+/// `driven` は、起動中のアプリでは、いま鳴っている値 (`heard`) も言う。マクロは、その位置。位置が分からなければ、しまってある値だけ。
+#[test]
+fn what_a_line_moves_is_said_with_the_value_that_is_heard() {
+    let project = temp("heard").holding("song.aoto");
+    let on_file = |args: &[&str]| {
+        let cli = Cli {
+            project: project.to_path_buf(),
+            live: false,
+            ..live(args)
+        };
+        serde_json::from_str::<serde_json::Value>(&run(&cli).expect("command")).expect("json")
+    };
+    on_file(&["track-add", "Lead"]);
+    on_file(&["rack-group", "1", "2", "3"]);
+    on_file(&["macro-add", "1", "1"]);
+    let range = ["--from", "0", "--to", "40"];
+    on_file(&[&["macro-map", "1", "1.1", "2", "drive_db"][..], &range].concat());
+    let shown = on_file(&["envelope-set", "1", "song", "macro/1.1", "0:0", "8:1"]);
+    let stored = |own: &serde_json::Value| own["stored"].as_f64().expect("a number");
+    let driven = shown["driven"].as_array().expect("driven");
+    assert_eq!(driven.len(), 2, "{shown}");
+    assert!(driven.iter().all(|own| own.get("heard").is_none()));
+
+    let mut answer = opened(&project);
+    answer.playhead.beats = 2.0;
+    let said = |answer: &Answer| {
+        let shown = crate::run::Answered::of(aoto_ipc::Shown::from(answer.clone()));
+        serde_json::to_value(shown).expect("json")["driven"].clone()
+    };
+    assert!(said(&answer)[0].get("heard").is_none());
+    answer.playhead.at_ms = Some(1);
+    let now = said(&answer);
+    assert_eq!([&now[0]["heard"], &now[1]["heard"]], [10.0, 0.25]);
+    assert_eq!(now[1]["target"]["type"], "macro");
+    assert_eq!(stored(&now[0]), stored(&driven[0]));
+    answer.playhead.pending = true;
+    assert!(said(&answer)[0].get("heard").is_none());
+}

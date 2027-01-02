@@ -57,10 +57,7 @@ test("the screen and the core name the same targets, in every phase", () => {
   for (const { playhead: now, driven } of DRIVEN_CASES) {
     const expected = driven.map(({ track, target }) => nameOf(track, target));
     const shown = Array.from(drives({ project: DRIVEN_SUMMARY, playhead: now })).filter(([, own]) => own !== "by_hand");
-    // マクロの位置は、画面だけが言う: アプリが言うのは、その先。
-    expect(new Set(shown.map(([name]) => name).filter((name) => !name.startsWith("macro/")))).toEqual(
-      new Set(expected),
-    );
+    expect(new Set(shown.map(([name]) => name))).toEqual(new Set(expected));
   }
 });
 

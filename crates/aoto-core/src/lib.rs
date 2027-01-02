@@ -131,7 +131,7 @@ pub use mapping::{
 };
 pub use midi::{MidiMessage, MidiParser};
 pub use mixer::{Master, MixCatalog, MixDescriptor, MixError, MixParam, Monitor, Strip};
-pub use moving::Moment;
+pub use moving::{Moment, Movers};
 pub use names::{tidy_name, MAX_NAME_BYTES};
 pub use note_devices::{ArpStyle, ScaleOutside, ScaleRoot, ScaleType};
 pub use note_transform::NoteTransform;

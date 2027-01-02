@@ -9,6 +9,7 @@ use aoto_core::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::moving::turned;
 use crate::{DocumentId, Writing};
 
 /// ある時点の再生位置。曲の位置と、止まっていないクリップそれぞれの位置。
@@ -156,17 +157,14 @@ impl Playhead {
     #[must_use]
     pub fn of(project: &Project, runtime: &Runtime, heard: Option<Heard>) -> Self {
         let transport = runtime.transport();
-        let position = heard
-            .as_ref()
-            .map_or(transport.position(), |heard| heard.position);
         let rolling = heard
             .as_ref()
             .map_or(transport.playing(), |heard| heard.rolling);
         // 音声スレッドが書くのは、次のブロックの先頭の位置。それがループの終わりちょうどなら、次のブロックの最初のフレームで
-        // 始まりへ折り返す (終わりは範囲の外): 始まりとして見せる。
-        let position = match project.transport.loop_range.active() {
-            Some(range) if rolling && position == range.end() => range.start(),
-            _ => position,
+        // 始まりへ折り返す (終わりは範囲の外): 始まりとして見せる。命じた位置は、音声の流れがなければ、進まない。
+        let position = match &heard {
+            Some(heard) => heard.sounding_at(project),
+            None => turned(project, transport.position(), rolling),
         };
         let untouched = LaunchReport::default();
         let launches = heard.as_ref().map_or(&untouched, |heard| &heard.launches);

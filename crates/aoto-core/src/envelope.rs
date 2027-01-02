@@ -19,6 +19,7 @@
 //! 最初の点より前は最初の点の値、最後の点より後は最後の点の値。クリップの終わりより後ろの点は、消えずに残り、鳴らない:
 //! ノートと違って、終わりをまたぐ線の傾きを決めているので、消すと、残ったところの音まで変わる。
 
+use std::collections::HashSet;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -28,7 +29,7 @@ use crate::command::{Command, CommandError};
 use crate::curve::Bend;
 use crate::ids::{ClipId, DeviceRef, Host, HostRef, InvalidSelector, Raw, TrackId, TrackRef};
 use crate::mixer::{Master, MixParam};
-use crate::opened::{mover, opened};
+use crate::opened::{aims, mover};
 use crate::overrides::Override;
 use crate::parameters::{Automation, ParamError, ParamId, ParamValue};
 use crate::project::{Clip, Project, SameBits, Spot, Track, MAX_AUDIO_CLIP_BEATS};
@@ -243,12 +244,14 @@ pub struct DrivenValue {
     /// 動かしているクリップ。曲の線 ([`Track::lines`]) なら、項目ごと出ない。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub clip: Option<ClipId>,
-    pub target: Automated,
+    /// マクロなら、値は、その位置。マクロの線が動かす先も、それぞれ並ぶ。
+    pub target: LineTarget,
     pub stored: ParamValue,
 }
 
 /// 鳴っているクリップ `playing` (トラックとクリップ) のエンベロープと、曲を鳴らしているトラック (`on_the_song`) の曲の線が、いま
-/// 動かしている値。マスターは、いつも曲を鳴らしている。どちらにもある先は、クリップのもの。手で上書きしたもの (`overrides`) は、入らない。
+/// 動かしている値。マスターは、いつも曲を鳴らしている。どちらにもある先は、クリップのもの。手で上書きしたもの (`overrides`) は、入らない:
+/// マクロは、先のすべてを手が持っているとき。
 pub fn driven_values(
     project: &Project,
     playing: impl IntoIterator<Item = (TrackId, ClipId)>,
@@ -261,47 +264,80 @@ pub fn driven_values(
         let Some(track) = track else { continue };
         let clip = track.every_clip().find(|clip| clip.id == clip_id);
         let Some(clip) = clip else { continue };
-        for own in opened(&clip.envelopes, &track.racks) {
-            let envelope = mover(&clip.envelopes, &track.racks, own.target);
-            if !envelope.is_some_and(|own| own.sounds_in(clip.length_beats)) {
+        for target in reached(&clip.envelopes, &track.racks) {
+            let line = match target.straight() {
+                Ok(own) => mover(&clip.envelopes, &track.racks, own),
+                Err(_) => line_to(&clip.envelopes, target),
+            };
+            if !line.is_some_and(|own| own.sounds_in(clip.length_beats)) {
                 continue;
             }
-            if let Some(stored) = track.stored(own.target) {
+            if let Some(stored) = track.line_value(target) {
                 driven.push(DrivenValue {
                     track: Host::Track(track_id),
                     clip: Some(clip_id),
-                    target: own.target,
+                    target,
                     stored,
                 });
             }
         }
     }
+    let by_clips: HashSet<_> = driven.iter().map(|own| (own.track, own.target)).collect();
     let tracks = project.tracks.iter().map(|own| Host::Track(own.id));
     for track in tracks.chain([Host::Master]) {
         if track.track().is_some_and(|track| !on_the_song(track)) {
             continue;
         }
         let lines = project.lines_of(track).unwrap_or_default();
-        for own in opened(lines, project.racks_of(track)) {
-            let is_same = |one: &DrivenValue| (one.track, one.target) == (track, own.target);
-            if driven.iter().any(is_same) {
+        for target in reached(lines, project.racks_of(track)) {
+            if by_clips.contains(&(track, target)) {
                 continue;
             }
-            if let Some(stored) = project.stored(track, own.target) {
+            if let Some(stored) = project.line_value(track, target) {
                 driven.push(DrivenValue {
                     track,
                     clip: None,
-                    target: own.target,
+                    target,
                     stored,
                 });
             }
         }
     }
+    let held: HashSet<_> = overrides
+        .iter()
+        .map(|own| (own.track, own.target))
+        .collect();
     driven.retain(|own| {
-        let is_same = |one: &Override| (one.track, one.target) == (own.track, own.target);
-        !overrides.iter().any(is_same)
+        let is_held = |target| held.contains(&(own.track, target));
+        !held_by(project.racks_of(own.track), own.target, is_held)
     });
     driven
+}
+
+/// `lines` が動かす先と、線のあるマクロ。先の順。
+fn reached(lines: &[Envelope], racks: &[Rack]) -> Vec<LineTarget> {
+    let macros = lines.iter().map(|own| own.target);
+    let macros = macros.filter(|own| own.straight().is_err());
+    let mut all: Vec<LineTarget> = aims(lines, racks).map(LineTarget::from).collect();
+    all.extend(macros);
+    all.sort_by_key(|own| order(*own));
+    all
+}
+
+/// `target` を、手がもう動かしているか (`held` は、先 1 つの答え)。マクロは、先をどれも手が持っているとき: 線は、もう何も動かさない。
+pub(crate) fn held_by(
+    racks: &[Rack],
+    target: LineTarget,
+    held: impl Fn(Automated) -> bool,
+) -> bool {
+    target.straight().map_or_else(
+        |id| {
+            let mut macros = racks.iter().flat_map(|own| &own.macros);
+            let own = macros.find(|own| own.id == id);
+            own.is_none_or(|own| own.targets.iter().all(|own| held(own.place())))
+        },
+        &held,
+    )
 }
 
 impl FromStr for PointShape {
@@ -681,24 +717,34 @@ fn line_value(
     )
 }
 
+/// 点の時刻。
+fn tick(own: &EnvelopePoint) -> u64 {
+    Beats::from_f64(own.beat).map_or(u64::MAX, Beats::ticks)
+}
+
+/// `points` のうち、`at` での値を決めるもの: 最後に通った点 (なければ、ない) と、次に来る点 (同じ tick のものは、どれも)。
+pub(crate) fn around(points: &[EnvelopePoint], at: Beats) -> &[EnvelopePoint] {
+    let after = points.partition_point(|own| tick(own) <= at.ticks());
+    let (_, ahead) = points.split_at(after);
+    let next = ahead.first().map(tick);
+    let same = ahead.iter().take_while(|own| Some(tick(own)) == next);
+    let end = after + same.count();
+    points.get(after.saturating_sub(1)..end).unwrap_or_default()
+}
+
 /// `target` を動かす線 `points` の、頭から `at` のところの値。はじめの点より前は、はじめの点の値。点がなければ `None`。
 ///
 /// 値の計算は、線を書くとき・線の途中に時間を入れるときと同じもの ([`stroke`])。エンジンは、区間ごとに作っておいた式で鳴らす
 /// (`aoto-engine` の `envelope/line.rs`): 同じ値になることは、そこのテストが確かめる。
 #[must_use]
 pub fn value_on(target: LineTarget, points: &[EnvelopePoint], at: Beats) -> Option<ParamValue> {
-    let tick = |own: &EnvelopePoint| Beats::from_f64(own.beat).map_or(u64::MAX, Beats::ticks);
-    let after = points.partition_point(|own| tick(own) <= at.ticks());
-    let (passed, ahead) = points.split_at(after);
-    // 1 tick より近い点は、あとのものだけが残る。
-    let next = ahead.first().map(tick);
-    let next = ahead
-        .iter()
-        .take_while(|own| Some(tick(own)) == next)
-        .last();
-    let Some(own) = passed.last() else {
-        return Some(next?.value);
+    let near = around(points, at);
+    let passed = near.first().filter(|own| tick(own) <= at.ticks());
+    let Some(own) = passed else {
+        return Some(near.last()?.value);
     };
+    // 1 tick より近い点は、あとのものだけが残る。
+    let next = near.last().filter(|own| tick(own) > at.ticks());
     let knot = |own: &EnvelopePoint| (tick(own), own.value, own.shape);
     Some(stroke::between(
         target,

@@ -6,9 +6,9 @@ use aoto_core::{Command, MappedTo, Mapping, MappingId, ParamValue, Revision};
 use aoto_ipc::{Expected, HandMove, Request, View};
 
 use super::bindings::{Aim, Key};
-use super::lines::Lines;
 use super::travel::Travel;
 use super::{Move, Portion, Step, NEAR, TOGETHER_NS, TURN_ENDS_NS};
+use crate::lines::Lines;
 use crate::{App, Error, Order, Withheld};
 
 /// どのつまみの (入力とつながりまで)、どの割り当てか。

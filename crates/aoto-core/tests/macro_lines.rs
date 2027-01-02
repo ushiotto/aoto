@@ -472,17 +472,19 @@ fn a_line_outside_the_knob_or_of_no_macro_changes_nothing() {
     );
 }
 
-/// 画面と CLI に出す「線が動かしている値」は、マクロではなく、その先。手で取ったものは、入らない。
+/// 画面と CLI に出す「線が動かしている値」は、マクロと、その先。手で取ったものは、入らない: マクロは、先のすべてを手が取ったとき。
 #[test]
-fn the_targets_of_a_moving_macro_are_shown_as_driven() {
+fn a_moving_macro_and_its_targets_are_shown_as_driven() {
     let mut s = stage();
     run(&mut s, [line(SONG, PUSH, &[0.5])]);
-    let driven = |s: &Session| -> Vec<Automated> {
+    let driven = |s: &Session| -> Vec<LineTarget> {
         let hands = s.runtime().overrides();
         let all = driven_values(s.project(), [], |_| true, hands);
         all.iter().map(|own| own.target).collect()
     };
-    assert_eq!(driven(&s), [id(&s, DRIVE), id(&s, MIX)]);
+    let r#macro = s.project().tracks[0].racks[0].macros[0].id;
+    let (drive, mix) = (id(&s, DRIVE).into(), id(&s, MIX).into());
+    assert_eq!(driven(&s), [drive, mix, LineTarget::Macro { r#macro }]);
     run(&mut s, [turn(0.1)]);
     assert_eq!(driven(&s), []);
 }
