@@ -191,5 +191,6 @@ fn no_command_says_that_the_history_is_broken() {
     let found = found.into_inner();
     assert!(found.is_empty(), "{found:#?}");
     let refused = refused.into_inner();
+    println!("refused on the demo, at the limits = {refused:?}");
     assert!(refused.iter().all(|count| *count > 100), "{refused:?}");
 }

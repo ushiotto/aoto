@@ -82,13 +82,15 @@ struct Start {
 fn start() -> impl Strategy<Value = Start> {
     let level = prop::sample::select(vec![0.0_f32, -0.0, 6.0, -70.0, -3.3]);
     let chain = (0_usize..4, (level, any::<bool>()));
+    // バイパス (5) は、多めに: 入る余地のあるチェーンの中のデバイスに当たったものだけが、数に入る。
+    let how = prop_oneof![7 => 0_u8..7, 3 => Just(5)];
     (
         4_usize..=15,
         0_usize..4,
         prop::collection::vec(chain, 1..=4),
         prop::collection::vec(0_usize..=8, 0..4),
         prop_oneof![4 => Just(0_usize), 1 => Just(1)],
-        prop::collection::vec((0_u8..7, 2_usize..17), 0..12),
+        prop::collection::vec((how, 2_usize..17), 0..24),
     )
         .prop_map(|(effects, first, chains, macros, host, driven)| Start {
             effects,
