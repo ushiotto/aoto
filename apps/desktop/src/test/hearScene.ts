@@ -44,7 +44,7 @@ const played = (path: string): Partial<Preview> => ({
 });
 const stopped = (): Partial<Preview> => {
   const { sound: last } = status.preview;
-  if (last?.state !== "reading" && last?.state !== "playing") return {};
+  if (last?.state !== "reading" && last?.state !== "waiting" && last?.state !== "playing") return {};
   return { sound: { ...last, state: "ended" } };
 };
 

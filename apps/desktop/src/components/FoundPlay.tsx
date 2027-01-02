@@ -22,7 +22,7 @@ export function FoundPlay({ name, hear: { going, why, play, stop } }: { name: st
   );
 }
 
-/** 鳴らした音の、ここまでに読んだピークと、超えた数と、途切れた回数。 */
+/** 曲のどこから鳴るか (待っているあいだ) と、鳴らした音の、ここまでに読んだピークと、超えた数と、途切れた回数。 */
 export function FoundPeak({ preview, path, meters }: { preview: Preview; path: string; meters: MeterFeed }) {
   const peak = usePeak(meters, preview, path);
   return (
@@ -52,7 +52,7 @@ export function FoundSettings({ hear: { preview, why, said, step, toggle, follow
           operation="sound_follow_tempo"
           className={preview.settings.follow_tempo === true ? "fit on" : "fit"}
           aria-pressed={preview.settings.follow_tempo === true}
-          title="次に鳴らす音から、曲のテンポに合わせて伸び縮みさせる (高さは変わらない)。テンポの分からない音は、もとの速さで鳴る"
+          title="次に鳴らす音から、曲のテンポに合わせて伸び縮みさせる (高さは変わらない)。曲が動いていれば、起動と同じ境界から鳴る。テンポの分からない音は、もとの速さで、次の拍から鳴る"
           onClick={follow}
         >
           曲に合わせる

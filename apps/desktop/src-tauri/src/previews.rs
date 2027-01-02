@@ -9,6 +9,8 @@
 //! - **鳴るのは、最後の頼みだけ。** どの頼みにも番号があり、読むスレッドは、読み始める前に [`Previews::begin`] で、まだ最後の頼みかを尋ねる。
 //!   続けて頼まれて、声に渡せる場所が空いていなければ、空くまで待つ: 最後の頼みは、黙って消えない。
 //! - **止めるのは、読むスレッドを待たない。** 番号を替え、声を下げきらせるだけ。
+//! - **曲に合わせる音は、曲の境界を待つ** ([`Now::beat`])。どの境界かは、音のテンポが分かるまで決まらないので、列は、そのとき ([`Previews::paced`])
+//!   声に渡す。曲が止まったら、ここが終わらせる ([`Previews::keep_to`])。
 //! - **読むスレッドは 1 本。** 答えないディスクで止まったら ([`aoto_app::Vigil`])、返るまで次の頼みを断る。もう 1 本は起こさない。
 //! - **まだ読み始めていない頼みは、いちばん新しい 1 つだけを持つ。** 読むスレッドには、あると知らせるだけ。
 //! - **0 dBFS の手前で止める**のは、判断した大きさと鳴る大きさを 1 つにしている [`aoto_engine::preview`]。ここは、超えると言われたら終える。
@@ -21,8 +23,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use aoto_app::{Listener, Play, Pulse, Vigil};
-use aoto_core::{Generation, SampleRate};
-use aoto_engine::preview::{Booth, Dial, Feeder, Level, Phase, Shift, LENT};
+use aoto_core::{BarBeatTick, Generation, Grid, LaunchQuantize, Meter, SampleRate};
+use aoto_engine::preview::{Booth, Dial, Feeder, Level, Phase, Reel, Shift, LENT};
 use aoto_ipc::{
     AudioRefusal, AudioRefusalReason, Preview, PreviewChange, PreviewMeter, PreviewSettings,
     PreviewSound, PreviewState, PreviewTempo, Refusal,
@@ -68,6 +70,12 @@ struct Now {
     pulse: Pulse,
     /// 0 dBFS を超えても鳴らす。
     over: bool,
+    /// 曲のテンポに合わせる。
+    follow: bool,
+    /// 曲の、どの境界を待つか。待たないなら `None`。鳴り始めたら、もう意味がない。
+    beat: Option<LaunchQuantize>,
+    /// まだ声に渡していない列。待つ境界は、テンポが分かるまで決まらない ([`Previews::paced`])。
+    held: Option<Reel>,
     /// 曲のテンポに合わせるなら、どの速さで鳴らすか。
     tempo: Option<PreviewTempo>,
     /// 声に渡してからの数と、そのレート。
@@ -78,7 +86,10 @@ struct Now {
 impl Now {
     /// 鳴っているか、これから鳴る。
     fn is_going(&self) -> bool {
-        matches!(self.state, PreviewState::Reading | PreviewState::Playing)
+        matches!(
+            self.state,
+            PreviewState::Reading | PreviewState::Waiting { .. } | PreviewState::Playing
+        )
     }
 
     /// ここまでに読んだピーク (dBFS)。
@@ -86,9 +97,31 @@ impl Now {
         decibels(self.dial.as_ref()?.0.seen())
     }
 
+    /// 曲の境界を待つと決まっていて、まだ鳴り始めていない。
+    fn is_waiting(&self) -> bool {
+        let heard = self.dial.as_ref().map(|(dial, _)| dial.look().phase);
+        self.is_going()
+            && self.beat.is_some()
+            && self.state != PreviewState::Playing
+            && heard != Some(Phase::Playing)
+    }
+
+    /// まだ声に渡していない列があれば、渡す。
+    fn hand_over(&mut self, booth: Option<&mut Booth>, grid: Option<Grid>) {
+        let Some(reel) = self.held.take() else {
+            return;
+        };
+        let played = booth.map(|booth| booth.play_on(self.document, grid, reel));
+        if !matches!(played, Some(Ok(()))) {
+            // 流れが、もう別のもの。開き直した流れで、鳴らし直しはしない。
+            self.end(PreviewState::Ended);
+        }
+    }
+
     /// もう鳴らさない。読んでいれば、やめさせる。
     fn end(&mut self, state: PreviewState) {
         self.state = state;
+        self.held = None;
         self.pulse.cancel();
     }
 }
@@ -208,6 +241,7 @@ impl Previews {
             );
         }
         let turn = self.turn.wrapping_add(1);
+        let follow = self.settings.follow_tempo && play.song().is_some();
         let now = Now {
             turn,
             path: play.path().to_owned(),
@@ -215,6 +249,9 @@ impl Previews {
             state: PreviewState::Reading,
             pulse: play.pulse(),
             over,
+            follow,
+            beat: play.beat().filter(|_| follow),
+            held: None,
             tempo: None,
             dial: None,
             outcome: None,
@@ -247,10 +284,17 @@ impl Previews {
         true
     }
 
-    /// 文書が `document` に替わっていたら、止める。
-    pub fn keep_to(&mut self, booth: Option<&mut Booth>, document: Generation) -> bool {
-        let other = (self.now.as_ref()).is_some_and(|now| now.document != document);
-        other && self.stop(booth)
+    /// 文書が `document` に替わっていたら、止める。曲の境界を待っていて、曲が止まったなら (`is_playing` でない)、鳴らさずに終える:
+    /// 声は、境界が来るまで、いつまでも待つ。
+    pub fn keep_to(
+        &mut self,
+        booth: Option<&mut Booth>,
+        document: Generation,
+        is_playing: bool,
+    ) -> bool {
+        let over = (self.now.as_ref())
+            .is_some_and(|now| now.document != document || (!is_playing && now.is_waiting()));
+        over && self.stop(booth)
     }
 
     /// 設定を変える。返すのは、設定か状態が変わったか。
@@ -295,8 +339,8 @@ impl Previews {
         Ok(changed)
     }
 
-    /// 刻み。時刻 `now` に、声と、読むスレッドを見る。
-    pub fn tick(&mut self, booth: Option<&mut Booth>, now: Duration) -> bool {
+    /// 刻み。時刻 `now` に、声と、読むスレッドを見る。待っている境界は、`meter` で数えて言う。
+    pub fn tick(&mut self, booth: Option<&mut Booth>, now: Duration, meter: &Meter) -> bool {
         if self.reading.as_mut().is_some_and(|vigil| vigil.look(now)) {
             let refusal = aoto_app::refusal(&aoto_app::Error::NotAnswering);
             return self.end(booth, PreviewState::Failed { refusal });
@@ -308,7 +352,12 @@ impl Previews {
             return false;
         };
         let state = match dial.look().phase {
-            Phase::Waiting => return false,
+            Phase::Waiting => match dial.due().filter(|_| now.beat.is_some()) {
+                Some(beat) => PreviewState::Waiting {
+                    at: BarBeatTick::of(beat, meter),
+                },
+                None => return false,
+            },
             Phase::Playing => PreviewState::Playing,
             Phase::Over => match now.outcome.take() {
                 Some(Outcome::TooLoud) => PreviewState::TooLoud,
@@ -317,7 +366,7 @@ impl Previews {
             },
         };
         let changed = state != now.state;
-        if state == PreviewState::Playing {
+        if matches!(state, PreviewState::Playing | PreviewState::Waiting { .. }) {
             now.state = state;
         } else {
             now.end(state);
@@ -337,7 +386,9 @@ impl Previews {
             return Begin::Wait;
         }
         let (feeder, reel, dial) = booth.reel(level(self.settings), now.over);
-        if booth.play(now.document, reel).is_err() {
+        if now.beat.is_some() {
+            now.held = Some(reel);
+        } else if booth.play(now.document, reel).is_err() {
             return Begin::Wait;
         }
         now.dial = Some((dial, rate));
@@ -348,22 +399,31 @@ impl Previews {
             shift: None,
             out: Vec::new(),
             pulse: now.pulse.clone(),
-            follow: self.settings.follow_tempo,
+            follow: now.follow,
         }))
     }
 
-    /// 読むスレッドが、`turn` をどの速さで鳴らすかを決めた。まだ 1 つも鳴っていない。
-    fn paced(&mut self, turn: u32, tempo: PreviewTempo) {
-        if let Some(now) = self.now.as_mut().filter(|now| now.turn == turn) {
-            now.tempo = Some(tempo);
-        }
+    /// 読むスレッドが、`turn` をどの速さで鳴らすかを決めた。まだ 1 つも鳴っていない。曲の境界を待つなら、ここで声に渡す:
+    /// テンポの分かる音は、起動と同じ境界を、分からない音 (1 つだけの打音など) は、次の拍を待つ。
+    fn paced(&mut self, booth: Option<&mut Booth>, turn: u32, tempo: PreviewTempo) {
+        let Some(now) = self.now.as_mut().filter(|now| now.turn == turn) else {
+            return;
+        };
+        now.tempo = Some(tempo);
+        let grid = now.beat.map(|beat| match tempo {
+            PreviewTempo::Followed { .. } => beat.grid(),
+            PreviewTempo::Own { .. } => Grid::Quarter,
+        });
+        now.hand_over(booth, grid);
     }
 
     /// 読むスレッドが、`turn` から返った。
-    fn read_ended(&mut self, turn: u32, outcome: Outcome) {
+    fn read_ended(&mut self, booth: Option<&mut Booth>, turn: u32, outcome: Outcome) {
         self.reading = None;
         if let Some(now) = self.now.as_mut().filter(|now| now.turn == turn) {
             now.outcome = Some(outcome);
+            // 速さが決まる前に読めなくなった。声に渡せば、ほかの音と同じに、刻みがわけを言って終える。
+            now.hand_over(booth, None);
         }
     }
 }
@@ -448,8 +508,14 @@ impl Controller {
         self.previews().0.next()
     }
 
+    fn preview_paced(&mut self, turn: u32, tempo: PreviewTempo) {
+        let (previews, booth) = self.previews();
+        previews.paced(booth, turn, tempo);
+    }
+
     fn preview_read(&mut self, turn: u32, outcome: Outcome) {
-        self.previews().0.read_ended(turn, outcome);
+        let (previews, booth) = self.previews();
+        previews.read_ended(booth, turn, outcome);
     }
 }
 
@@ -472,7 +538,7 @@ pub fn preview_through(audio: &Mutex<Controller>, errand: Errand) {
     let read = match song {
         Some(song) => {
             let rate = pourer.rate;
-            let mut told = |tempo| locked(audio).previews().0.paced(turn, tempo);
+            let mut told = |tempo| locked(audio).preview_paced(turn, tempo);
             play.run_in_time((song, rate), &mut told, &mut *pourer)
         }
         None => play.run(&mut *pourer),

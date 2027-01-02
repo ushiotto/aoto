@@ -8,7 +8,7 @@ publish.workspace = true
 [dependencies]
 proptest = "1"
 
-# ここから下は、コードでは使わない。外のクレートの feature を、どの `-p` の組でビルドしても同じにするため。
+# ここから下は、コードでは名前しか使わない (src/bin/features.rs と build.rs。cargo の `unused_dependencies` は、項目ごとには切れない)。外のクレートの feature を、どの `-p` の組でビルドしても同じにするため。
 #
 # cargo は、頼まれたクレートが求める feature だけを合わせる。1 つでも違えば、その上にあるものを全部、別にビルドして、両方を
 # target/ に残す (`-p aoto-file` に `-p aoto-ipc` を足すだけで、途中の結果が 2 倍になっていた。#392)。このクレートは、どのテストの
@@ -20,8 +20,7 @@ rustix = { version = "1.1", features = ["fs", "process"] }
 serde = { workspace = true, features = ["rc"] }
 serde_json = { workspace = true, features = ["float_roundtrip", "raw_value"] }
 
-# マクロのクレートが使うもの。cargo は、マクロの依存の feature を別に合わせるので、ビルドの依存として求める
-# (build.rs はなくてよい: feature は、それでもそろう)。
+# マクロのクレートが使うもの。cargo は、マクロの依存の feature を別に合わせるので、ビルドの依存として求める。
 [build-dependencies]
 syn = { version = "3", features = ["extra-traits", "fold", "full", "visit"] }
 

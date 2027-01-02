@@ -1,6 +1,6 @@
 // トランスポート (再生・停止、拍子、ループ、メトロノーム) を画面から動かすときの Command と、位置の書き方。DOM に依存しない。
 // キーボードから実行する操作も、ここの Action をそのまま使う (キーの割り当ては src/logic/keymap.ts が持つ)。
-import type { SongPosition, TimeSignature } from "../types";
+import type { BarBeatTick, SongPosition, TimeSignature } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import type { Texts } from "./draft";
 import type { Direction } from "./trackCommands";
@@ -104,9 +104,13 @@ export function parsePosition(text: string): SongPosition | null {
 /** 拍子の「拍」(分母の音符) の長さを、tick で。 */
 const unitTicks = (signature: TimeSignature) => (TICKS * 4) / signature.denominator;
 
+/** `小節:拍:tick` の文字。tick は、いつも 3 桁 (位置が動いているあいだ、幅が変わらない)。 */
+export const placeText = ({ bar, beat, tick }: BarBeatTick): string =>
+  `${String(bar)}:${String(beat)}:${String(tick).padStart(3, "0")}`;
+
 /**
  * 曲の頭からの拍を、いまの拍子の `小節:拍:tick` で書く (`aoto_core::BarBeatTick` と同じ読み方。答え合わせ: src/test/positions.test.ts)。
- * tick に満たない端数は切り捨てる。tick は、いつも 3 桁 (位置が動いているあいだ、幅が変わらない)。
+ * tick に満たない端数は切り捨てる。
  */
 export function formatPosition(beats: number, meter: SongMeter): string {
   // 2 進の小数の誤差で、tick ちょうどの値が 1 つ下に落ちないようにする (0.1 拍 = 48 tick)。
@@ -116,7 +120,7 @@ export function formatPosition(beats: number, meter: SongMeter): string {
   const bar = unit * signature.numerator;
   const inBar = ticks % bar;
   const tick = Math.floor(inBar % unit);
-  return `${Math.floor(ticks / bar) + first}:${Math.floor(inBar / unit) + 1}:${String(tick).padStart(3, "0")}`;
+  return placeText({ bar: Math.floor(ticks / bar) + first, beat: Math.floor(inBar / unit) + 1, tick });
 }
 
 /**

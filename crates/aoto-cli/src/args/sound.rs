@@ -87,8 +87,9 @@ pub(crate) enum SoundAction {
     },
     /// (--live のみ) 取り込んでいない音を鳴らす (試し聞き)。**起動中のアプリが、スピーカーから音を出す**。聞かずに確かめるなら sound-outline。
     /// 答えは待たせずに返る ("audible":true と、大きさ "status" の "preview" の "settings")。どうなったかは audio-status の "preview" の
-    /// "sound" ("state" が reading・playing・ended・`too_loud`・failed、ピーク "`peak_db`"、0 dBFS を超えた値の数 "`samples_over_0db`"、途切れた回数 "gaps")。プロジェクトは変わらず、
-    /// 書き出しにも録音にも入らない。前の音は止まり、鳴るのは最後に頼んだものだけ。sound-stop・transport-stop・録音の開始・別の
+    /// "sound" ("state" が reading・waiting・playing・ended・`too_loud`・failed、ピーク "`peak_db`"、0 dBFS を超えた値の数 "`samples_over_0db`"、途切れた回数 "gaps")。プロジェクトは変わらず、
+    /// 書き出しにも録音にも入らない。sound-play-set --follow-tempo=true で、曲が動いていれば、曲の次の境界から鳴る: 待っているあいだの "state" は waiting で、
+    /// "at" が場所 (小節・拍・tick)。待っているあいだに曲が止まれば、鳴らずに終わる。前の音は止まり、鳴るのは最後に頼んだものだけ。sound-stop・transport-stop・録音の開始・別の
     /// プロジェクトを開くことでも止まる。録音しているあいだと、出力が動いていないときは、断る
     #[command(name = "sound-play")]
     Play {
@@ -114,7 +115,8 @@ pub(crate) enum SoundAction {
         #[arg(long, value_name = "BOOL")]
         on_choosing: Option<bool>,
         /// 曲のテンポに合わせて伸び縮みさせる (true)・もとの速さで鳴らす (false。はじめはこちら)。高さは変わらない。次に鳴らす音から効く。
-        /// 音のテンポは、名前に書いてあるものが先で、なければ推定。分からない音と長い音は、もとの速さで鳴らし、わけが状態の `tempo` に出る
+        /// 音のテンポは、名前に書いてあるものが先で、なければ推定。分からない音と長い音は、もとの速さで鳴らし、わけが状態の `tempo` に出る。
+        /// 曲が動いていれば、起動と同じ境界 (launch-set-quantize) から鳴る。もとの速さの音は、次の拍から。境界が none なら、すぐ
         #[arg(long, value_name = "BOOL")]
         follow_tempo: Option<bool>,
     },

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use aoto_core::Bpm;
+use aoto_core::{BarBeatTick, Bpm};
 
 use crate::{NoTempo, Refusal, TempoSource};
 
@@ -17,7 +17,7 @@ pub struct PreviewSettings {
     pub level_db: i32,
     /// 画面で音を選んだら、鳴らすか。
     pub on_choosing: bool,
-    /// 曲のテンポに合わせて伸び縮みさせるか。入れていなければ書かない (前の aoto も、設定を読める)。
+    /// 曲のテンポに合わせて伸び縮みさせ、曲が動いていれば、曲の次の境界から鳴らすか。入れていなければ書かない (前の aoto も、設定を読める)。
     #[serde(default, skip_serializing_if = "crate::omitted::is_false")]
     #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
     pub follow_tempo: bool,
@@ -132,6 +132,10 @@ pub enum OwnSpeed {
 pub enum PreviewState {
     /// 読んでいて、まだ鳴っていない。
     Reading,
+    /// 読めていて、曲の次の境界を待っている。曲の `at` (小節:拍:tick) から鳴る。頭出しやテンポの変化で動く。
+    Waiting {
+        at: BarBeatTick,
+    },
     Playing,
     /// 終わったか、止めた。
     Ended,
