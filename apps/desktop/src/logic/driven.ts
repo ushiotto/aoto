@@ -152,6 +152,9 @@ const CLASSES: Readonly<Record<Drive, string>> = {
   partly: "by-hand",
 };
 
+/** 鳴っている値を見せている部品で、しまってある値を言う文。 */
+export const storedNote = (stored: string): string => `しまってある値は ${stored}。線がなくなると、この値に戻ります`;
+
 /** 部品の印。どちらでもなければ (`drive` がなければ)、class も文も、もとのまま。`swing` は、LFO が揺らしていれば、そのこと。`beaten` は、マクロの線が負けていれば、そのこと。 */
 export function markOf(drive: Drive | undefined, swing?: string, beaten?: string) {
   const notes = [drive && NOTES[drive], beaten, swing].filter((text) => text !== undefined);

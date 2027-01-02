@@ -5,6 +5,7 @@ import type { Intent, ScreenCommand } from "./action";
 import type { Placed } from "./chain";
 import type { FreeParam } from "./sampler";
 import { formatHz, stepBits, stepCutoff, stepRate, stepResonance } from "./sound";
+import type { Stepped } from "./stepped";
 import { tempoAtStart } from "./timed";
 
 /** トラックを ID で指す (`id:7`)。並びが変わっても、同じトラックを指し続ける。 */
@@ -65,12 +66,18 @@ function current<K extends DeviceKind>(project: Project, track: Track, device: P
 }
 
 /** デバイスの数のパラメータを、いまの値から 1 刻み動かす。デバイスがもう無ければ、何も送らない。 */
-const step =
-  <K extends DeviceKind>(track: Track, device: Placed<K>, param: FreeParam, next: (now: Placed<K>) => number): Intent =>
-  (project) => {
+const step = <K extends DeviceKind>(
+  track: Track,
+  device: Placed<K>,
+  param: FreeParam,
+  next: (now: Placed<K>) => number,
+): Stepped => ({
+  of: { type: "device_param", track: byId(track), device: { id: device.id }, param },
+  stepped: (project) => {
     const now = current(project, track, device);
     return now === undefined ? null : setParam(track, now, param, next(now));
-  };
+  },
+});
 
 export const setInstrument = (track: Track, device: Placed<"instrument">, instrument: Instrument): ScreenCommand =>
   setParam(track, device, "instrument", instrument);
@@ -81,22 +88,22 @@ export const setDistortion = (track: Track, device: Placed<"drive">, distortion:
 export const setFilter = (track: Track, device: Placed<"filter">, filter: Filter): ScreenCommand =>
   setParam(track, device, "filter", filter);
 
-export const stepGain = (track: Track, device: Placed<"gain">, direction: Direction): Intent =>
+export const stepGain = (track: Track, device: Placed<"gain">, direction: Direction): Stepped =>
   step(track, device, "gain_db", (now) => now.gain_db + direction * GAIN_STEP_DB);
 
-export const stepDrive = (track: Track, device: Placed<"drive">, direction: Direction): Intent =>
+export const stepDrive = (track: Track, device: Placed<"drive">, direction: Direction): Stepped =>
   step(track, device, "drive_db", (now) => now.drive_db + direction * DRIVE_STEP_DB);
 
-export const stepCrushBits = (track: Track, device: Placed<"crush">, direction: Direction): Intent =>
+export const stepCrushBits = (track: Track, device: Placed<"crush">, direction: Direction): Stepped =>
   step(track, device, "crush_bits", (now) => stepBits(now.crush_bits, direction));
 
-export const stepCrushRate = (track: Track, device: Placed<"crush">, direction: Direction): Intent =>
+export const stepCrushRate = (track: Track, device: Placed<"crush">, direction: Direction): Stepped =>
   step(track, device, "crush_rate_hz", (now) => stepRate(now.crush_rate_hz, direction));
 
-export const stepTrackCutoff = (track: Track, device: Placed<"filter">, direction: Direction): Intent =>
+export const stepTrackCutoff = (track: Track, device: Placed<"filter">, direction: Direction): Stepped =>
   step(track, device, "cutoff_hz", (now) => stepCutoff(now.cutoff_hz, direction));
 
-export const stepTrackResonance = (track: Track, device: Placed<"filter">, direction: Direction): Intent =>
+export const stepTrackResonance = (track: Track, device: Placed<"filter">, direction: Direction): Stepped =>
   step(track, device, "resonance", (now) => stepResonance(now.resonance, direction));
 
 /** テンポの表示 ("120.00")。 */
