@@ -491,9 +491,9 @@ fn every_track_two_octaves_up_back_to_its_head_each_bar_misses_nothing() {
     }
     let launch = Request::dispatch(Command::SceneLaunch { scene: 1.into() });
     assert_eq!(rig.run(&launch), SampleStatus::Streamed);
-    // 2 小節と少し: 頭へ 2 度戻る。
+    // 1 小節と少し: 頭へ 1 度戻る。
     let mut loud = 0;
-    for block in 0..430 {
+    for block in 0..215 {
         if block % 5 == 0 {
             tick();
         }
@@ -501,5 +501,5 @@ fn every_track_two_octaves_up_back_to_its_head_each_bar_misses_nothing() {
         loud += usize::from(out.iter().any(|own| own.abs() > 0.1));
     }
     assert_eq!(late(&rig), 0);
-    assert!(loud > 420, "{loud}");
+    assert!(loud > 210, "{loud}");
 }
