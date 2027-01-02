@@ -469,8 +469,8 @@ fn many(bytes: &[u8]) -> Session {
     session
 }
 
-/// 上限の 64 本が +24 半音で鳴り、2 拍ごとに頭へ戻っても、1 フレームも欠けない (#143)。読む手は、50 ms に 32 個まで: 塊 1 つに
-/// 1.6 ms かかるドライブでも足りる。
+/// 上限の 64 本が +24 半音で鳴り、2 拍ごとに頭へ戻っても、1 フレームも欠けない (#143)。読む手は、50 ms に 16 個まで: 塊 1 つに
+/// 3 ms かかるドライブでも足りる。
 #[test]
 fn every_track_two_octaves_up_back_to_its_head_each_second_misses_nothing() {
     let rig = Rig::playing("long-many", 0, PLACES * TURN_FRAMES, many);
@@ -478,7 +478,7 @@ fn every_track_two_octaves_up_back_to_its_head_each_second_misses_nothing() {
     let tick = || {
         rig.clock.fetch_add(50, Ordering::SeqCst);
         rig.state.tick_audio();
-        for _ in 0..32 {
+        for _ in 0..16 {
             if !sounds.step().expect("goes on").is_zero() {
                 break;
             }
