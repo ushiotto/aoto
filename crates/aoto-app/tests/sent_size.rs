@@ -15,7 +15,7 @@ use aoto_core::{
 };
 use aoto_ipc::{
     Changes, ClipSummary, Expected, Looked, MasterSummary, Numbers, Opened, PlacedClipSummary,
-    PlacementSummary, ProjectSummary, Request, SongSummary, TrackSummary, Windowed,
+    PlacementSummary, ProjectSummary, Request, TrackList, TrackSummary, Windowed,
 };
 use serde_json::{json, Value};
 
@@ -23,7 +23,7 @@ use serde_json::{json, Value};
 /// 上げることはない。
 const FIRST_VIEW: usize = 21_800_000;
 /// 小さい編集 1 つの答えの、大きさの上限。
-const ONE_EDIT: usize = 12_000_000;
+const ONE_EDIT: usize = 3_100_000;
 
 const SCENES: usize = 64;
 const GROUPS: usize = 8;
@@ -267,10 +267,12 @@ impl Lists {
         self.count("tracks.sends", sends);
         self.count("tracks.devices", devices);
         self.count("tracks.pads", pads);
-        self.count("tracks.clips", clips);
         self.count("tracks.lines", lines);
         self.racks(racks);
         self.lfos(lfos);
+        let TrackList { at: _, list: clips } = clips;
+        let clips = clips.as_deref().unwrap_or_default();
+        self.count("tracks.clips", clips);
         for clip in clips.iter().flatten() {
             let ClipSummary {
                 id: _,
@@ -283,7 +285,11 @@ impl Lists {
             } = clip;
             self.count("clips.envelopes", envelopes);
         }
-        let Some(SongSummary { at: _, placements }) = song else {
+        let Some(TrackList {
+            at: _,
+            list: placements,
+        }) = song
+        else {
             return;
         };
         let placements = placements.as_deref().unwrap_or_default();

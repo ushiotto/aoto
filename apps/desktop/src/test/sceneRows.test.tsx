@@ -1,4 +1,6 @@
 // シーンの行: 番号がつまみ。どの操作も 1 つの依頼で、終われば、触ったシーンの番号にフォーカスが残る。名前を押せば鳴り、番号を押しても鳴らない。
+import { knownClips } from "../logic/clips";
+import { slots } from "./summary";
 import { act, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
 import { inOrder } from "../logic/sceneDrag";
@@ -23,14 +25,14 @@ const SONG = project({
 const having = (now: Project, at: number, scene: Scene): Project => ({
   ...now,
   scenes: now.scenes.toSpliced(at, 0, scene),
-  tracks: now.tracks.map((own) => ({ ...own, clips: own.clips.toSpliced(at, 0, null) })),
+  tracks: now.tracks.map((own) => ({ ...own, clips: slots(knownClips(own).toSpliced(at, 0, null)) })),
 });
 const without = (now: Project, id: number): Project => {
   const at = now.scenes.findIndex((scene) => scene.id === id);
   return {
     ...now,
     scenes: now.scenes.toSpliced(at, 1),
-    tracks: now.tracks.map((own) => ({ ...own, clips: own.clips.toSpliced(at, 1) })),
+    tracks: now.tracks.map((own) => ({ ...own, clips: slots(knownClips(own).toSpliced(at, 1)) })),
   };
 };
 const ordered = (now: Project, order: number[]) => inOrder(view({ project: now }), order).project;

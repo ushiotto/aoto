@@ -19,7 +19,7 @@ const placement = (start: number, end: number): PlacementSummary => ({
 });
 const until = (end: number): Project => ({
   ...EMPTY,
-  tracks: [{ ...track(), song: { at: 1, placements: [placement(0, 1), placement(8, end)] } }],
+  tracks: [{ ...track(), song: { at: 1, list: [placement(0, 1), placement(8, end)] } }],
 });
 
 test("the whole song ends at a bar, after the last placement or the loop that is on", () => {

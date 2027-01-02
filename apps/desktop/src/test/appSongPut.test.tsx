@@ -13,7 +13,7 @@ vi.mock(import("../api"));
 const songTo = (end: number, at = end): Project => {
   const { song: _, ...plain } = track({ id: 10, name: "Bass", clips: [clip({ id: 50, name: "Riff" }), null] });
   const placements = end === 0 ? [] : [placement(60, 0, end)];
-  return project({ tracks: [{ ...plain, song: { at, placements } }] });
+  return project({ tracks: [{ ...plain, song: { at, list: placements } }] });
 };
 const sentCommands = () => requests().flatMap((request) => (request.op === "dispatch" ? [request.command] : []));
 const starts = () => sentCommands().map((command) => ("start" in command ? command.start : command.type));

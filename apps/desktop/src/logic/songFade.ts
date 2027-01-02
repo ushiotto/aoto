@@ -61,7 +61,7 @@ export function faded(own: PlacementSummary, side: FadeSide, beat: number): Fade
 export function gripFade(home: Track, { x, down }: { x: number; down: number }, scale: Scale): FadeHold | null {
   if (down < 0 || down >= FADE_GRAB.height) return null;
   const px = (beat: number) => shareAt(scale.seen, beat) * scale.width;
-  const clip = placementAt(home.song?.placements ?? [], scale, x);
+  const clip = placementAt(home.song?.list ?? [], scale, x);
   const own = clip === null || clip < 0 ? undefined : placementIn(home, clip);
   if (own === undefined || isNoteClip(own.clip) || px(own.end) - px(own.start) < NAMED) return null;
   const [rise, fall] = [px(turnOf(own, "in")), px(turnOf(own, "out"))];
@@ -119,11 +119,11 @@ export const FADED: Parts<Track[], FadeSpot> = {
   put: (tracks, spot) =>
     tracks.map((track) => {
       const { song } = track;
-      if (!song?.placements || placementIn(track, spot.clip) === undefined) return track;
-      const placements = song.placements.map((own) =>
+      if (!song?.list || placementIn(track, spot.clip) === undefined) return track;
+      const list = song.list.map((own) =>
         own.clip.id === spot.clip ? { ...own, fade_in: spot.in, fade_out: spot.out } : own,
       );
-      return { ...track, song: { ...song, placements } };
+      return { ...track, song: { ...song, list } };
     }),
   same: sameFades,
 };

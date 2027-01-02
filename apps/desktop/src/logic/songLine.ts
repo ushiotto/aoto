@@ -66,7 +66,7 @@ export function lineWanted(
 export function bandsOf(row: SongRowShown | undefined): readonly Sight[] {
   if (row === undefined) return [];
   const lifted = new Set(row.lifted.map(({ clip }) => clip.id));
-  const still = (row.track.song?.placements ?? []).filter(({ clip }) => !lifted.has(clip.id));
+  const still = (row.track.song?.list ?? []).filter(({ clip }) => !lifted.has(clip.id));
   // 行き先と重なってもよい: 帯は、どれも同じ色。
   return [...still, ...(row.moving?.places ?? [])].toSorted((a, b) => a.start - b.start);
 }
@@ -92,7 +92,7 @@ export function whyResting({ playhead }: Pick<View, "playhead">, { track, value 
   if (playhead.sources?.some((own) => own.track === track.id && own.source !== "song") === true)
     return "曲から離れています。いまは、この線では動きません";
   if (!playhead.rolling) return null;
-  const here = placementAt(track.song?.placements ?? [], beat);
+  const here = placementAt(track.song?.list ?? [], beat);
   const taking = here && taken(placedLines(here.clip), track, value.target);
   if (here === null || taking === null) return null;
   const part = taking === "all" ? "の線が先です" : "の線が、マクロの先の一部を動かしています";

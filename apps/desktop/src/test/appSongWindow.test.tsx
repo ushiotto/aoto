@@ -11,8 +11,8 @@ import { placement } from "./songRoll";
 vi.mock(import("../api"));
 
 const { song: _, ...PLAIN } = track({ clips: [clip({ name: "Riff" }), null] });
-const BASS = { ...PLAIN, song: { at: 1, placements: [placement(60, 0, 8), placement(61, 8, 16)] } };
-const LEAD = { ...track({ id: 11, name: "Lead" }), song: { at: 1, placements: [placement(62, 16, 32)] } };
+const BASS = { ...PLAIN, song: { at: 1, list: [placement(60, 0, 8), placement(61, 8, 16)] } };
+const LEAD = { ...track({ id: 11, name: "Lead" }), song: { at: 1, list: [placement(62, 16, 32)] } };
 const PAD = track({ id: 12, name: "Pad" });
 const ROOM = track({ id: 13, name: "Room", role: "return" });
 const SONG: Project = { ...project({ tracks: [] }), tracks: [BASS, LEAD, PAD, ROOM] };
@@ -98,7 +98,7 @@ test("tracks that hold placements have a row; one away from the song says so and
 test("a song that has not come yet is told from an empty one, until it is read", async () => {
   await openSong();
   // 並びの入った知らせは届かず、次の知らせには、番号だけが付く。
-  const longer = { ...PAD, song: { at: 2, placements: [placement(63, 0, 4)] } };
+  const longer = { ...PAD, song: { at: 2, list: [placement(63, 0, 4)] } };
   forWindow(advance({ revision: 1, project: { ...SONG, tracks: [BASS, LEAD, longer, ROOM] } }));
   act(() => {
     external({ revision: 1 }, { op: "audio_restart" });
@@ -111,7 +111,7 @@ test("a song that has not come yet is told from an empty one, until it is read",
 });
 
 test("a song none of which has come yet is not called empty", async () => {
-  const [bass, longer] = [PLAIN, { ...PAD, song: { at: 2, placements: [placement(63, 0, 4)] } }];
+  const [bass, longer] = [PLAIN, { ...PAD, song: { at: 2, list: [placement(63, 0, 4)] } }];
   await openSong({ project: { ...SONG, tracks: [bass, PAD] } });
   forWindow(advance({ revision: 1, project: { ...SONG, tracks: [bass, longer] } }));
   act(() => {

@@ -29,7 +29,7 @@ function songWith(own: Clip, where: Where): Project {
   });
   const { launch: __, ...placed } = summaryOf(own);
   const placements = where === "slot" ? [] : [{ start: 0, end: 32, offset: 0, fade_in: 0, fade_out: 0, clip: placed }];
-  return project({ tracks: [{ ...plain, song: { at: 1, placements } }], assets: [BREAK] });
+  return project({ tracks: [{ ...plain, song: { at: 1, list: placements } }], assets: [BREAK] });
 }
 
 const panel = () => [...document.querySelectorAll<HTMLButtonElement>(".roll-place button")];

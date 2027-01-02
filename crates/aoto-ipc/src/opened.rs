@@ -4,8 +4,8 @@
 //! その番号と一緒に持ち、番号が同じあいだは、どの表示が届いても出し続ける。だから、ここの覚えが画面と食い違っても
 //! (届かなかった、別のクリップを開いた)、起きるのは余分な読みか余分な中身だけで、違う中身が出ることはない。
 //!
-//! トラックの曲 ([`crate::SongSummary`]) も同じ決まり: 配置は何千にもなるので、並びは、番号が変わったときにだけ付ける。画面が
-//! 持っていない番号なら、画面は [`crate::Request::Show`] で読み直す (その答えには、いつもすべての並びが付く: [`Opened::read_all`])。
+//! トラックの並び ([`crate::TrackList`]: スロットと、曲の配置) も同じ決まり: 何千にもなり、線の先も持つので、番号が変わったときにだけ付ける。
+//! 画面が持っていない番号なら、画面は [`crate::Request::Show`] で読み直す (その答えには、いつもすべての並びが付く: [`Opened::read_all`])。
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Deref;
@@ -17,7 +17,7 @@ use aoto_core::{
 
 use serde::{Serialize, Serializer};
 
-use crate::summary::LineAt;
+use crate::summary::{LineAt, List, ListAt};
 use crate::{
     AudioReport, DocumentId, FilesSeen, Looked, OnDisk, ProjectSummary, Protection, Saving, View,
 };
@@ -30,9 +30,9 @@ pub struct Changes {
     /// 見はじめたときの revision: 変わるのを見ていないクリップの番号。
     since: Revision,
     clips: Arc<BTreeMap<ClipId, Revision>>,
-    /// トラックの曲が最後に変わった revision。消えたトラックのものは残さない: 戻ったトラックの曲は、戻ったときに変わったもの。
-    songs: Arc<BTreeMap<TrackId, Revision>>,
-    /// 曲の時間の線が最後に変わった revision。`songs` と同じで、消えたものは残さない。
+    /// トラックの並びが最後に変わった revision。消えたトラックのものは残さない: 戻ったトラックの並びは、戻ったときに変わったもの。
+    lists: Arc<BTreeMap<ListAt, Revision>>,
+    /// 曲の時間の線が最後に変わった revision。`lists` と同じで、消えたものは残さない。
     lines: Arc<HashMap<LineAt, Revision>>,
 }
 
@@ -43,7 +43,7 @@ impl Changes {
         Self {
             since,
             clips: Arc::default(),
-            songs: Arc::default(),
+            lists: Arc::default(),
             lines: Arc::default(),
         }
     }
@@ -54,10 +54,10 @@ impl Changes {
         self.clips.get(&id).copied().unwrap_or(self.since)
     }
 
-    /// トラック `id` の曲が最後に変わった revision。
+    /// 並び `at` が最後に変わった revision。
     #[must_use]
-    pub fn of_song(&self, id: TrackId) -> Revision {
-        self.songs.get(&id).copied().unwrap_or(self.since)
+    pub(crate) fn of_list(&self, at: ListAt) -> Revision {
+        self.lists.get(&at).copied().unwrap_or(self.since)
     }
 
     /// 曲の時間の線 `at` が最後に変わった revision。
@@ -89,7 +89,7 @@ impl Changes {
             })
             .map(|clip| clip.id)
             .collect();
-        self.follow_songs(before, now, revision, &changed);
+        self.follow_lists(before, now, revision, &changed);
         self.follow_lines(before, now, revision);
         if !changed.is_empty() {
             Arc::make_mut(&mut self.clips).extend(changed.into_iter().map(|id| (id, revision)));
@@ -121,8 +121,8 @@ impl Changes {
         }
     }
 
-    /// 曲の変わったトラックに、番号を付ける。`clips` は、中身の変わったクリップ。
-    fn follow_songs(
+    /// 変わった並びに、番号を付ける。`clips` は、中身の変わったクリップ。
+    fn follow_lists(
         &mut self,
         before: &Project,
         now: &Project,
@@ -131,23 +131,48 @@ impl Changes {
     ) {
         let old: BTreeMap<TrackId, &Track> =
             before.tracks.iter().map(|own| (own.id, own)).collect();
-        let changed: Vec<TrackId> = now
-            .tracks
-            .iter()
-            .filter(|track| {
+        let changed: Vec<ListAt> = lists(now)
+            .filter(|(track, list)| {
                 let same = old.get(&track.id);
-                !same.is_some_and(|same| is_same_song(&same.song, &track.song, clips))
+                !same.is_some_and(|same| list.is_same(same, track, clips))
             })
-            .map(|track| track.id)
+            .map(|(track, list)| (track.id, list))
             .collect();
         let here: BTreeSet<TrackId> = now.tracks.iter().map(|own| own.id).collect();
-        let gone = self.songs.keys().any(|id| !here.contains(id));
+        let gone = self.lists.keys().any(|(id, _)| !here.contains(id));
         if gone || !changed.is_empty() {
-            let songs = Arc::make_mut(&mut self.songs);
-            songs.retain(|id, _| here.contains(id));
-            songs.extend(changed.into_iter().map(|id| (id, revision)));
+            let own = Arc::make_mut(&mut self.lists);
+            own.retain(|(id, _), _| here.contains(id));
+            own.extend(changed.into_iter().map(|at| (at, revision)));
         }
     }
+}
+
+/// どのトラックの、どの並びも。
+fn lists(project: &Project) -> impl Iterator<Item = (&Track, List)> {
+    let tracks = project.tracks.iter();
+    tracks.flat_map(|track| List::ALL.map(|list| (track, list)))
+}
+
+impl List {
+    const ALL: [Self; 2] = [Self::Slots, Self::Song];
+
+    /// 画面には同じ並びか。`changed` は、中身の変わったクリップ。
+    fn is_same(self, one: &Track, other: &Track, changed: &BTreeSet<ClipId>) -> bool {
+        match self {
+            Self::Slots => is_same_slots(&one.clips, &other.clips, changed),
+            Self::Song => is_same_song(&one.song, &other.song, changed),
+        }
+    }
+}
+
+/// 画面には同じスロットか。`changed` は、中身の変わったクリップ。
+fn is_same_slots(one: &[Option<Clip>], other: &[Option<Clip>], changed: &BTreeSet<ClipId>) -> bool {
+    let ids = |slots: &[Option<Clip>]| -> Vec<Option<ClipId>> {
+        slots.iter().map(|own| Some(own.as_ref()?.id)).collect()
+    };
+    let now = ids(other);
+    ids(one) == now && !now.iter().flatten().any(|id| changed.contains(id))
 }
 
 /// どのトラックの、どの曲の時間の線も。
@@ -321,7 +346,7 @@ impl Numbered {
         self.view.audio.as_mut()
     }
 
-    fn opening(self, open: (Option<ClipId>, Option<LineAt>), songs: BTreeSet<TrackId>) -> Windowed {
+    fn opening(self, open: (Option<ClipId>, Option<LineAt>), lists: BTreeSet<ListAt>) -> Windowed {
         let Self {
             view,
             changes,
@@ -332,7 +357,7 @@ impl Numbered {
             changes,
             files,
             open,
-            songs,
+            lists,
         }
     }
 }
@@ -353,8 +378,8 @@ pub struct Windowed {
     files: Files,
     /// 中身を付けるクリップと、曲の時間の線。
     open: (Option<ClipId>, Option<LineAt>),
-    /// 曲の並びを付けるトラック。
-    songs: BTreeSet<TrackId>,
+    /// 付ける並び。
+    lists: BTreeSet<ListAt>,
 }
 
 /// [`Windowed`] の JSON の形。
@@ -394,8 +419,8 @@ fn on_disk(view: &View, files: Files) -> Option<OnDisk> {
 impl Serialize for Windowed {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let project =
-            ProjectSummary::with_songs(&self.view.project, self.open, &self.changes, |id| {
-                self.songs.contains(&id)
+            ProjectSummary::with_lists(&self.view.project, self.open, &self.changes, |at| {
+                self.lists.contains(&at)
             });
         WindowedView {
             project,
@@ -413,8 +438,8 @@ pub struct Opened {
     given: Option<(DocumentId, ClipId, Revision)>,
     /// 画面が最後に読んだ曲の時間の線と、渡した点の番号。
     line: Option<(DocumentId, LineAt, Revision)>,
-    /// どの文書の、どのトラックの曲を、いつの並びまで渡したか。
-    songs: Option<(DocumentId, BTreeMap<TrackId, Revision>)>,
+    /// どの文書の、どの並びを、いつのものまで渡したか。
+    lists: Option<(DocumentId, BTreeMap<ListAt, Revision>)>,
 }
 
 impl Opened {
@@ -430,8 +455,8 @@ impl Opened {
             }
         }
         let line = self.unsent_line(&view);
-        let songs = self.unsent_songs(&view);
-        view.opening((open, line), songs)
+        let lists = self.unsent_lists(&view);
+        view.opening((open, line), lists)
     }
 
     /// 最後に読まれた線が、渡したあとに変わっていれば、その場所。渡したことにする。
@@ -445,30 +470,29 @@ impl Opened {
         Some(*at)
     }
 
-    /// 画面が、いまの状態を読んだ答え: [`Opened::show`] と同じ表示に、すべての曲の並びを付けたもの。
+    /// 画面が、いまの状態を読んだ答え: [`Opened::show`] と同じ表示に、すべての並びを付けたもの。
     #[must_use]
     pub fn read_all(&mut self, view: Numbered) -> Windowed {
-        self.songs = None;
+        self.lists = None;
         self.show(view)
     }
 
-    /// `view` の曲のうち、画面がまだその番号の並びをもらっていないもの。渡したことにする。
-    fn unsent_songs(&mut self, view: &Numbered) -> BTreeSet<TrackId> {
-        let before = match self.songs.take() {
+    /// `view` の並びのうち、画面がまだその番号のものをもらっていないもの。渡したことにする。
+    fn unsent_lists(&mut self, view: &Numbered) -> BTreeSet<ListAt> {
+        let before = match self.lists.take() {
             Some((document, before)) if document == view.document => before,
             _ => BTreeMap::new(),
         };
-        let tracks = view.project.tracks.iter();
-        let now: BTreeMap<TrackId, Revision> = tracks
-            .filter(|track| !track.song.is_empty())
-            .map(|track| (track.id, view.changes.of_song(track.id)))
+        let now: BTreeMap<ListAt, Revision> = lists(&view.project)
+            .map(|(track, list)| (track.id, list))
+            .map(|at| (at, view.changes.of_list(at)))
             .collect();
         let unsent = now
             .iter()
-            .filter(|(id, at)| before.get(id) != Some(at))
-            .map(|(id, _)| *id)
+            .filter(|(own, at)| before.get(own) != Some(at))
+            .map(|(own, _)| *own)
             .collect();
-        self.songs = Some((view.document, now));
+        self.lists = Some((view.document, now));
         unsent
     }
 
@@ -484,8 +508,8 @@ impl Opened {
         if let Some(at) = line {
             self.line = Some((view.document, at, view.changes.of_line(at)));
         }
-        let songs = self.unsent_songs(&view);
-        view.opening((open, line), songs)
+        let lists = self.unsent_lists(&view);
+        view.opening((open, line), lists)
     }
 }
 

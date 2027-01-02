@@ -109,7 +109,7 @@ export function unready({ what, to }: ExportChoices, { project, runtime }: View,
   if (
     what === "song" &&
     to === null &&
-    project.tracks.every(({ song }) => song?.placements?.length === 0 || song === undefined)
+    project.tracks.every(({ song }) => song?.list?.length === 0 || song === undefined)
   )
     return "曲が空です。クリップを曲に置くか、ほかのものを選んでください";
   return null;

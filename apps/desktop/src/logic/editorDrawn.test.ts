@@ -5,6 +5,7 @@ import { clip, note, project, track, view } from "../test/fixtures";
 import { SATURATOR, stepIn, steppedIn } from "../test/steps";
 import type { Project } from "../types";
 import type { IntentCommand } from "./action";
+import { knownClips } from "./clips";
 import { createEditor } from "./editor";
 import { withValues } from "./knobs";
 import type { Outbox } from "./outbox";
@@ -13,7 +14,7 @@ const song = (...ids: number[]) =>
   project({ tracks: [track({ clips: [clip({ id: 50, notes: ids.map((id) => note({ id })) })] })] });
 /** はじめのクリップに音があれば、それを消す。 */
 const removeFirst = ({ tracks: [first] }: Project): IntentCommand | null =>
-  first?.clips[0] && "notes" in first.clips[0] && first.clips[0].notes > 0
+  first && knownClips(first).some((own) => own !== null && "notes" in own && own.notes > 0)
     ? { type: "note_remove", track: { id: 10 }, scene: { clip: 50 }, note: { id: 1 } }
     : null;
 

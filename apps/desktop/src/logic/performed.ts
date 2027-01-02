@@ -1,5 +1,6 @@
 // 録っている演奏の、曲に並ぶことになるもの。アプリからの知らせ (`performance_changed`) を集めて、見えているところの絵にする。
 // React にも Tauri にも依存しない。何が並ぶかを決めるのはアプリで、画面は、届いたものを出すだけ。
+import { clipsOf } from "./clips";
 import type { ClipId, PerformanceChange, PerformedSpan, PerformedTrack, Project, TrackId, View } from "../types";
 import { NAMED } from "./songBlocks";
 import { spanIn, spansIn } from "./songSight";
@@ -47,8 +48,9 @@ export function clipsSoFar(performed: Performed | null, counted: boolean): numbe
 /** 演奏したクリップの名前。録っているあいだに消したものは、もう分からない。 */
 export function performedName({ tracks }: Project, track: TrackId, clip: ClipId | null): string {
   if (clip === null) return "";
-  const clips = tracks.find(({ id }) => id === track)?.clips;
-  return clips?.find((own) => own?.id === clip)?.name ?? "消したクリップ";
+  const own = tracks.find(({ id }) => id === track);
+  const clips = own ? clipsOf(own) : [];
+  return clips === null ? "読んでいるクリップ" : (clips.find((one) => one?.id === clip)?.name ?? "消したクリップ");
 }
 
 /** 終わった区間 1 つの絵。`clip` が無ければ、空くところ。 */

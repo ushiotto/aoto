@@ -1,6 +1,6 @@
 import type { AssetActions } from "../hooks/useAssets";
 import type { MidiImportActions } from "../hooks/useMidiImport";
-import { firstBlank, NO_BLANK } from "../logic/midiAim";
+import { firstBlank, noBlank } from "../logic/midiAim";
 import type { Chosen } from "../logic/slots";
 import type { View } from "../types";
 import { OpButton } from "./OpButton";
@@ -20,9 +20,9 @@ export function MidiButton({ view, selected, midi, assets }: Props) {
       operation="midi_file_open"
       className="assets-open"
       aria-disabled={at === null ? true : undefined}
-      title={at === null ? NO_BLANK : "MIDI ファイルを選び、その中のトラック 1 つを、空のスロットに置く"}
+      title={at === null ? noBlank(view.project) : "MIDI ファイルを選び、その中のトラック 1 つを、空のスロットに置く"}
       onClick={() => {
-        if (at === null) assets.refuse(NO_BLANK);
+        if (at === null) assets.refuse(noBlank(view.project));
         else midi.ask(at, view);
       }}
     >

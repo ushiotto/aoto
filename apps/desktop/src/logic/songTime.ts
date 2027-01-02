@@ -34,7 +34,7 @@ const hasLines = ({ tracks, master }: Project): boolean =>
 const reaches = (project: Project, start: number): boolean =>
   hasLines(project) ||
   hasChangesFrom(project, start) ||
-  project.tracks.some(({ song }) => (song?.placements ?? []).some(({ end }) => end > start));
+  project.tracks.some(({ song }) => (song?.list ?? []).some(({ end }) => end > start));
 
 /** ループの範囲と同じ長さの時間を、その頭に入れる。 */
 export function insertTime(project: Project): ScreenCommand | Explained {
@@ -53,7 +53,7 @@ const cutRows = (project: Project, range: LoopSpan): GroupRow[] =>
   songTracks(project).map(({ track }) => ({
     track,
     places: [],
-    cuts: cutBy(track.song?.placements ?? [], null, range),
+    cuts: cutBy(track.song?.list ?? [], null, range),
   }));
 
 /** 範囲を抜くと失うものがあれば、見せて待つもの。無ければ null。`box` は、行の並ぶところのスクロール。 */

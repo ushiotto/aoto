@@ -40,9 +40,11 @@ interface Setting {
 /** いま出ている中身 `shown` に当てた操作。`otherwise` は、決まる値が無いとき: 端なら "nothing"、見ていた音がもう無ければ null。 */
 export function settled(action: KnobAction, shown: Project): { setting: Setting | null; otherwise: "nothing" | null } {
   const found = decided(action, shown);
+  // まだ読んでいないクリップでは、端にいるとは言えない。
+  const isSeen = stillOn(action.held, action.params, shown) && findKnobs(shown, action.held.owner) !== null;
   return {
     setting: found && { held: action.held, values: found.values },
-    otherwise: stillOn(action.held, action.params, shown) ? "nothing" : null,
+    otherwise: isSeen ? "nothing" : null,
   };
 }
 /** 値の決まった Command (デバイスの −/＋ など) が、つまみの値の書き換えなら、その値。`shown` を見て決めたものとして扱う。 */

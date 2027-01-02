@@ -1,5 +1,5 @@
 // MIDI ファイルのトラックを置く、空のスロットの選び方。DOM に依存しない。
-import { takesNotes } from "./clips";
+import { clipsOf, takesNotes } from "./clips";
 import { plain } from "./plainText";
 import { chosenSlot, openBlank, slotAt, slotsOf, type Chosen, type Slot } from "./slots";
 import type { Project, SceneId, Track, TrackId } from "../types";
@@ -25,7 +25,11 @@ export function firstBlank(project: Project, selected: Chosen | null): Slot | nu
 }
 
 /** 空のスロットがどこにもないわけ。 */
-export const NO_BLANK = "ノートを置ける空のスロットがありません。シーンかトラックを足すと、置けます";
+const NO_BLANK = "ノートを置ける空のスロットがありません。シーンかトラックを足すと、置けます";
+
+/** {@link firstBlank} が無いときに言うこと。分からないスロットがあれば、どこにも無いとは言えない。 */
+export const noBlank = ({ tracks }: Project): string =>
+  tracks.some((track) => clipsOf(track) === null) ? "スロットを、まだ読んでいます" : NO_BLANK;
 
 export interface AimOption {
   value: string;

@@ -24,7 +24,7 @@ import {
   VOICE,
 } from "./midiFileHarness";
 import { marks, slot } from "./moveHarness";
-import { summaryOf } from "./summary";
+import { slots } from "./summary";
 
 vi.mock(import("../api"));
 
@@ -78,7 +78,7 @@ test("a track without notes to place, and a slot filled meanwhile, say why and s
   fireEvent.click(dialog().getByRole("button", { name: /Bass/u }));
   act(() => {
     external(
-      { project: project({ tracks: [BASS, { ...LEAD, clips: [summaryOf(clip({ id: 70 })), null] }, VOICE] }) },
+      { project: project({ tracks: [BASS, { ...LEAD, clips: slots([clip({ id: 70 }), null]) }, VOICE] }) },
       { op: "show" },
     );
   });

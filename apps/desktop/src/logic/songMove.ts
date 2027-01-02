@@ -54,7 +54,7 @@ export interface Landing {
   refusal: string | null;
 }
 
-const songOf = ({ song }: Track): readonly PlacementSummary[] => song?.placements ?? [];
+const songOf = ({ song }: Track): readonly PlacementSummary[] => song?.list ?? [];
 
 /**
  * `track` の行の `point` を押した。そこに 1 つの箱として描いてある配置を掴む。無ければ null。答えを待っている配置から分かれた、番号の

@@ -56,6 +56,9 @@ fn everything_but_the_clips_is_the_project_itself() {
     let project = session.project();
     let strip = |mut json: Value| {
         for track in json["tracks"].as_array_mut().expect("tracks") {
+            if let Some(list) = track["clips"].get("list").cloned() {
+                track["clips"] = list;
+            }
             let clips = track["clips"].as_array_mut().expect("clips");
             for clip in clips.iter_mut() {
                 *clip = json!(clip.is_null());
@@ -79,7 +82,7 @@ fn a_clip_is_counted_and_only_the_open_one_is_handed_over() {
     let full = whole(project)["tracks"][0]["clips"][0].clone();
     let closed = shown(project, None);
     assert_eq!(
-        closed["tracks"][0]["clips"][0],
+        closed["tracks"][0]["clips"]["list"][0],
         json!({
             "id": full["id"],
             "changed_at": 0,
@@ -120,9 +123,9 @@ fn a_clip_in_the_song_is_summed_up_like_one_in_a_slot() {
     let project = session.project();
     let closed = shown(project, None);
     assert_eq!(closed["tracks"][0]["song"]["at"], 0);
-    let song = &closed["tracks"][0]["song"]["placements"];
+    let song = &closed["tracks"][0]["song"]["list"];
     assert_eq!(song.as_array().expect("song").len(), 2);
-    let mut expected = closed["tracks"][0]["clips"][0].clone();
+    let mut expected = closed["tracks"][0]["clips"]["list"][0].clone();
     let own = &project.tracks[0].song[1].clip;
     expected["id"] = json!(own.id);
     // 起動の設定は要らず、線は、先だけ (別のトラックへ移すと、消えるものを言う)。
@@ -175,10 +178,10 @@ fn the_summary_of_a_long_song_stays_small() {
     session.transact(&adds, None, None).expect("a long song");
     let summary = shown(session.project(), None);
     let track = &summary["tracks"][0];
-    assert!(track["clips"][0]["envelopes"][0].get("points").is_none());
-    assert!(track["song"]["placements"][0]["clip"]
-        .get("envelopes")
+    assert!(track["clips"]["list"][0]["envelopes"][0]
+        .get("points")
         .is_none());
+    assert!(track["song"]["list"][0]["clip"].get("envelopes").is_none());
     let swung = summary.to_string().len();
     assert!(swung < 1024 * 1024, "{swung}");
 }
@@ -270,7 +273,7 @@ fn the_points_of_a_line_stay_out_of_the_summary_even_under_an_lfo() {
         &mut session,
         json!({ "type": "lfo_set_depth", "track": 1, "lfo": 1, "target": { "type": "track_mix", "param": "volume_db" }, "depth": -0.2 }),
     );
-    let told = shown(session.project(), None)["tracks"][0]["clips"][0]["envelopes"].clone();
+    let told = shown(session.project(), None)["tracks"][0]["clips"]["list"][0]["envelopes"].clone();
     let lines = told.as_array().expect("lines");
     assert_eq!(lines.len(), 2);
     for line in lines {

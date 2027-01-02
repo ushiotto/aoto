@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 import { dice } from "../test/dice";
 import { clip, project, track, transport, view } from "../test/fixtures";
 import { placement } from "../test/songRoll";
-import { summariesOf } from "../test/summary";
+import { slots } from "../test/summary";
 import type { PlacementSummary, Project } from "../types";
 import { checkedRequest } from "./premise";
 import { clipToSong, sceneToSong, whyNotPut } from "./songPut";
@@ -15,8 +15,8 @@ const made = (songs: (PlacementSummary[] | null)[], numerator = 4, denominator =
     tracks: songs.map((placements, at) => ({
       ...PLAIN,
       id: 10 + at,
-      clips: summariesOf([clip({ id: 50 + at }), null]),
-      song: { at: 1, placements },
+      clips: slots([clip({ id: 50 + at }), null]),
+      song: { at: 1, list: placements },
     })),
     transport: transport({
       time_signature: { numerator, denominator },
@@ -26,7 +26,7 @@ const made = (songs: (PlacementSummary[] | null)[], numerator = 4, denominator =
 /** 並びが null のトラックは、まだ届いていないもの。 */
 const withSongs = (...[songs, ...signature]: Parameters<typeof made>): Project => {
   const whole = made(songs, ...signature);
-  const tracks = whole.tracks.map((own, at) => ({ ...own, song: { at: 1, placements: songs[at] ?? null } }));
+  const tracks = whole.tracks.map((own, at) => ({ ...own, song: { at: 1, list: songs[at] ?? null } }));
   return { ...whole, tracks };
 };
 

@@ -158,7 +158,7 @@ pub use sounds::{
 };
 pub use summary::{
     AudioSummary, ClipSummary, ContentSummary, EnvelopeSummary, LineDetail, LineSummary,
-    MasterSummary, OnScreen, PlacedClipSummary, PlacementSummary, ProjectSummary, SongSummary,
+    MasterSummary, OnScreen, PlacedClipSummary, PlacementSummary, ProjectSummary, TrackList,
     TrackSummary,
 };
 pub use table_cut::{TableCutOrder, TableCutReport, TableCycle, TableSource, TableWave};

@@ -72,7 +72,7 @@ test("a line rests while its track is away from the song, and under a placement 
   expect(whyResting(on({}), pan, 16)).toBeNull();
   // 鳴る範囲に点のない線は、何も動かさない。
   const quiet = structuredClone(present(SONG.tracks[0]));
-  for (const { clip } of present(quiet.song?.placements)) clip.silent = [PAN];
+  for (const { clip } of present(quiet.song?.list)) clip.silent = [PAN];
   expect(whyResting(on({}), { ...pan, track: quiet }, 8)).toBeNull();
   // 止まっていれば、クリップは鳴らない。
   expect(whyResting(on({ rolling: false }), pan, 8)).toBeNull();

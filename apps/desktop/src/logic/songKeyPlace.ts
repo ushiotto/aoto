@@ -22,7 +22,7 @@ export type KeyEdit =
 /** 直すもの: クリップの ID か、まだ ID の分からない複製なら、置いたところ。 */
 export type Source = { clip: ClipId } | { track: TrackId; start: number };
 
-const songOf = ({ song }: Track): readonly PlacementSummary[] => song?.placements ?? [];
+const songOf = ({ song }: Track): readonly PlacementSummary[] => song?.list ?? [];
 
 /** いまの曲での、直すもの。 */
 export function sourceIn(project: Project, source: Source): { track: Track; own: PlacementSummary } | null {

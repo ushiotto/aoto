@@ -1,11 +1,12 @@
 // まとめて取り込む音の行き先。決めるのはアプリ (crates/aoto-app/src/several.rs) で、これは、落とす前に見せるための写し: 同じ表
 // (crates/aoto-app/tests/fixtures/spread.json) で、両方を確かめる (spread.test.ts)。DOM に依存しない。
 import type { Project, SceneId, Spread, Track, TrackId } from "../types";
+import { clipsOf } from "./clips";
 import { drumsOf, type PadPlace } from "./foundPads";
 import { freeNotes, freeScenes } from "./freeSpots";
 import { plain } from "./plainText";
 import { noteName } from "./rollMath";
-import { slotAt, type Slot } from "./slots";
+import type { Slot } from "./slots";
 
 /** 入るところ: スロットのシーンか、新しいパッドのノート (ファイルの順)。どちらも空なら、取り込むだけ。 */
 export interface Spots {
@@ -65,7 +66,8 @@ export function spotsAt(
     return track === null ? "そのトラックは、もうドラムではありません" : upFrom(track, pad.note, count);
   }
   if (over === null) return NOWHERE;
-  const track = slotAt(project, over)?.track;
+  const track = project.tracks.find(({ id }) => id === over.track);
+  if (track && clipsOf(track) === null) return "ここのスロットを、まだ読んでいます";
   return track?.role === "audio"
     ? downFrom(project, track, over.scene, count)
     : "ここには置けません: いくつもの音は、オーディオトラックのスロットか、ドラムのパッドに入ります";

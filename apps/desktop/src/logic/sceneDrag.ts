@@ -34,7 +34,10 @@ export function inOrder(view: View, order: SceneOrder): View {
   if (sameOrder(now, order)) return view;
   const from = order.map((id) => now.indexOf(id));
   const turned = <T>(row: readonly T[]): T[] => from.flatMap((at) => row.slice(at, at + 1));
-  const tracks = project.tracks.map((track) => ({ ...track, clips: turned(track.clips) }));
+  const tracks = project.tracks.map((track) => ({
+    ...track,
+    clips: { ...track.clips, list: track.clips.list && turned(track.clips.list) },
+  }));
   return { ...view, project: { ...project, scenes: turned(project.scenes), tracks } };
 }
 

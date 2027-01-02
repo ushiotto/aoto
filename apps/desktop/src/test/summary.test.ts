@@ -15,7 +15,7 @@ test("the content of a clip is in the project only while that clip is open", () 
   expect(song.open).toEqual(clip({ id: 50 }));
   expect(opening(song, 51).open).toEqual(sound);
   for (const none of [null, 99]) expect(opening(song, none)).not.toHaveProperty("open");
-  expect(JSON.parse(JSON.stringify(song.tracks[1]?.clips[0]))).toEqual({
+  expect(JSON.parse(JSON.stringify(song.tracks[1]?.clips.list?.[0]))).toEqual({
     id: 51,
     changed_at: 0,
     name: sound.name,
@@ -23,7 +23,7 @@ test("the content of a clip is in the project only while that clip is open", () 
     launch: sound.launch,
     audio: { asset: 70, region: { start: 0, end: 48_000 } },
   });
-  expect(wholeOf(song.tracks[1]?.clips[0])).toBe(sound);
+  expect(wholeOf(song.tracks[1]?.clips.list?.[0])).toBe(sound);
 });
 
 test("a clip in the song is a summary too, and can be the open one", () => {
@@ -33,7 +33,7 @@ test("a clip in the song is a summary too, and can be the open one", () => {
   const whole = { ...project({ tracks: [] }), tracks: [{ ...track({ clips: [] }), clips: [], song }] };
   const shown = summarize(whole, 60);
   expect(shown.open).toEqual(placed);
-  const own = shown.tracks[0]?.song?.placements?.[0];
+  const own = shown.tracks[0]?.song?.list?.[0];
   expect(own).toMatchObject({ start: 4, end: 12, offset: 1, clip: { id: 60, notes: placed.notes.length } });
   expect(own?.clip.lines).toEqual([target]);
   expect(own?.clip).not.toHaveProperty("envelopes");

@@ -1,4 +1,5 @@
 // エンベロープの依頼が当てにすること: 点を番号で指すものは、並びが見ていたまま。足す点は、その拍が見ていたまま。
+import { slots } from "../test/summary";
 import { expect, test } from "vitest";
 import { view } from "../test/fixtures";
 import { at, CUTOFF, drawn, laneFor } from "../test/laneFixtures";
@@ -32,7 +33,7 @@ test("moving, removing and clearing need the points that were seen", () => {
     expect(goes(command, song([at(0, 200), at(0.5, 1), at(1, 800)]))).toBe(false);
     expect(goes(command, song(POINTS.with(1, at(1, 900))))).toBe(false);
     expect(goes(command, song([]))).toBe(false);
-    expect(goes(command, drawn([], { clips: [null, null] }))).toBe(false);
+    expect(goes(command, drawn([], { clips: slots([null, null]) }))).toBe(false);
   }
 });
 
@@ -44,7 +45,7 @@ test("a point is put only on a beat that is as it was seen, whatever the others 
   const reshape = putPoint(lane, { points: POINTS.with(1, at(1, 800, "hold")), index: 1 });
   expect(goes(reshape, song(POINTS))).toBe(true);
   expect(goes(reshape, song([at(0, 200)]))).toBe(false);
-  expect(goes(add, drawn([], { clips: [null, null] }))).toBe(false);
+  expect(goes(add, drawn([], { clips: slots([null, null]) }))).toBe(false);
 });
 
 test("what points into a clip needs the length that was seen; clearing the line does not", () => {

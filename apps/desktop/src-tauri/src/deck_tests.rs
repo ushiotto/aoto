@@ -543,10 +543,10 @@ fn a_hand_that_writes_the_stored_value_is_heard_and_so_is_the_way_back() {
     assert!(peak() < 1e-3);
 }
 
-/// 画面に届いた JSON の、はじめのクリップの番号。
+/// 画面に届いた JSON の、はじめのトラックのスロットの番号。
 fn number_in(told: &impl serde::Serialize) -> serde_json::Value {
     let told = serde_json::to_value(told).expect("json");
-    let number = told["project"]["tracks"][0]["clips"][0]["changed_at"].clone();
+    let number = told["project"]["tracks"][0]["clips"]["at"].clone();
     assert!(number.is_number(), "{told}");
     number
 }

@@ -29,7 +29,7 @@ export function drawnBy(points: EnvelopePoint[], command: Command): EnvelopePoin
 }
 
 function applied(current: Project, command: Command, target: LaneTarget): Project | null {
-  const clip = wholeOf(current.tracks[0]?.clips[0]);
+  const clip = wholeOf(current.tracks[0]?.clips.list?.[0]);
   const points = drawnBy([...pointsAt(clip, laneKey(target))], command);
   if (!clip || points === null) return null;
   const others = (clip.envelopes ?? []).filter((one) => laneKey(one.target) !== laneKey(target));

@@ -3,7 +3,7 @@ import type { DocumentId, Job, ProtectionChange, View } from "../types";
 import { lineIn, withLine } from "./lineContent";
 import { contentIn, withContent } from "./clipContent";
 import { keepingSeen, withDiskOf } from "./onDisk";
-import { withSongs } from "./songContent";
+import { withLists } from "./toldLists";
 
 /**
  * 文書の名前 (`<出どころ>.<世代>`) の出どころ。アプリの起動 1 回ごとに変わる。
@@ -43,9 +43,9 @@ export function compareSeen(incoming: Stamped, shown: Stamped): number | null {
   return arrived === drawn ? 0 : -1;
 }
 
-/** `shown` に、`incoming` に付いてきたクリップの中身と、線の点と、無かった曲の並びを足したもの。`shown` のときのものでなければ、足さない。 */
+/** `shown` に、`incoming` に付いてきたクリップの中身と、線の点と、無かった並びを足したもの。`shown` のときのものでなければ、足さない。 */
 export const completed = (shown: View, incoming: View): View =>
-  withSongs(withLine(withContent(shown, contentIn(incoming)), lineIn(incoming)), incoming);
+  withLists(withLine(withContent(shown, contentIn(incoming)), lineIn(incoming)), incoming);
 
 /** 同じアプリの、同じ番号の表示か。プロジェクトは同じ中身で、ディスクの上のファイルの状態だけが違いうる。 */
 export function isSame(incoming: View, shown: View): boolean {

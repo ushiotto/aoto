@@ -4,14 +4,14 @@ import { drawnDisk } from "../src/logic/onDisk";
 import type { ClipRequest, LineRequest } from "../src/logic/request";
 import type { SentOutcome } from "../src/logic/refusal";
 import { createOpenedLines } from "../src/test/linesSent";
-import { clipOf, createOpened, createSentSongs, summarize } from "../src/test/summary";
+import { clipOf, createOpened, createSentLists, summarize } from "../src/test/summary";
 import type { View } from "../src/types";
 import type { WholeView } from "./stage";
 
 /** 画面に渡した中身の覚え。 */
 const opened = createOpened();
 const lines = createOpenedLines();
-export const songs = createSentSongs();
+export const songs = createSentLists();
 const summarized = ({ on_disk: disk, ...view }: WholeView): View => ({
   ...view,
   ...drawnDisk(disk),

@@ -34,7 +34,7 @@ export function pickedIn(project: Project, chosen: Chosen | null): { track: Trac
 
 const pick = (track: Track, own: PlacementSummary | undefined): Placed | null =>
   own === undefined ? null : { track: track.id, clip: own.clip.id };
-const songOf = ({ song }: Track): readonly PlacementSummary[] => song?.placements ?? [];
+const songOf = ({ song }: Track): readonly PlacementSummary[] => song?.list ?? [];
 
 /** 拍 `beat` にあるか、いちばん近い配置。 */
 function nearest(song: readonly PlacementSummary[], beat: number): PlacementSummary | undefined {

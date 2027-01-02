@@ -1,9 +1,9 @@
-// アプリから届いた表示の通り道。画面が描く表示にするのは、ここだけ: まず曲の並び (src/logic/heldSongs.ts)、次に、開いているクリップの
+// アプリから届いた表示の通り道。画面が描く表示にするのは、ここだけ: まずトラックの並び (src/logic/heldLists.ts)、次に、開いているクリップの
 // 中身 (src/logic/openClip.ts) と、開いている曲の時間の線の点 (src/logic/openLine.ts) を入れる。React にも Tauri にも時計にも依存しない。
 import { isNewer } from "./viewOrder";
 import type { JobEnd, Refusal, Request, SentView, View } from "../types";
 import type { Courier } from "./courier";
-import { createHeldSongs } from "./heldSongs";
+import { createHeldLists } from "./heldLists";
 import type { HeardEnd } from "./jobs";
 import { createOpenClip, type OpenClip } from "./openClip";
 import { createOpenLine, type OpenLine } from "./openLine";
@@ -41,7 +41,7 @@ export function createArrival({ execute, readClip, readLine, after, opened, unre
   const told = (refusal: Refusal) => explained(refusal, newest?.project);
   const through = (outcome: SentOutcome, into: (sent: SentView) => View): Outcome =>
     outcome.ok ? { ok: true, view: into(outcome.view) } : { ok: false, refusal: told(outcome.refusal) };
-  const songs = createHeldSongs({
+  const lists = createHeldLists({
     read: () => execute(SHOW),
     after,
     filled: (view) => {
@@ -49,19 +49,19 @@ export function createArrival({ execute, readClip, readLine, after, opened, unre
     },
   });
   const openClip = createOpenClip({
-    read: async (request) => through(await readClip(request), (sent) => openLine.seen(songs.seen(sent))),
+    read: async (request) => through(await readClip(request), (sent) => openLine.seen(lists.seen(sent))),
     after,
     opened,
     unread,
   });
   const openLine = createOpenLine({
-    read: async (request) => through(await readLine(request), (sent) => openClip.seen(songs.seen(sent))),
+    read: async (request) => through(await readLine(request), (sent) => openClip.seen(lists.seen(sent))),
     after,
     opened,
     unread: unreadLine,
   });
   const seen = (sent: SentView): View => {
-    const view = openLine.seen(openClip.seen(songs.seen(sent)));
+    const view = openLine.seen(openClip.seen(lists.seen(sent)));
     if (isNewer(view, newest)) newest = view;
     return view;
   };

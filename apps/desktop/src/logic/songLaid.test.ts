@@ -6,7 +6,7 @@ import type { PlacementSummary, Track } from "../types";
 import { MOVED } from "./songLaid";
 
 type Row = (typeof SONG_CUTS)[number];
-const songOf = (track: Track | undefined): readonly PlacementSummary[] => track?.song?.placements ?? [];
+const songOf = (track: Track | undefined): readonly PlacementSummary[] => track?.song?.list ?? [];
 const byStart = (a: readonly number[], b: readonly number[]) => (a[0] ?? 0) - (b[0] ?? 0);
 
 /** 表の 1 行を動かして (縮めて・延ばして)、描くもの。別のトラックから来るものは、2 本めにある。 */

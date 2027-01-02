@@ -1,3 +1,4 @@
+import { slots } from "../test/summary";
 import { expect, test } from "vitest";
 import { PARAMETERS } from "../parameters";
 import { audioClip } from "../test/clipFixtures";
@@ -51,7 +52,7 @@ test("a lane of an audio clip knows that it stands over a waveform", () => {
 test("a lane ends with its clip, its device and its send", () => {
   const lane = laneFor(CUTOFF);
   expect(laneNow(song, lane)?.points).toHaveLength(2);
-  expect(laneNow(drawn([], { clips: [null, null] }), lane)).toBeNull();
+  expect(laneNow(drawn([], { clips: slots([null, null]) }), lane)).toBeNull();
   expect(laneNow(drawn([], { devices: [] }), lane)).toBeNull();
   expect(laneNow(drawn([], { sends: [] }), laneFor(SEND))).toBeNull();
   expect(laneNow({ ...song, tracks: [] }, lane)).toBeNull();

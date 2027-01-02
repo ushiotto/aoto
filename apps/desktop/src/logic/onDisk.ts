@@ -3,7 +3,7 @@
 // 答えないドライブでは、アプリは見終わるのを待たずに、「まだ見ている途中」と答える (`aoto_ipc::OnDisk`)。見えたものは、あとから
 // `sounds_seen` で届く。答えより先に届くこともあるので、取っておく。新しいかどうかは、見た番号 (`look`) だけで決める。
 import type { AssetState, OnDisk, SoundsSeen } from "../types";
-import type { DrawnView } from "./songContent";
+import type { DrawnView } from "./toldLists";
 
 /** 画面が持つ形。状態の無い音声ファイルは、まだ見ていない (「ある」ではない)。 */
 export interface DrawnDisk {

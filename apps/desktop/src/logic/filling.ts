@@ -3,6 +3,8 @@
 import type { View } from "../types";
 import { contentIn, lacks, withContent, type Content } from "./clipContent";
 import { filled, type Courier } from "./courier";
+import { clipIn, contentOf, mayBeThere } from "./clips";
+import { SHOW } from "./request";
 import { lacksLine, lineIn, placeOf, withLine, type LineContent } from "./lineContent";
 
 /** 見ていた中身 1 つ。 */
@@ -13,10 +15,25 @@ export interface SeenPart {
   read: (courier: Courier, base: View) => Promise<View | null>;
 }
 
+/** クリップ `seen` のあるところの並びが、`base` では分からない。「もう無い」とは違う。 */
+const isListless = (base: View, seen: Content) =>
+  base.kept === "lists" || (clipIn(base.project, seen.clip.id) === null && mayBeThere(base.project, seen.clip.id));
+/**
+ * いまの状態を読む。クリップの中身が見ていたものと同じなら、いまの状態を元にする。変わっていれば、見ていた `base` のまま: アプリが、前提が
+ * 違うと断る。
+ */
+async function listed(courier: Courier, drawn: View, seen: Content): Promise<View | null> {
+  const outcome = await courier.execute(SHOW);
+  if (!outcome.ok) return null;
+  const { kept: _, ...plain } = drawn;
+  const now = withContent(outcome.view, seen);
+  return contentOf(now.project, seen.clip.id) === seen.clip ? now : plain;
+}
 const clipPart = (seen: Content): SeenPart => ({
-  lacksIn: (base) => lacks(base, seen.clip.id),
+  lacksIn: (base) => isListless(base, seen) || lacks(base, seen.clip.id),
   into: (base) => withContent(base, seen),
-  read: (courier, base) => courier.withClip(base, seen.clip.id),
+  read: (courier, base) =>
+    isListless(base, seen) ? listed(courier, base, seen) : courier.withClip(base, seen.clip.id),
 });
 const linePart = (seen: LineContent): SeenPart => ({
   lacksIn: (base) => lacksLine(base, placeOf(seen.detail)),

@@ -7,7 +7,7 @@ import type { Aim } from "./premiseFiles";
 import { plain } from "./plainText";
 import { believedOf, expecting, type DocumentRequest } from "./request";
 import { assetOf, formatText } from "./sampler";
-import { lacksSongs } from "./songContent";
+import { lacksLists } from "./toldLists";
 import type { SlotIds } from "./slots";
 
 /** 音声ファイルの操作のうち、押したときに決まっているところ。 */
@@ -125,7 +125,7 @@ function conditionsOf(view: View, checked: Checked | null): ReadonlyMap<AssetId,
 
 /** 一覧から外せないわけ。外せるなら null。 */
 function whyKept(view: View, users: readonly Track[]): string | null {
-  if (lacksSongs(view)) return "曲を読み終わるまで、使われているかが分かりません";
+  if (lacksLists(view.project)) return "曲を読み終わるまで、使われているかが分かりません";
   return users.length === 0
     ? null
     : `${users.map(({ name }) => plain(name)).join("、")} が使っています。先に、そこから外してください`;
@@ -147,7 +147,7 @@ export function assetRows(view: View, checked: Checked | null): AssetRow[] {
   const rows = assets.map((asset): AssetRow => {
     const { state, sure } = conditions.get(asset.id) ?? { state: "looking", sure: false };
     const users = usersOf(view.project, asset.id);
-    const unused = lacksSongs(view) ? "曲を読んでいます" : "どのサンプラーも、パッドも、クリップも使っていない";
+    const unused = lacksLists(view.project) ? "曲を読んでいます" : "どのサンプラーも、パッドも、クリップも使っていない";
     const used = users.length === 0 ? unused : users.map(({ name }) => name).join("、");
     return {
       asset,

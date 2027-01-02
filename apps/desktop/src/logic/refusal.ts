@@ -8,7 +8,7 @@ export const READ_WAIT_MS = 5000;
 
 /** 依頼の結果。通れば、そのあとの表示。断られたら、その種類と文。理由の、画面の文は、届いたところ (src/logic/arrival.ts) で付く。 */
 export type Outcome = { ok: true; view: View } | { ok: false; refusal: Refused };
-/** アプリから届いたままの {@link Outcome}: 変わっていない曲の並びが、まだ入っていない (src/logic/heldSongs.ts)。 */
+/** アプリから届いたままの {@link Outcome}: 変わっていない曲の並びが、まだ入っていない (src/logic/heldLists.ts)。 */
 export type SentOutcome = { ok: true; view: SentView } | Extract<Outcome, { ok: false }>;
 
 interface Handling {

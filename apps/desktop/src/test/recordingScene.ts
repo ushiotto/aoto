@@ -19,7 +19,7 @@ import type {
   TakeTurn,
   Track,
 } from "../types";
-import { summaryOf } from "./summary";
+import { slots } from "./summary";
 
 export const TAKE = "00000000000000d1.0";
 /** オーディオトラック 2 の、空のシーン 2。 */
@@ -140,7 +140,7 @@ export const takeList = (...takes: StoredTake[]): TakeList => ({
 
 const strip = track().strip;
 /** オーディオトラック Voice のある曲。スロットは、書かなければ、どちらも空。 */
-export const studio = (armed = true, clips: Track["clips"] = [null, null]): Project =>
+export const studio = (armed = true, clips: Track["clips"] = slots([null, null])): Project =>
   project({
     tracks: [track(), track({ role: "audio", devices: [], id: 12, name: "Voice", clips, strip: { ...strip, armed } })],
   });
@@ -153,7 +153,7 @@ export const monitored = (monitor: Monitor): Project => {
 };
 
 /** Voice のシーン 2 が、もう埋まっている曲。 */
-export const filled = () => studio(true, [null, summaryOf(clip())]);
+export const filled = () => studio(true, slots([null, clip()]));
 
 /** Voice のシーン 2 の、空のスロットを開く。 */
 export async function openEmptySlot(armed = true) {

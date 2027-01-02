@@ -19,7 +19,7 @@ const { launch: _notes, ...NOTES } = summaryOf(clip({ id: 1 }));
 const songOf = (fades: [number, number]) => {
   const song = songProject([{ ...placement(1, 0, 4), clip: NOTES }]);
   const placements = [{ ...sound(2, 8, 24, fades), clip: SOUND }];
-  const tracks = song.tracks.map((own) => (own.role === "audio" ? { ...own, song: { at: 1, placements } } : own));
+  const tracks = song.tracks.map((own) => (own.role === "audio" ? { ...own, song: { at: 1, list: placements } } : own));
   return { ...song, tracks, assets: [BREAK] };
 };
 const PLAIN = songOf([0, 0]);
