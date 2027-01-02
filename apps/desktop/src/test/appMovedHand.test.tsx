@@ -1,7 +1,7 @@
 // 線が動かしているつまみを、手で動かす: いま鳴っている値から始まり、やめたら線に返す。
 import { act, fireEvent, screen } from "@testing-library/react";
 import { beforeEach, expect, test, vi } from "vitest";
-import type { Playhead } from "../types";
+import type { Playhead, Request, View } from "../types";
 import { answering, DOC, renderApp, serve } from "./appHarness";
 import { chainApp, down, hold, move, settled, up } from "./chainHarness";
 import { sentAll } from "./clipHarness";
@@ -29,9 +29,9 @@ async function opened(more: Partial<Playhead> = {}) {
   await tellMoving({ document: DOC, list: 1, targets: [{ track: 10, target: DRIVE }], values: [12] });
 }
 /** 線に返す依頼だけを断る。 */
-const keepingTheHand: typeof chainApp = (request, current) =>
+const keepingTheHand = (request: Request, current: View) =>
   JSON.stringify(request).includes("envelope_resume")
-    ? { kind: "rejected", message: "no way back" }
+    ? { kind: "rejected" as const, message: "no way back" }
     : chainApp(request, current);
 beforeEach(() => {
   vi.clearAllMocks();
