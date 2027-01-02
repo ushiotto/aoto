@@ -1,5 +1,5 @@
 // 操作の登録簿 (src/logic/keyless.ts) のうち、ラックの行。
-import { pointer, screenOnly, TAB_THEN_ENTER } from "./keyPress";
+import { pointer, screenOnly, TAB_THEN_ENTER } from "./keyRow";
 
 export const RACKS = [
   pointer("rack_group", "エフェクトをラック (並列のチェーン) にする", ["rack_group"], TAB_THEN_ENTER),

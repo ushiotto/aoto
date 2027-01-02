@@ -1,7 +1,8 @@
 // エンベロープの欄の、キーの無い操作 (src/logic/keyless.ts の表の一部)。
 import { RESUME_ALL } from "./laneCommands";
 import { armWriting } from "./writing";
-import { button, pointer, screenOnly, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import type { Operation } from "./keyPress";
+import { button, pointer, screenOnly, TAB_THEN_ENTER } from "./keyRow";
 
 /** エンベロープの欄にあるボタンへの行き方。 */
 const IN_LANE = `クリップの「エンベロープ」で先を選び、${TAB_THEN_ENTER}`;

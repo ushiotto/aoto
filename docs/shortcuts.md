@@ -183,29 +183,29 @@
 | ダイアログの次のボタンか欄へ | Tab | ダイアログ | — |
 | ダイアログの前のボタンか欄へ | ⇧Tab | ダイアログ | — |
 | シーンの名前を変える | — | シーンの番号へ Tab で移り、Enter か F2 | `aoto --live scene-rename` |
-| 行のフォローアクションの欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
+| 行のフォローアクションの欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space。キーを付けると: シーンの行 | — |
 | 起動した行が決めた長さだけ鳴ったあとにすること (行のフォローアクション) を選ぶ | — | シーンの行の「»」を開き、選択欄へ Tab で移り、矢印で選ぶ | `aoto --live scene-set-follow / aoto --live scene-clear-follow` |
 | 行のフォローアクション A になる割合を変える | — | シーンの行の「»」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live scene-set-follow` |
 | 行のフォローアクションの間隔を変える | — | シーンの行の「»」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live scene-set-follow` |
-| 曲の画面で、再生位置のところへ動く | — | Tab でボタンへ移り、Enter か Space | — |
+| 曲の画面で、再生位置のところへ動く | — | Tab でボタンへ移り、Enter か Space。キーを付けると: 曲 | — |
 | 曲の全体の帯で、見ているところを動かす (枠を横へ引くと動き、下へ引くと拡大、上へ引くと縮小。枠の端を引くと、その端だけ。枠の外を押すと、そこへ) | — | 曲の画面で PageUp と PageDown、⇧+ / + / = と - | — |
 | 再生位置を移す (曲の目盛りを押す。⌘ を押していれば、いちばん近い拍へ) | — | 曲の画面で , か . (前・次の線) | `aoto --live transport-seek` |
 | ループの範囲を決める (曲の目盛りか、範囲の端をドラッグ。入・切は LOOP) | — | トランスポートの、ループの範囲の欄に打つ | `aoto --live loop-set` |
-| 再生位置の小節から、拍子を変える (最初の小節なら、2 小節めから)。置いた変化は、下の欄で直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live signature-change-set` |
+| 再生位置の小節から、拍子を変える (最初の小節なら、2 小節めから)。置いた変化は、下の欄で直す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: 曲 | `aoto --live signature-change-set` |
 | 目盛りの上の拍子の変化を、下の欄に開く。ドラッグで移す (⌘ で拍に合わせる) | — | Tab でボタンへ移り、Enter か Space。移すのは、欄の「位置」に打つ | `aoto --live signature-change-move` |
 | 途中の拍子の分子を 1 上げる | — | 目盛りの上の拍子の変化を開き、Tab でボタンへ移り、Enter か Space | `aoto --live signature-change-set` |
 | 途中の拍子の分子を 1 下げる | — | 目盛りの上の拍子の変化を開き、Tab でボタンへ移り、Enter か Space | `aoto --live signature-change-set` |
 | 拍子の変化を消す | — | 目盛りの上の拍子の変化を開き、Tab でボタンへ移り、Enter か Space | `aoto --live signature-change-remove` |
 | 拍子の変化の欄を閉じる | — | Tab でボタンへ移り、Enter か Space | — |
-| 再生位置の小節から、テンポを変える (最初の小節なら、2 小節めから)。置いた変化は、下の欄で直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-change-set` |
+| 再生位置の小節から、テンポを変える (最初の小節なら、2 小節めから)。置いた変化は、下の欄で直す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: 曲 | `aoto --live tempo-change-set` |
 | 目盛りの上のテンポの変化を、下の欄に開く。ドラッグで移す (⌘ で拍に合わせる) | — | Tab でボタンへ移り、Enter か Space。移すのは、欄の「位置」に打つ | `aoto --live tempo-change-move` |
 | 途中のテンポを 1 BPM 上げる | — | 目盛りの上のテンポの変化を開き、Tab でボタンへ移り、Enter か Space | `aoto --live tempo-change-set` |
 | 途中のテンポを 1 BPM 下げる | — | 目盛りの上のテンポの変化を開き、Tab でボタンへ移り、Enter か Space | `aoto --live tempo-change-set` |
 | テンポの変化を消す | — | 目盛りの上のテンポの変化を開き、Tab でボタンへ移り、Enter か Space | `aoto --live tempo-change-remove` |
 | テンポの変化の欄を閉じる | — | Tab でボタンへ移り、Enter か Space | — |
 | トラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-return` |
-| すべてのトラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-return` |
-| シーンを、曲の終わりに置く | — | Tab でボタンへ移り、Enter か Space | `aoto --live arrange-scene` |
+| すべてのトラックを曲に戻す (⌥ を押しながらなら、境界を待たない) | — | Tab でボタンへ移り、Enter か Space。キーを付けると: 曲 | `aoto --live arrange-return` |
+| シーンを、曲の終わりに置く | — | Tab でボタンへ移り、Enter か Space。キーを付けると: シーンの行 | `aoto --live arrange-scene` |
 | 開いている曲の配置で、中身の何拍めから鳴らすかを決める | — | Tab で欄へ移って打つ | `aoto --live arrange-offset` |
 | 曲の音の配置の、両端のフェードの長さを決める (配置の上の角を引く。⌘ で拍に合わせる。下の欄に打ってもよい) | — | 配置を選んで、⌥⌘← と ⌥⌘→ (終わりは ⌥⇧⌘← と ⌥⇧⌘→)。Tab で欄へ移って打ってもよい | `aoto --live arrange-fade` |
 | 曲に置いたものを、ドラッグで動かす (⌥ なら写す。いくつも選んでいれば、その全部)。端なら、縮める・延ばす (⌘ で拍に合わせる。切られるところは、離す前に斜線で見える) | — | 配置を選んで、⌥← ⌥→ ⌥↑ ⌥↓ (始まりは ⇧⌘← と ⇧⌘→、終わりは ⌥⇧← と ⌥⇧→)。写すのは ⌘D | `aoto --live arrange-move / aoto --live arrange-trim / aoto --live placements-move / aoto --live placements-copy` |
@@ -214,7 +214,7 @@
 | ウェーブテーブルの表にする音声ファイルを選ぶ | — | デバイスチェーンでウェーブテーブルの表を own にして「表を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-set-table` |
 | ウェーブテーブルの表にした音声ファイルを外す | — | デバイスチェーンでウェーブテーブルの表を own にして「表を選ぶ…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live track-clear-table` |
 | 空のスロットに置く音声ファイルを選ぶ | — | オーディオトラックの空のスロットを ← → ↑ ↓ で選び、下の欄で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-audio` |
-| オーディオクリップの音をくり返す・くり返さない | — | オーディオクリップを選び、下の欄で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-loop-enabled` |
+| オーディオクリップの音をくり返す・くり返さない | — | オーディオクリップを選び、下の欄で、Tab でボタンへ移り、Enter か Space。キーを付けると: オーディオクリップの欄 | `aoto --live clip-set-loop-enabled` |
 | オーディオクリップの区間・始まり・ループ・フェード・音量・高さを変える | — | オーディオクリップを選び、下の欄のハンドルやつまみへ Tab で移り、← と → (細かくは ⇧← と ⇧→) | `aoto --live clip-set-region / aoto --live clip-set-start / aoto --live clip-set-loop / aoto --live clip-set-sound` |
 | 音声ファイル (WAV) を取り込む (空のスロットの欄では、そこに置く) | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-import <PATH> [--track <TRACK> --scene <SCENE>]` |
 | 見つからない音声ファイルを、同じ中身のファイルから戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-locate <ASSET> <PATH>` |
@@ -227,7 +227,7 @@
 | 写せなかった音声ファイルの知らせを片づける | — | Tab でボタンへ移り、Enter か Space | — |
 | 音声ファイルを、中身まで読んで確かめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live asset-verify` |
 | プロジェクトの音声ファイルの一覧を出す | — | Tab でボタンへ移り、Enter か Space | — |
-| 音を探す欄を開く・閉じる (Esc は、探す言葉を消してから閉じる) | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-search [WORDS]` |
+| 音を探す欄を開く・閉じる (Esc は、探す言葉を消してから閉じる) | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live sound-search [WORDS]` |
 | 音を探すフォルダを足す (中身は読むだけ。調べるのは、別のボタン) | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-folder-add <FOLDER>` |
 | 音を探すフォルダから外す (中のファイルには触らない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-folder-remove <FOLDER>` |
 | 音のフォルダを調べて、一覧を新しくする | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-scan` |
@@ -246,7 +246,7 @@
 | 24・16 bit への丸めに、ディザーを掛ける・掛けない | — | Tab でボタンへ移り、Enter か Space | — |
 | トラックごとのファイル (ステム) にも分ける・分けない | — | Tab でボタンへ移り、Enter か Space | — |
 | 書き出しの結果を片づける | — | Tab でボタンへ移り、Enter か Space | — |
-| トラックをバウンスするダイアログを開く (トラックの欄の I/O の面) | — | Tab でボタンへ移り、Enter か Space | — |
+| トラックをバウンスするダイアログを開く (トラックの欄の I/O の面) | — | Tab でボタンへ移り、Enter か Space。キーを付けると: デバイスチェーン | — |
 | 選んだとおりに、トラックの音を書いて、新しいオーディオトラックにする | — | Tab でボタンへ移り、Enter か Space | `aoto --live bounce <TRACK> <SCENE> --turns <N>` |
 | 前の周の余韻が重なった、最後の 1 周だけを書く・書かない | — | Tab でボタンへ移り、Enter か Space | — |
 | もとのトラックを、消す・オフにして残す | — | Tab でボタンへ移り、Enter か Space | — |
@@ -258,10 +258,10 @@
 | 開いているクリップのノートを、MIDI ファイルに書く | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-export <OUT> <TRACK> <SCENE>` |
 | 曲に並べたノートを、MIDI ファイルに書く | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-export <OUT> --song` |
 | MIDI ファイルの結果を片づける | — | Tab でボタンへ移り、Enter か Space | — |
-| 選んだスロットに録音を始める (録音の対象にしたトラックだけ)。オーディオトラックなら入力の音、音源のトラックなら弾いた音。ノートのクリップには重ねる | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-start <TRACK> <SCENE> [--quantize <GRID>]` |
-| 録音を、次の境界で終える | — | Tab でボタンへ移り、Enter か Space | `aoto --live record-stop` |
-| 起動と停止の演奏を、曲に録り始める (曲が止まっていれば、動き出すのを待つ。パンチを入れていれば、その範囲だけ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live song-record-start` |
-| 演奏を録り終えて、曲に並べる (まだ動き出していなければ、何も並べない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live song-record-stop` |
+| 選んだスロットに録音を始める (録音の対象にしたトラックだけ)。オーディオトラックなら入力の音、音源のトラックなら弾いた音。ノートのクリップには重ねる | — | Tab でボタンへ移り、Enter か Space。キーを付けると: オーディオクリップの欄 | `aoto --live record-start <TRACK> <SCENE> [--quantize <GRID>]` |
+| 録音を、次の境界で終える | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live record-stop` |
+| 起動と停止の演奏を、曲に録り始める (曲が止まっていれば、動き出すのを待つ。パンチを入れていれば、その範囲だけ) | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live song-record-start` |
+| 演奏を録り終えて、曲に並べる (まだ動き出していなければ、何も並べない) | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live song-record-stop` |
 | 録っている演奏を捨てる (曲は変わらない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live song-record-cancel` |
 | 録る前の入力の音を、トラックで聞くかを選ぶ | — | Tab で欄へ移り、上下の矢印 | `aoto --live track-set-monitor` |
 | 入力の音を、スピーカーで聞き始める・やめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live monitor-listen <true\|false> [--turn N]` |
@@ -271,8 +271,8 @@
 | テイクを捨てる (尋ねてから) | — | Tab でボタンへ移り、Enter か Space | `aoto --live take-discard <TAKE>` |
 | 録音か演奏の結果を片づける | — | Tab でボタンへ移り、Enter か Space | — |
 | 録音に使う入力の設定を見せる | — | Tab でボタンへ移り、Enter か Space | — |
-| パンチの範囲の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
-| パンチ (範囲の中だけを録る) を入れる・切る | — | Tab でボタンへ移り、Enter か Space | `aoto --live punch-set-enabled` |
+| パンチの範囲の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | — |
+| パンチ (範囲の中だけを録る) を入れる・切る | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live punch-set-enabled` |
 | パンチの範囲を変える | — | 「パンチの範囲」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live punch-set` |
 | チェーンかデバイスかラックの、プリセットの一覧を読む (デバイスチェーンの欄) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-list` |
 | プリセットを、チェーンかデバイスかラックに当てる・チェーンの末尾かラックのチェーンに足す (変わったら Undo 1 回で戻る。いまと同じ設定なら、段は増えない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live preset-load [--replaces <DEVICE> \| --replaces-rack <RACK> \| --chain <none \| RACK.CHAIN>] <NAME> <TRACK>` |
@@ -283,17 +283,17 @@
 | ライブラリのフォルダを選ぶ | — | Tab でボタンへ移り、Enter か Space | `aoto --live library-set <FOLDER>` |
 | ライブラリのフォルダを、既定に戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live library-set` |
 | エフェクトをラック (並列のチェーン) にする | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-group` |
-| ラックをほどく | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-ungroup` |
+| ラックをほどく | — | Tab でボタンへ移り、Enter か Space。キーを付けると: デバイスチェーン | `aoto --live rack-ungroup` |
 | ラックを、中のデバイスごと並べ替える (つまみをドラッグ) | — | ラックの見出しへ Tab で移り、⌘↑ / ⌘↓ | `aoto --live rack-move` |
-| ラックをまるごとバイパスする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-set-bypass` |
-| ラックを、中のデバイスごと消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-remove` |
-| ラックにチェーンを足す (ミュートして足す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-add` |
+| ラックをまるごとバイパスする・戻す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: デバイスチェーン | `aoto --live rack-set-bypass` |
+| ラックを、中のデバイスごと消す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: デバイスチェーン | `aoto --live rack-remove` |
+| ラックにチェーンを足す (ミュートして足す) | — | Tab でボタンへ移り、Enter か Space。キーを付けると: デバイスチェーン | `aoto --live rack-chain-add` |
 | ラックのチェーンを、すぐ下に複製する (ミュートして足す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-duplicate` |
 | ラックのチェーンを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-remove` |
 | ラックのチェーンの名前を変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-rename` |
 | ラックのチェーンをミュートする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live rack-chain-set-mute` |
 | ラックのチェーンを開く・たたむ | — | Tab でボタンへ移り、Enter か Space | — |
-| ラックにマクロを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live macro-add` |
+| ラックにマクロを足す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: デバイスチェーン | `aoto --live macro-add` |
 | マクロを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live macro-remove` |
 | マクロの名前を変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live macro-rename` |
 | マクロの先を、つまみを押して選ぶ | — | マクロの設定の「＋ 先を選ぶ」の一覧へ Tab で移り、矢印で選ぶ | `aoto --live macro-map` |
@@ -309,20 +309,20 @@
 | 選んだ点の値を打ち込む | — | エンベロープの欄で点を選び、Enter か F2 | `aoto --live envelope-move-point` |
 | 選んだ点から次の点までを、線か段にする | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-set-point / aoto --live envelope-set` |
 | エンベロープを消す (つまみの値に戻る) | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-clear` |
-| つまみの動きを、鳴っているクリップのエンベロープに書く・書かない | — | Tab でボタンへ移り、Enter か Space | `aoto --live envelope-arm` |
-| 手で上書きした値を、すべてエンベロープに戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live envelope-resume` |
+| つまみの動きを、鳴っているクリップのエンベロープに書く・書かない | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live envelope-arm` |
+| 手で上書きした値を、すべてエンベロープに戻す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live envelope-resume` |
 | 手で上書きした値を、エンベロープに戻す | — | クリップの「エンベロープ」で先を選び、Tab でボタンへ移り、Enter か Space | `aoto --live envelope-resume` |
-| オーディオクリップを、曲のテンポに合わせて伸び縮みさせる・させない | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-warp` |
+| オーディオクリップを、曲のテンポに合わせて伸び縮みさせる・させない | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space。キーを付けると: オーディオクリップの欄 | `aoto --live clip-set-warp` |
 | オーディオクリップの、もとのテンポを決める (BPM か、区間の小節の数で) | — | オーディオクリップの「ワープ」の段の欄へ Tab で移り、書いて Enter | `aoto --live clip-set-warp-tempo / aoto --live clip-set-warp-bars` |
 | オーディオクリップの音から聞こえたテンポ (か、ファイルの名前のテンポ) を使う | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-warp-tempo / aoto --live clip-set-start / aoto --live clip-set-length` |
 | メモリに入らない長いオーディオクリップの、テンポを聞く (ファイルを読む仕事になる) | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-tempo <TRACK> <SCENE>` |
-| オーディオクリップの、もとのテンポを半分にする | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-scale-warp` |
-| オーディオクリップの、もとのテンポを 2 倍にする | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live clip-scale-warp` |
-| ワープのマーカーを足す | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live warp-marker-add` |
+| オーディオクリップの、もとのテンポを半分にする | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space。キーを付けると: オーディオクリップの欄 | `aoto --live clip-scale-warp` |
+| オーディオクリップの、もとのテンポを 2 倍にする | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space。キーを付けると: オーディオクリップの欄 | `aoto --live clip-scale-warp` |
+| ワープのマーカーを足す | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space。キーを付けると: オーディオクリップの欄 | `aoto --live warp-marker-add` |
 | ワープのマーカーを、音の中で動かす (打音の頭に合う。⌘ で合わせない) | — | マーカーの帯で選び、← と → | `aoto --live warp-marker-move` |
 | 選んだワープのマーカーの拍を打ち込む | — | マーカーの帯で選び、Enter か F2 | `aoto --live warp-marker-move` |
 | 選んだワープのマーカーを、ボタンで消す | — | オーディオクリップを選び、下の欄の「ワープ」の段で、Tab でボタンへ移り、Enter か Space | `aoto --live warp-marker-remove` |
-| オーディオクリップを切り分ける段を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-slice <TRACK> <SCENE> [--grid=<BEATS> \| --at=<FRAME>...] [--dry-run]` |
+| オーディオクリップを切り分ける段を開く・閉じる | — | Tab でボタンへ移り、Enter か Space。キーを付けると: オーディオクリップの欄 | `aoto --live clip-slice <TRACK> <SCENE> [--grid=<BEATS> \| --at=<FRAME>...] [--dry-run]` |
 | 打音の頭か、拍ごとに、切れ目を引く (まだ切らない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-slice <TRACK> <SCENE> [--grid=<BEATS> \| --at=<FRAME>...] [--dry-run]` |
 | 切れ目のとおりに、ドラムのパッドへ切り分ける | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-slice <TRACK> <SCENE> [--grid=<BEATS> \| --at=<FRAME>...] [--dry-run]` |
 | 選んだ切れ目から次までを聞く (帯の上では Enter) | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-hear <TRACK> <SCENE> --start=<FRAME> --end=<FRAME> [--over]` |
@@ -335,7 +335,7 @@
 | 切る音を、WAV のファイルから選ぶ (まだ切らない) | — | Tab でボタンへ移り、Enter か Space | `aoto --live table-cut <TRACK> (--asset=<ASSET> \| --file=<PATH>) [--dry-run]` |
 | 選んだとおりに音から表を切り、このトラックで鳴らす | — | Tab でボタンへ移り、Enter か Space | `aoto --live table-cut <TRACK> (--asset=<ASSET> \| --file=<PATH>) [--dry-run]` |
 | オーディオクリップの波形で、見えていないハンドルかマーカーのところへ動く | — | Tab でボタンへ移り、Enter か Space | — |
-| LFO を足す (1 小節のサイン) | — | トラックかマスターのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-add` |
+| LFO を足す (1 小節のサイン) | — | トラックかマスターのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space。キーを付けると: デバイスチェーン | `aoto --live lfo-add` |
 | LFO を消す | — | トラックかマスターのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-remove` |
 | LFO の形を選ぶ | — | LFO の段の選択欄へ Tab で移り、矢印で選ぶ | `aoto --live lfo-set-shape` |
 | LFO の速さを選ぶか、打ち込む | — | LFO の段の選択欄へ Tab で移り、矢印で選ぶ | `aoto --live lfo-set-rate` |
@@ -344,7 +344,7 @@
 | LFO の先を、つまみを押して選ぶ | — | LFO の段の「＋ 先を選ぶ」の一覧へ Tab で移り、矢印で選ぶ | `aoto --live lfo-set-depth` |
 | LFO の先を外す | — | トラックかマスターのデバイスの面の、いちばん下の LFO の段で、Tab でボタンへ移り、Enter か Space | `aoto --live lfo-clear-target` |
 | LFO の先を、つまみで選ぶのを終える | — | Tab でボタンへ移り、Enter か Space | — |
-| LFO の段をたたむ・開く | — | Tab でボタンへ移り、Enter か Space | — |
+| LFO の段をたたむ・開く | — | Tab でボタンへ移り、Enter か Space。キーを付けると: デバイスチェーン | — |
 | 取り込む前の音を鳴らす大きさを変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-play-set --level=<DB>` |
 | 選んだら鳴らすかを切り替える | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-play-set --on-choosing=<true\|false>` |
 | 取り込む前の音を、曲のテンポに合わせて鳴らすかを切り替える | — | Tab でボタンへ移り、Enter か Space | `aoto --live sound-play-set --follow-tempo=<true\|false>` |
@@ -358,26 +358,30 @@
 | パッドの出口 (音源のすぐうしろのラックの、どのチェーンに出るか) を選ぶ | — | ドラムのトラックのデバイスチェーンで音源を開き、マス目で選んで、Tab でボタンへ移り、Enter か Space | `aoto --live pad-set-chain` |
 | パッドの音を選ぶ・外す | — | ドラムのトラックのデバイスチェーンで音源を開き、マス目で選んで、Tab でボタンへ移り、Enter か Space | `aoto --live pad-set-sample` |
 | パッドをすべて消す | — | ドラムのトラックのデバイスチェーンで音源を開き、マス目で選んで、Tab でボタンへ移り、Enter か Space | `aoto --live pads-clear` |
-| テンポを 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
-| テンポを 1 下げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live tempo-set` |
-| 再生する (再生中は、いまの位置から鳴らし直す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live transport-start` |
-| 止める (止まっているときは、頭に戻す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live transport-stop` |
-| ループを入れる・切る | — | Tab でボタンへ移り、Enter か Space | `aoto --live loop-set-enabled` |
-| メトロノームを入れる・切る | — | Tab でボタンへ移り、Enter か Space | `aoto --live metronome-set-enabled` |
-| 拍子の分子を 1 上げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live time-signature-set` |
-| 拍子の分子を 1 下げる | — | Tab でボタンへ移り、Enter か Space | `aoto --live time-signature-set` |
-| トラックを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-add` |
-| オーディオトラックを足す (音声ファイルをクリップとして鳴らす) | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-track-add` |
-| リターンを足す (センドを受けるトラック) | — | Tab でボタンへ移り、Enter か Space | `aoto --live return-add` |
-| グループを足す (ほかのトラックを集めるトラック) | — | Tab でボタンへ移り、Enter か Space | `aoto --live group-add` |
-| シーンを足す | — | Tab でボタンへ移り、Enter か Space | `aoto --live scene-add` |
-| クリップを起動して開く / 空のスロットで止める (もう一度で、いますぐ) | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-launch / aoto --live track-stop / aoto --live track-stop-now` |
-| シーンを鳴らす | — | Tab でボタンへ移り、Enter か Space | `aoto --live scene-launch` |
+| テンポを 1 上げる | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live tempo-set` |
+| テンポを 1 下げる | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live tempo-set` |
+| 再生する (再生中は、いまの位置から鳴らし直す) | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live transport-start` |
+| 止める (止まっているときは、頭に戻す) | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live transport-stop` |
+| ループを入れる・切る | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live loop-set-enabled` |
+| メトロノームを入れる・切る | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live metronome-set-enabled` |
+| 拍子の分子を 1 上げる | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live time-signature-set` |
+| 拍子の分子を 1 下げる | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live time-signature-set` |
+| トラックを足す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live track-add` |
+| オーディオトラックを足す (音声ファイルをクリップとして鳴らす) | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live audio-track-add` |
+| リターンを足す (センドを受けるトラック) | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live return-add` |
+| グループを足す (ほかのトラックを集めるトラック) | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live group-add` |
+| シーンを足す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live scene-add` |
+| クリップを起動して開く / 空のスロットで止める (もう一度で、いますぐ) | — | Tab でボタンへ移り、Enter か Space。キーを付けると: セッション | `aoto --live clip-launch / aoto --live track-stop / aoto --live track-stop-now` |
+| シーンを鳴らす | — | Tab でボタンへ移り、Enter か Space。キーを付けると: セッション | `aoto --live scene-launch` |
+| トラックをミュートする・戻す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: セッション | `aoto --live track-set-mute` |
+| トラックをソロにする・戻す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: セッション | `aoto --live track-set-solo` |
+| トラックをオフにする (音も計算も止める)・戻す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: セッション | `aoto --live track-set-off` |
+| トラックを、MIDI の入力と録音の対象にする・外す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: セッション | `aoto --live track-set-arm` |
 | トラックの名前を変える | — | トラック名へ Tab で移り、Enter か F2 | `aoto --live track-rename` |
 | 音作りの値を変える (音源、歪み、フィルター、音量) | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-param` |
 | デバイスを並べ替える (つまみをドラッグ) | — | デバイスの中へ Tab で移り、⌘↑ / ⌘↓ (ラックの境を越えるなら ⇧⌘↑ / ⇧⌘↓) | `aoto --live device-move` |
-| デバイスをチェーンから消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-remove` |
-| デバイスをバイパスする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live device-set-bypass` |
+| デバイスをチェーンから消す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: デバイスチェーン | `aoto --live device-remove` |
+| デバイスをバイパスする・戻す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: デバイスチェーン | `aoto --live device-set-bypass` |
 | デバイスをチェーンか、ラックの開いているチェーンのうしろに足す | — | 「デバイスを足す」へ Tab で移り、選ぶ | `aoto --live device-insert` |
 | コンプレッサーの鍵 (大きさを測る音) を選ぶ | — | コンプレッサーを開き、「鍵」へ Tab で移り、矢印で選ぶ | `aoto --live device-set-key` |
 | 起動が待つ境界と、シーンの空きスロットの扱いを選ぶ | — | 帯の選択欄へ Tab で移り、矢印で選ぶ | `aoto --live launch-set-quantize / aoto --live launch-set-empty-slots` |
@@ -387,10 +391,6 @@
 | フォローアクションの間隔を変える | — | ピアノロールの「Follow…」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-follow` |
 | ループの範囲を変える | — | 範囲の入力欄へ Tab で移り、書いて Enter | `aoto --live loop-set` |
 | トラックの音量とパンを変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mix` |
-| トラックをミュートする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-mute` |
-| トラックをソロにする・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-solo` |
-| トラックをオフにする (音も計算も止める)・戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-off` |
-| トラックを、MIDI の入力と録音の対象にする・外す | — | Tab でボタンへ移り、Enter か Space | `aoto --live track-set-arm` |
 | 出力の先 (マスターかグループ) を選ぶ | — | トラックの行き先 (I/O) を開き、「出力」へ Tab で移り、矢印で選ぶ | `aoto --live track-set-output` |
 | リターンへのセンドを足す | — | トラックの行き先 (I/O) を開き、「センドを足す」へ Tab で移り、選ぶ | `aoto --live send-set` |
 | センドを、ストリップの前から送る・あとから送る | — | トラックの行き先 (I/O) を開き、Tab でボタンへ移り、Enter か Space | `aoto --live send-set-pre` |
@@ -399,16 +399,16 @@
 | カウントインの小節数を変える (0 で切) | — | 「メトロノームの設定」を開き、Tab でボタンへ移り、Enter か Space | `aoto --live count-in-set` |
 | マスターの音量を変える | — | Tab でボタンへ移り、Enter か Space | `aoto --live master-set-volume` |
 | クリップの長さを半分・倍にする | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-set-length` |
-| クリップのノートをすべて消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live notes-clear` |
-| クリップを消す | — | Tab でボタンへ移り、Enter か Space | `aoto --live clip-clear` |
+| クリップのノートをすべて消す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: ピアノロール | `aoto --live notes-clear` |
+| クリップを消す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: ピアノロール・オーディオクリップの欄 | `aoto --live clip-clear` |
 | クリップを空のスロットへドラッグして移す (⌥ を押したまま離すと、写す) | — | クリップを ← → ↑ ↓ で選んで ⌘X か ⌘C、行き先を同じに選んで ⌘V | `aoto --live clip-move / aoto --live clip-copy` |
-| ノートをそろえる欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
+| ノートをそろえる欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space。キーを付けると: ピアノロール | — |
 | そろえる量と、終わりもそろえるかを選ぶ | — | Tab でボタンへ移り、Enter か Space | — |
 | ノートを置く (空いたところをダブルクリック) | — | ポインターで位置を決める。キーボードからは CLI | `aoto --live note-add` |
 | ノートを選ぶ・動かす (Option なら写す)・長さと強さを変える・ダブルクリックで消す | — | ノートへ Tab で移り、Enter で選ぶ (⇧ で足す・外す)、← → ↑ ↓ で動かす、⌘D で写す、⌫ / ⌦ で消す。強さは、強さの欄の棒へ Tab で移り、↑ と ↓ で変える (10 ずつは ⇧↑ と ⇧↓)。長さは CLI | `aoto --live note-move / aoto --live notes-move / aoto --live notes-copy / aoto --live note-set-length / aoto --live notes-stretch / aoto --live note-set-velocity / aoto --live notes-velocity / aoto --live note-remove` |
 | システムの既定の出力についていく | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-set --device default` |
 | 音声の流れを開き直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live audio-restart` |
-| マスターの全体の大きさとピークを測り直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live meter-reset` |
+| マスターの全体の大きさとピークを測り直す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live meter-reset` |
 | MIDI の入力の設定を見せる | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-status` |
 | つながっている MIDI の入力を、すべて使う | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-set all` |
 | MIDI の入力を使う・使わない | — | Tab でボタンへ移り、Enter か Space | `aoto --live midi-set <ID>...` |
@@ -425,18 +425,19 @@
 | 保存の競合で、ディスクの版を開き直す | — | Tab でボタンへ移り、Enter か Space | `aoto --live open <PATH>` |
 | 前の起動の、保存していない作業を取り戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live recover [--force] <JOURNAL>` |
 | 前の起動の、保存していない作業を捨てる | — | Tab でボタンへ移り、Enter か Space | `aoto --live recovery-discard <JOURNAL>` |
-| 進んでいる仕事 (音声ファイルの取り込みなど) をやめる | — | Tab でボタンへ移り、Enter か Space | `aoto --live job-cancel` |
+| 進んでいる仕事 (音声ファイルの取り込みなど) をやめる | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | `aoto --live job-cancel` |
 | 前の起動の、保存していない作業の一覧を出す | — | Tab でボタンへ移り、Enter か Space | — |
 | 音声の出力の設定を見せる | — | Tab でボタンへ移り、Enter か Space | — |
-| メトロノームの設定の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
-| フォローアクションの欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
+| メトロノームの設定の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space。キーを付けると: どこでも | — |
+| フォローアクションの欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space。キーを付けると: ピアノロール・オーディオクリップの欄 | — |
 | トラックかマスターの欄 (デバイスチェーンか、最後に見ていた面) を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
-| トラックの音作りのつまみをたたむ・出す | — | Tab でボタンへ移り、Enter か Space | — |
+| トラックの音作りのつまみをたたむ・出す | — | Tab でボタンへ移り、Enter か Space。キーを付けると: セッション | — |
 | トラックの行き先 (出力とセンド) の欄を開く・閉じる | — | Tab でボタンへ移り、Enter か Space | — |
-| トラックかマスターの欄 (デバイスチェーンか行き先) を閉じる | — | Tab でボタンへ移り、Enter か Space | — |
-| デバイスのつまみを開く | — | Tab でボタンへ移り、Enter か Space | — |
+| トラックかマスターの欄 (デバイスチェーンか行き先) を閉じる | — | Tab でボタンへ移り、Enter か Space。キーを付けると: デバイスチェーン | — |
+| デバイスのつまみを開く | — | Tab でボタンへ移り、Enter か Space。キーを付けると: デバイスチェーン | — |
 | 閉じる前に、操作が終わるのをもう一度待つ | — | Tab でボタンへ移り、Enter か Space | — |
 | ピアノロールの表示を 1 オクターブ動かす | — | Tab でボタンへ移り、Enter か Space | — |
 | 操作のキーを替える・足す・なくす (ショートカットの一覧で、キーを押す) | — | Tab でボタンへ移り、Enter か Space | `aoto --live keys-set <操作> <キー> / aoto --live keys-clear <操作>` |
 | ほかの操作が使っているキーを、そこから外して付ける | — | Tab でボタンへ移り、Enter か Space | `aoto --live keys-set <操作> <キー> --take / aoto --live keys-reset <操作> --take` |
+| ショートカットの一覧を、言葉とキーの付き方で絞る | — | 一覧を開き、Tab で欄へ移って打つ | — |
 | 操作のキーを既定に戻す・すべてを戻す | — | Tab でボタンへ移り、Enter か Space | `aoto --live keys-reset [<操作>]` |
