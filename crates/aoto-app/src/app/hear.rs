@@ -270,8 +270,11 @@ impl App {
             return Err(AudioRefusal::recording().into());
         }
         let position = Beats::from_f64(self.playhead().playhead.beats).unwrap_or(Beats::ZERO);
-        let song = self.document.session().project().song_tempo().at(position);
-        let play = Play::new(&self.files, path, seen).beside(song);
+        let session = self.document.session();
+        let song = session.project().song_tempo().at(position);
+        let is_playing = session.runtime().transport().playing();
+        let beat = is_playing.then_some(session.project().launch.quantize);
+        let play = Play::new(&self.files, path, seen).beside(song, beat);
         Ok(self.sound.play(play, over, &self.document)?)
     }
 

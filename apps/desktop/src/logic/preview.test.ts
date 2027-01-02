@@ -23,6 +23,7 @@ const heard = (change: Partial<Omit<PreviewSound, "state">> & PreviewState): Pre
   sound: { turn: 4, path: KICK.path, peak_db: 6, samples_over_0db: 0, gaps: 0, ...change },
 });
 const ENDED = heard({ state: "ended" });
+const WAITING = { state: "waiting", at: { bar: 5, beat: 1, tick: 0 } } as const;
 const at = (level: number) =>
   audioStatus({ preview: { settings: { level_db: level, on_choosing: false }, sound: null } });
 
@@ -35,6 +36,7 @@ const status = (preview: Preview) => audioStatus({ preview });
 test("leaving a sound ends it only while it is heard", () => {
   expect(leaving(status(heard({ state: "reading" })), KICK.path)).toEqual(SOUND_STOP);
   expect(leaving(status(heard({ state: "playing" })), KICK.path)).toEqual(SOUND_STOP);
+  expect(leaving(status(heard(WAITING)), KICK.path)).toEqual(SOUND_STOP);
   expect(leaving(status(heard({ state: "ended" })), KICK.path)).toBeNull();
   expect(leaving(status(heard({ state: "playing" })), "/s/other.wav")).toBeNull();
 });
@@ -96,4 +98,11 @@ test("the peak, the values over 0 dB and the gaps come from the meters of the sa
   expect(peakText(ENDED, "/s/other.wav", null)).toBeNull();
   expect(peakText(heard({ peak_db: null, state: "ended" }), KICK.path, null)).toBe("無音");
   expect(peakText(heard({ peak_db: null, state: "reading" }), KICK.path, null)).toBeNull();
+});
+
+test("a sound that waits says the place it starts from, and can be stopped", () => {
+  expect(peakText(heard({ ...WAITING, peak_db: null }), KICK.path, null)).toBe("5:1:000 から鳴ります");
+  expect(peakText(heard(WAITING), KICK.path, null)).toBe("5:1:000 から鳴ります、ピーク +6.0 dB");
+  expect(peakText(heard(WAITING), "/s/other.wav", null)).toBeNull();
+  expect(hearingOf(heard(WAITING), { ...KICK }, null)).toEqual({ going: true, said: null });
 });

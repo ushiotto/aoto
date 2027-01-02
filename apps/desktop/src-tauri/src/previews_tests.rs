@@ -1070,5 +1070,8 @@ fn the_rate_of_the_stream_is_the_rate_of_the_preview() {
 #[path = "previews_in_time_tests.rs"]
 mod in_time;
 
+#[path = "previews_on_beat_tests.rs"]
+mod on_beat;
+
 #[path = "previews_settings_tests.rs"]
 mod settings;

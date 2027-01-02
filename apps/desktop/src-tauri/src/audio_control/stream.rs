@@ -111,7 +111,8 @@ impl Controller {
         self.look_ahead_at = 0;
         self.look_ahead(document);
         let (previews, booth) = self.previews();
-        if previews.keep_to(booth, document.generation()) {
+        let is_playing = document.session().runtime().transport().playing();
+        if previews.keep_to(booth, document.generation(), is_playing) {
             self.touch();
         }
         if let Some(live) = &mut self.live {
@@ -149,7 +150,8 @@ impl Controller {
         self.take_loudness();
         self.tend_input(document);
         let (previews, booth) = self.previews();
-        if previews.tick(booth, Duration::from_millis(now)) {
+        let meter = document.session().project().meter();
+        if previews.tick(booth, Duration::from_millis(now), &meter) {
             self.touch();
         }
         let Some(live) = &mut self.live else {

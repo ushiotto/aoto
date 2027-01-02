@@ -3,6 +3,7 @@ import type { AudioStatus, Preview, PreviewMeter, PreviewSound, SoundEntry, View
 import { refusedWhy, type FoundWhy } from "./foundWhy";
 import type { OutsideRequest } from "./request";
 import type { Direction } from "./trackCommands";
+import { placeText } from "./transport";
 
 /** 矢印で選び替えるのが止まってから、鳴らすまで (ミリ秒)。押したままのあいだに、音の頭だけが続けて鳴らないように。 */
 export const REST_MS = 120;
@@ -33,7 +34,8 @@ export const playRequest = ({ path, seen }: Sound, over: boolean): OutsideReques
   over,
 });
 
-const isGoing = (sound: PreviewSound | null): boolean => sound?.state === "reading" || sound?.state === "playing";
+const GOING: ReadonlySet<PreviewSound["state"]> = new Set(["reading", "waiting", "playing"]);
+const isGoing = (sound: PreviewSound | null): boolean => sound !== null && GOING.has(sound.state);
 
 /** 最後の試し聞きが `path` の音なら、それ。 */
 const heardAt = ({ sound }: Preview, path: string): PreviewSound | null => (sound?.path === path ? sound : null);
@@ -97,13 +99,14 @@ const signed = (db: number): string => `${db > 0 ? "+" : ""}${db.toFixed(1)} dB`
 /** 大きさの文字。 */
 export const levelText = ({ settings }: Preview): string => `${String(settings.level_db)} dB`;
 
-/** 名前の横に出す、ここまでに読んだピークと、鳴らしたところまでの 0 dB を超えた値の数と、途切れた回数。`live` は、いま届いているメーター。無ければ null。 */
+/** 名前の横に出す、曲のどこから鳴るか (待っているあいだだけ) と、ここまでに読んだピークと、鳴らしたところまでの 0 dB を超えた値の数と、途切れた回数。`live` は、いま届いているメーター。無ければ null。 */
 export function peakText(preview: Preview, path: string, live: PreviewMeter | null): string | null {
   const sound = heardAt(preview, path);
   if (sound === null) return null;
   const { peak_db: peak, samples_over_0db: over, gaps } = live !== null && live.turn === sound.turn ? live : sound;
-  if (peak === null) return sound.state === "ended" ? "無音" : null;
-  const parts = [`ピーク ${signed(peak)}`];
+  const parts = sound.state === "waiting" ? [`${placeText(sound.at)} から鳴ります`] : [];
+  if (peak === null) return sound.state === "ended" ? "無音" : (parts[0] ?? null);
+  parts.push(`ピーク ${signed(peak)}`);
   if (over > 0) parts.push(`0 dB 超え ${over.toLocaleString("en-US")}`);
   if (gaps > 0) parts.push(`途切れ ${String(gaps)} 回`);
   return parts.join("、");

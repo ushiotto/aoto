@@ -804,7 +804,11 @@ impl Renderer {
                 _ => None,
             };
             // 試し聞きが待つ境界は、エンジンが知っている。来たら、そのフレームから足す。
-            core.engine.listen_for(core.stage.awaits(plan.generation()));
+            let awaited = core.stage.awaits(plan.generation());
+            core.engine.listen_for(awaited);
+            if let Some(grid) = awaited {
+                core.stage.expect(core.engine.boundary_ahead(plan, grid));
+            }
             (core.engine).render_heard(plan, events, heard.unwrap_or_default(), buf);
             if let Some(reached) = core.engine.reached() {
                 core.stage.reach(reached.offset);

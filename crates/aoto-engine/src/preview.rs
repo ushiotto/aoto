@@ -62,7 +62,7 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
 
-use aoto_core::{Generation, Grid, SampleRate};
+use aoto_core::{Beats, Generation, Grid, SampleRate};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 use crate::chain::db_to_gain;
@@ -155,7 +155,12 @@ struct Notes {
     peak: AtomicU32,
     over: AtomicU64,
     gaps: AtomicU32,
+    /// 待っている境界の拍 (tick)。分からなければ [`NOWHERE`]。
+    due: AtomicU64,
 }
+
+/// [`Notes::due`] が、まだ分からないこと。この拍まで続く曲はない。
+const NOWHERE: u64 = u64::MAX;
 
 /// 何度めに決めた、いくつの倍率か。1 つの数にして、別々に見えることをなくす。
 #[derive(Debug, Clone, Copy)]
@@ -272,6 +277,13 @@ impl Dial {
             over: notes.over.load(Ordering::Relaxed),
             gaps: notes.gaps.load(Ordering::Relaxed),
         }
+    }
+
+    /// 鳴らせるだけたまって、曲の境界を待っているなら、その拍。頭出しやテンポの変化で動く。鳴り始めたあとは、始まった拍のまま。
+    #[must_use]
+    pub fn due(&self) -> Option<Beats> {
+        let ticks = self.notes.due.load(Ordering::Relaxed);
+        (ticks != NOWHERE).then(|| Beats::from_ticks(ticks))
     }
 
     /// 読む側がここまでに見た値のピーク。鳴っているところ ([`Look::peak`]) より先で、超えるので入れなかった値も入る。
@@ -476,7 +488,10 @@ impl Booth {
     pub fn reel(&self, level: Level, over: bool) -> (Feeder, Reel, Dial) {
         let (frames, held) = RingBuffer::new((self.rate.hz() * HELD) as usize);
         let supply = Arc::new(AtomicU8::new(Supply::Open as u8));
-        let notes = Arc::new(Notes::default());
+        let notes = Arc::new(Notes {
+            due: AtomicU64::new(NOWHERE),
+            ..Notes::default()
+        });
         let limits = Arc::new(Limits::new(level.gain(), over));
         let feeder = Feeder {
             frames,
@@ -779,6 +794,14 @@ impl Stage {
         // 終わりの印を先に見る ([`Voice::sound`] と同じ)。
         let ready = reel.supply() != Supply::Open || reel.frames.slots() >= self.pace.ready;
         voice.wait.filter(|_| ready)
+    }
+
+    /// 待っている境界は、いまのところ、拍 `beat` に来る ([`Dial::due`])。
+    pub fn expect(&self, beat: Option<Beats>) {
+        if let Some(voice) = &self.voice {
+            let ticks = beat.map_or(NOWHERE, Beats::ticks);
+            voice.reel.notes.due.store(ticks, Ordering::Relaxed);
+        }
     }
 
     /// 待っていた境界が、次の [`mix`](Self::mix) の `from` フレームめに来た。
