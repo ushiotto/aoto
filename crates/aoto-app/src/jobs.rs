@@ -72,6 +72,7 @@ use crate::midi_export::MidiWriting;
 use crate::midi_files::{MidiClip, MidiWant};
 use crate::placing::{Copied, Laid, Made, Named};
 use crate::presets::{fetch, Act, PresetReady, Spot};
+use crate::purging;
 use crate::purging::PutAway;
 use crate::several::Landings;
 use crate::table_cuts::{TableCutting, TableReady};
@@ -440,28 +441,7 @@ impl Plan {
                 project,
                 references,
                 purging,
-            } => {
-                let place = folder;
-                let folder = place.find(&task.files)?;
-                let references = match project {
-                    Some(path) => aoto_file::references_of(&task.files, &path, references)?,
-                    None => references,
-                };
-                let is_purge = purging.is_some();
-                if let Some(own) = purging {
-                    let mut lent = own.kept().lend();
-                    assets::may_purge(&task.files, &folder, &mut lent.held, &references)?;
-                }
-                let files = Arc::clone(&task.files);
-                let survey = assets::prepare_survey(task, &folder, &references.keep, is_purge)?;
-                if is_purge {
-                    Prepared::Survey(survey)
-                } else {
-                    // 読んでいるあいだに、フォルダごと動かされたかもしれない。開き直して比べる。
-                    let now = place.find(&files)?;
-                    Prepared::Unused(Box::new(survey.list(&now, &references.keep)?))
-                }
-            }
+            } => purging::survey(task, &folder, (project.as_deref(), references), purging)?,
             Self::PutAway(own) => Prepared::PutAway(Box::new(own.run(&task.files, task.progress)?)),
             Self::Take {
                 folder,

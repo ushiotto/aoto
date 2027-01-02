@@ -12,10 +12,10 @@
 //!
 //! [`Going`]: aoto_file::assets::Going
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use aoto_file::assets::{Away, References, Survey, Unused};
+use aoto_file::assets::{self, Away, References, Survey, Task, Unused};
 use aoto_file::Progress;
 use aoto_ipc::View;
 
@@ -23,6 +23,33 @@ use crate::app::assets::references;
 use crate::jobs::{AssetsOf, Disk, Finished, Plan, Prepared, Running, Work, COMMIT_WAIT};
 use crate::keeping::{Leaving, Shared};
 use crate::{App, Error};
+
+/// 1 度めの準備: 使われていない音を、中身まで読んで確かめる。`purging` (いまの押さえ) がなければ、並べるだけで、ここで済む。
+pub(crate) fn survey(
+    task: Task<'_, Disk>,
+    place: &AssetsOf,
+    (project, references): (Option<&Path>, References),
+    purging: Option<Shared>,
+) -> Result<Prepared, Error> {
+    let files = Arc::clone(&task.files);
+    let folder = place.find(&files)?;
+    let references = match project {
+        Some(path) => aoto_file::references_of(&files, path, references)?,
+        None => references,
+    };
+    let Some(own) = purging else {
+        let survey = assets::prepare_survey(task, &folder, &references.keep, false)?;
+        // 読んでいるあいだに、フォルダごと動かされたかもしれない。開き直して比べる。
+        let now = place.find(&files)?;
+        let unused = survey.list(&now, &references.keep)?;
+        return Ok(Prepared::Unused(Box::new(unused)));
+    };
+    let mut lent = own.kept().lend();
+    assets::may_purge(&files, &folder, &mut lent.held, &references)?;
+    drop(lent);
+    let survey = assets::prepare_survey(task, &folder, &references.keep, true)?;
+    Ok(Prepared::Survey(survey))
+}
 
 /// 片付けるもの。決めたあとなので、そのあいだは、どの編集も指せない。
 pub(crate) struct PutAway {
@@ -42,54 +69,47 @@ impl PutAway {
         let mut lent = self.held.kept().lend();
         // 指されているものは、もう数えた。プロジェクトファイルが指すものは、独り占めしてから足す。
         let references = || Ok::<_, Error>(self.references);
-        match &self.project {
-            Some(path) => aoto_file::purge_assets(
-                self.survey,
-                (COMMIT_WAIT, progress),
-                path,
-                &mut lent.held,
-                references,
-            ),
-            None => {
-                let folder = self.folder.find(files)?;
-                self.survey
-                    .purge(&folder, progress, &mut lent.held, references)
-            }
+        let held = &mut lent.held;
+        if let Some(path) = &self.project {
+            let limits = (COMMIT_WAIT, progress);
+            return aoto_file::purge_assets(self.survey, limits, path, held, references);
         }
+        let folder = self.folder.find(files)?;
+        self.survey.purge(&folder, progress, held, references)
     }
 }
 
 /// 準備の終わった仕事の、次にすること。
 pub(crate) enum Onward {
     /// 確定する。
-    Commit(Finished),
+    Commit(Box<Finished>),
     /// もう 1 度、準備がある。
-    Again(Work),
+    Again(Box<Work>),
 }
 
 impl App {
     /// 片付けるものを確かめ終えた仕事なら、片付けるものを決めて、移す準備を作る。ほかの仕事は、そのまま。
     pub(crate) fn onward(&mut self, running: &Running, mut finished: Finished) -> Onward {
         if running.stopped.is_some() {
-            return Onward::Commit(finished);
+            return Onward::Commit(Box::new(finished));
         }
         let survey = match finished.outcome {
             Ok(Prepared::Survey(survey)) => survey,
             outcome => {
                 finished.outcome = outcome;
-                return Onward::Commit(finished);
+                return Onward::Commit(Box::new(finished));
             }
         };
         match self.put_away(survey) {
-            Ok(away) => Onward::Again(Work {
+            Ok(away) => Onward::Again(Box::new(Work {
                 id: finished.id,
                 files: self.files.lent(),
                 progress: Arc::clone(&running.progress),
                 plan: Plan::PutAway(Box::new(away)),
-            }),
+            })),
             Err(error) => {
                 finished.outcome = Err(error);
-                Onward::Commit(finished)
+                Onward::Commit(Box::new(finished))
             }
         }
     }

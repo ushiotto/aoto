@@ -159,7 +159,7 @@ impl Scene {
     fn ask(&mut self, request: &Request) -> bool {
         let done = self.app.execute(request).is_ok();
         // 片付けは、2 度準備する。
-        let rest = self.works.try_iter().map(|work| work.run());
+        let rest = self.works.try_iter().map(aoto_app::Work::run);
         let app = &mut self.app;
         rest.fold(done, |_, finished| app.execute(finished).is_ok())
     }

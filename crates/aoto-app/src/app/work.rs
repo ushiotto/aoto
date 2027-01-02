@@ -67,7 +67,7 @@ impl App {
         }
         self.jobs.named(id);
         let finished = match self.onward(&running, work.run()) {
-            Onward::Commit(finished) => finished,
+            Onward::Commit(finished) => *finished,
             Onward::Again(work) => work.run(),
         };
         self.commit(running, finished)

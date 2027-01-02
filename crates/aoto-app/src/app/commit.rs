@@ -300,9 +300,9 @@ impl App {
             },
         };
         let finished = match self.onward(&running, finished) {
-            Onward::Commit(finished) => finished,
+            Onward::Commit(finished) => *finished,
             Onward::Again(work) => {
-                return self.go_on(running, work).map_err(|error| {
+                return self.go_on(running, *work).map_err(|error| {
                     let error = Arc::new(error);
                     self.jobs
                         .remember(Line::Jobs, name, Err(Arc::clone(&error)));
