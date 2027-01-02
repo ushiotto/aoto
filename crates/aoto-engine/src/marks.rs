@@ -16,13 +16,16 @@
 //!
 //! 確保しない。頼まれていなければ、エンジンは分岐のほかに何もしない。
 
-use aoto_core::{Beats, ClipId, ClipOrigin, SampleFrame, SampleRate, TakeEnd, TrackId};
+use aoto_core::{
+    BeatPosition, Beats, ClipId, ClipOrigin, SampleFrame, SampleRate, TakeEnd, TrackId,
+};
 use aoto_core::{Bpm, Generation, TempoClock, MAX_BPM, MAX_TRACKS, MIN_FOLLOW, MIN_SCENE_FOLLOW};
 
 use crate::launch::{Lane, Source};
-use crate::plan::TrackPlan;
+use crate::plan::{RenderPlan, TrackPlan};
 use crate::record::{AskedAt, Standing};
 use crate::transport::Applied;
+use crate::Engine;
 
 /// 1 度の `render` の長さとして見込むフレーム数。アプリは、これより長いブロックを分けて書く。
 pub const MARKED_FRAMES: usize = 4096;
@@ -320,5 +323,59 @@ fn played(track: &TrackPlan, lane: &Lane) -> Played {
                     launch: active.launch,
                 })
         }
+    }
+}
+
+impl Engine {
+    /// 演奏の印を頼む ([`marks`])。次の `render` から、終わりの印まで。前の頼みが終わっていなければ、それは印なしで忘れられる。
+    pub fn mark_played(&mut self, asked: AskedAt) {
+        self.marker.begin(asked);
+    }
+
+    /// 頼んだ印を終える: 次の `render` の頭で。
+    pub const fn stop_marking(&mut self) {
+        self.marker.stop();
+    }
+
+    /// 頼まれた印を、終わりの印を出さずにやめる: 受け取る側が、もういない。
+    pub const fn cancel_marking(&mut self) {
+        self.marker.cancel();
+    }
+
+    /// 最後の `render` のあいだの、演奏の印 (起きた順)。
+    #[must_use]
+    pub fn played_marks(&self) -> &[PlayedMark] {
+        self.marker.marks()
+    }
+
+    /// `render` の頭で、計画を当てる前に: 終えるよう頼まれたか、計画が、曲を止める・動かす・別の文書にするものなら、ここで終わる。
+    pub(crate) fn mark_adopting(&mut self, plan: &RenderPlan, changed: bool) {
+        let position = self.transport.position_at(self.frame);
+        let position = position.map_or(Beats::ZERO, BeatPosition::beats);
+        self.marker.give_up(self.frame, position);
+        if plan.sample_rate() != self.rate {
+            self.marker.end(TakeEnd::OutputLost, self.frame, position);
+        } else if changed {
+            let next = (plan.generation(), Applied::of(plan.transport()));
+            self.marker.adopt(next, self.frame, position);
+        }
+    }
+
+    /// 次に書くフレームで起きることが、すべて済んだ。曲が動いていれば、鳴らすものの替わったトラックに印を付ける。
+    pub(crate) fn mark(&mut self, plan: &RenderPlan, wrapped: Option<(Beats, Beats)>) {
+        let Some(timeline) = self.transport.timeline() else {
+            return;
+        };
+        let at = Sight {
+            frame: self.frame,
+            position: timeline.beats_at(self.frame),
+            next: timeline.beats_at(self.frame.saturating_add(1)),
+            wrapped,
+        };
+        let lanes = &self.slots.lanes;
+        let tracks = plan.tracks().iter().zip(&self.slots.route);
+        let tracks = tracks.filter_map(|(track, slot)| Some((track, lanes.get(*slot)?, *slot)));
+        let now = (plan.generation(), self.transport.applied());
+        self.marker.look(&at, now, tracks);
     }
 }
