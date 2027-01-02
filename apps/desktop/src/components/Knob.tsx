@@ -25,7 +25,8 @@ export interface Shown {
 }
 interface Props extends Shown {
   ref: RefObject<HTMLDivElement | null>;
-  edit: () => void;
+  /** 打ち込みはじめる。`from` は、いま見せている値。 */
+  edit: (from: number) => void;
   reset: () => void;
 }
 
@@ -34,10 +35,13 @@ const TRAVEL = 200;
 
 /** 数の値のつまみの、打ち込んでいないときの姿。 */
 export function Knob({ ref, param, caption, value, label, map, drift = "", turning, edit, reset }: Props) {
-  const target = useKeyTarget({ edit });
   const driven = useDriven(map);
   const held = turning.holding.includes(param);
   const now = useShownValue(map, { value, byHand: held || driven.overridden });
+  const type = () => {
+    edit(now.shown);
+  };
+  const target = useKeyTarget({ edit: type });
   const shown = showParam(param, now.shown);
   const said = showParam(param, now.said).full;
   const stored =
@@ -64,7 +68,7 @@ export function Knob({ ref, param, caption, value, label, map, drift = "", turni
         else turning.begin(e, [param], (at) => [at.clientX / TRAVEL]);
       }}
       onDoubleClick={(e) => {
-        if (!e.altKey) edit();
+        if (!e.altKey) type();
       }}
       {...turning.handlers}
       {...mappable(map)}

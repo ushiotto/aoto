@@ -2,35 +2,8 @@ import { createContext, useContext, useEffect, useState, useSyncExternalStore } 
 import { onMoving, wantMoving } from "../api";
 import type { ScreenTarget } from "../logic/mapTargets";
 import { targetText } from "../logic/mapWords";
-import { movedValue, received, type Moved } from "../logic/moving";
-import type { DocumentId, MovingChange, ParamValue } from "../types";
-
-/** 線が動かしている値の置き場。届くたびに画面全体を描き直さないよう、React の状態には入れない。 */
-export interface MovingFeed {
-  subscribe: (changed: () => void) => () => void;
-  of: (document: DocumentId, name: string) => ParamValue | null;
-  put: (change: MovingChange) => void;
-}
-
-export function createMovingFeed(): MovingFeed {
-  let moved: Moved | null = null;
-  const listeners = new Set<() => void>();
-  return {
-    subscribe(changed) {
-      listeners.add(changed);
-      return () => {
-        listeners.delete(changed);
-      };
-    },
-    of: (document, name) => movedValue(moved, document, name),
-    put(change) {
-      const next = received(moved, change);
-      if (next === moved) return;
-      moved = next;
-      for (const changed of listeners) changed();
-    },
-  };
-}
+import { createMovingFeed, type MovingFeed } from "../logic/moving";
+import type { DocumentId, ParamValue } from "../types";
 
 /** つまみのいる文書と、そこで線が動かしている値。 */
 export const Moving = createContext<{ document: DocumentId; feed: MovingFeed } | null>(null);

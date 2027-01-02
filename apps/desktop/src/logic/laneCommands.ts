@@ -2,8 +2,8 @@
 // 並びをまるごと書く envelope_set 1 つ: 途中で止まることも、一部だけが動くこともない。
 //
 // ある点を指す Command は、{@link PickedPoints} からしか作らない。番号は、見ていた並びの中でだけ意味がある。
-import type { EnvelopePoint, PointShape } from "../types";
-import type { Alone, Ends, Intent, ScreenCommand, Steps } from "./action";
+import type { EnvelopePoint, MovingTarget, PointShape } from "../types";
+import type { Alone, Ends, Intent, ScreenCommand, SentCommand, Steps } from "./action";
 import { pointAt } from "./host";
 import { laneNow, type Lane } from "./lane";
 import { pointingAt } from "./laneValues";
@@ -75,6 +75,12 @@ export const RESUME_ALL: ScreenCommand = { type: "envelope_resume", scope: { typ
 export const resumeLane = ({ at, target }: Pick<Lane, "at" | "target">): ScreenCommand => ({
   type: "envelope_resume",
   scope: { type: "value", track: pointAt(at.track), target: pointingAt(target) },
+});
+
+/** 手で上書きした、先 `at` の値を、エンベロープに戻す。 */
+export const resumeAt = ({ track, target }: MovingTarget): SentCommand => ({
+  type: "envelope_resume",
+  scope: { type: "value", track: pointAt(track), target: pointingAt(target) },
 });
 
 const clearLane = (lane: Pick<Lane, "at" | "target">): ScreenCommand => ({

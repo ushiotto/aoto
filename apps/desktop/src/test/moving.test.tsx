@@ -1,6 +1,7 @@
 import { act, render, screen } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { createMovingFeed, Moving, useMoved } from "../hooks/useMoving";
+import { Moving, useMoved } from "../hooks/useMoving";
+import { createMovingFeed } from "../logic/moving";
 
 const PAN = { type: "track_mix", param: "pan" } as const;
 

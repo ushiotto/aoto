@@ -10,6 +10,7 @@ import {
   step,
   touchedBy,
   withHand,
+  withHeard,
   type Hand,
   type HandEvent,
   type Send,
@@ -32,6 +33,8 @@ interface Wiring {
   after: Parameters<typeof createTouches>[0];
   /** いまの時刻 (ミリ秒)。 */
   now: () => number;
+  /** 線が動かしている値。なければ、どのつまみも、しまってある値から動く。 */
+  heardIn?: (view: View) => Parameters<typeof withHeard>[3];
   /** つまみの値の状態が変わった。 */
   changed: (hand: Hand) => void;
 }
@@ -115,15 +118,20 @@ const answeredTo = (action: Action, show: Show): Show => {
   };
 };
 
-export function createEditor({ outbox, after, now, changed }: Wiring): Editor {
+export function createEditor({ outbox, after, now, changed, heardIn = () => () => null }: Wiring): Editor {
   let hand = EMPTY_HAND;
   let gesture: Gesture | null = null;
   const touches = createTouches(after);
   /** 最後につまみを動かしたときの、画面と、結果の見せ先。 */
   let last: { view: View; show: Show } | null = null;
 
-  const apply = (event: HandEvent): Send | null => {
-    const { hand: next, send } = step(hand, event);
+  const underIn =
+    (view: View): Under =>
+    (owner, param) =>
+      moving?.under(view, owner, param) ?? null;
+
+  const apply = (event: HandEvent, view?: View): Send | null => {
+    const { hand: next, send } = step(hand, event, view && heardIn(view));
     if (next !== hand) changed((hand = next));
     touches.seen(hand.seen, event.kind === "press" && hand.drag !== null ? touchedBy(hand.drag) : []);
     return send;
@@ -177,7 +185,7 @@ export function createEditor({ outbox, after, now, changed }: Wiring): Editor {
 
   /** つまみの値を決める操作。見ていた音がもう無ければ送らず、することが無ければ (端)、何も言わない。 */
   const decide = (view: View, action: KnobAction, show: Show, kept: boolean) => {
-    const { otherwise, setting } = settled(action, latestOf(view, kept));
+    const { otherwise, setting } = settled(action, withHeard(hand, latestOf(view, kept), action, heardIn(view)));
     const send = setting && apply({ kind: "set", ...setting });
     if (send === null) void operate(view, () => otherwise, show, kept);
     else void post(view, send, show, kept);
@@ -227,7 +235,9 @@ export function createEditor({ outbox, after, now, changed }: Wiring): Editor {
       void operate(view, build, settle, kept, first.type);
     },
     turn(view, event, show) {
-      void post(view, apply(event), show);
+      const send = apply(event, view);
+      void post(view, send, show);
+      for (const command of send?.back ?? []) void operate(view, (base) => checkedRequest([command], base, base), show);
       tellLetGo();
     },
     ...listening(hear, () => gesture?.key),
