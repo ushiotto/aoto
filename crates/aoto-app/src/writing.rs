@@ -79,6 +79,9 @@ use heard::{Ended, Nowhere, Place, Record};
 
 pub use heard::REMEMBERED_MS;
 
+#[cfg(doc)]
+use crate::Document;
+
 /// 放すときの分からない手が、これだけ動かなければ、放したことになる。
 pub const LET_GO_MS: u64 = 800;
 /// 掴んでいる手も、これだけ何も届かなければ、放したことになる。放したと言うはずの相手が、いなくなっている (窓の読み直し、途中で

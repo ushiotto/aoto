@@ -3,6 +3,9 @@
 use crate::App;
 use aoto_ipc::{Protection, ProtectionChange};
 
+#[cfg(doc)]
+use aoto_ipc::View;
+
 /// 守りの状態の見張り。前に知らせたものから変わったときだけ、知らせるものを返す (同じ状態を、時間ごとに知らせない)。
 #[derive(Debug)]
 pub struct ProtectionWatch {

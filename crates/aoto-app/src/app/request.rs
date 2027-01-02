@@ -15,6 +15,9 @@ use aoto_core::TakeEnd;
 use aoto_ipc::{AudioRefusal, AudioReport, Expected, Heard, JobState, Request, RequestClass, View};
 use std::sync::Arc;
 
+#[cfg(doc)]
+use crate::Finished;
+
 /// 依頼 1 つを、することへ渡したあとの答え方。
 pub(crate) enum Reply {
     /// 済んだ。答えは、いまの状態だけ。
