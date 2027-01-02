@@ -15,7 +15,7 @@ use aoto_core::{CommandError, TrackRef};
 use aoto_file::library::LibraryError;
 use aoto_file::sounds::SoundError;
 use aoto_file::takes::TakeError;
-use aoto_file::FileError;
+use aoto_file::{FileError, Unloaded};
 use aoto_ipc::{AudioRefusal, DiskRefusal, DocumentId, FileIdentity, JobId};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -119,6 +119,9 @@ pub enum Error {
     /// クリップのテンポを尋ねられたが、その音を読み込んでいない。
     #[error("the sound of asset id:{0} is not loaded, so its tempo cannot be found (`aoto --live show` prints its state under \"samples\")")]
     NoSoundToHear(aoto_core::AssetId),
+    /// 少しずつ読む音のテンポを聞いているあいだに、読めなくなった。
+    #[error("{name} could not be read to the end, so its tempo is not known: {why}")]
+    SoundNotHeard { name: String, why: Unloaded },
     /// 表の絵を頼まれたが、その表を読み込んでいない。
     #[error("no wavetable made from asset id:{0} is loaded, so there is no picture of it: only a file that a wavetable instrument plays is loaded, and \"samples\" of show says how far that is (with the form \"table\")")]
     NoTable(aoto_core::AssetId),

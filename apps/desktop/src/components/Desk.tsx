@@ -2,8 +2,8 @@ import type { ComponentProps } from "react";
 import { useArrivals } from "../hooks/useArrivals";
 import type { Session } from "../hooks/useSession";
 import { useStripFold } from "../hooks/useStripFold";
+import { isCrowded } from "../logic/crowded";
 import { findHost } from "../logic/host";
-import { opensBelow } from "../logic/slots";
 import { Board } from "./Board";
 import { DrivenBy } from "./DrivenBy";
 import { LowerPanel } from "./LowerPanel";
@@ -20,7 +20,7 @@ export function Desk({ view, session, meters, closeBrowser }: Props) {
   const { selected, lifted, run, grasp, select, lift, showChain } = session;
   const { project } = view;
   const { arrival, landing, sourced, note, grip } = useArrivals(session, view);
-  const fold = useStripFold(opensBelow(project, selected));
+  const fold = useStripFold(isCrowded(project, selected, session.preferences ? session.audio.status : null));
   // 開いていたトラックが消えたら、欄も出ない (Undo で戻れば、また出る)。
   const chained = session.chain === null ? undefined : findHost(project, session.chain);
   return (

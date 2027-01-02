@@ -54,6 +54,7 @@ const OUTPUT = [
   "long_export",
   "empty_range",
   "sound_not_read",
+  "sound_not_heard",
   "save_running",
   "saves_stuck",
   "place_not_answering",
@@ -94,6 +95,8 @@ function outputText(why: Output): string {
       return "書き出す範囲が空です。終わりを、始まりより後にしてください";
     case "sound_not_read":
       return `${quoted(why.of.name)}は上限に入らないので、鳴らしながら読んでいましたが、${LOST[why.of.why] ?? "途中で読めなくなりました"}。何も書いていません`;
+    case "sound_not_heard":
+      return `${quoted(why.of.name)}を終わりまで読めないので、テンポは分かりません。${LOST[why.of.why] ?? "途中で読めなくなりました"}`;
     case "save_running":
       return `${named(why.of.path)}への前の保存が、まだ終わっていません。待つか、下の帯でやめるか、別の場所に保存してください`;
     case "saves_stuck":

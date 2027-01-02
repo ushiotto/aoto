@@ -336,7 +336,12 @@ requests! {
     /// 画面に渡る表示には、クリップの要約だけが並ぶ ([`ProjectSummary`]) ので、画面は、開いたクリップの中身を、これで読む。
     ClipDetail { track: TrackRef, scene: ClipRef },
     /// オーディオクリップの鳴らす区間を聞いて、テンポと 1 拍めを推定する ([`View::clip_tempo`])。言うだけで、何も変えない。
-    /// 使うのは、読み込んである音。使うときは `clip_set_warp_tempo` と、場所が分かっていれば `clip_set_start` を、1 つにまとめて送る。
+    ///
+    /// まるごと読み込んである音なら、すぐに答える。鳴らしながら少しずつ読む音なら、ファイルを読む仕事になり ([`View::read`])、代わり方も
+    /// やめ方も [`Request::SoundTempo`] と同じ: 列も同じなので、新しい頼みは、前の頼みに代わる。聞くのは、区間の頭から
+    /// [`MOST_HEARD_SECONDS`](crate::MOST_HEARD_SECONDS) 秒まで。
+    ///
+    /// 使うときは `clip_set_warp_tempo` と、場所が分かっていれば `clip_set_start` を、1 つにまとめて送る。
     ClipTempo { track: TrackRef, scene: ClipRef },
     /// 曲の時間の線 ([`aoto_core::Track::lines`]、[`aoto_core::Master::lines`]) 1 つの、点の全部を返す ([`View::line_detail`])。何も変えない。画面に渡る表示には、
     /// 先と点の数だけが並ぶので、画面は、開いた線の点を、これで読む。

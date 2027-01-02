@@ -37,8 +37,13 @@ pub struct ClipTempo {
     pub asset: AssetId,
     /// どの中身のものか (同じ `asset` でも、中身が替わる)。
     pub content: Identity,
-    /// 聞いた範囲: クリップの鳴らす区間 (ファイルのフレーム)。
+    /// クリップの鳴らす区間 (ファイルのフレーム)。
     pub span: FrameSpan,
+    /// 区間を終わりまで聞いていないときだけ: 聞いたところの終わり (ファイルのフレーム)。聞くのは、区間の頭から [`MOST_HEARD_SECONDS`] 秒まで
+    /// で、`estimate` は (`steady` も)、そこまでのこと。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "ts", ts(type = "number", optional))]
+    pub heard_until: Option<u64>,
     /// `1 秒 = sample_rate フレーム`。
     pub sample_rate: u32,
     /// もとのファイルの名前に書いてあるテンポ。
@@ -53,7 +58,14 @@ pub struct ClipTempo {
     /// 使うなら、どれか 1 つを、そのまま 1 つの `batch` にする。名前のテンポが先。拍を 3 つ以上のマーカーで決めてあるクリップには、
     /// ない: 人が合わせたものを動かさない。
     pub offers: Vec<TempoOffer>,
+    /// 鳴らしながら少しずつ読む音。ワープには、音のまるごとがメモリに要るのに、入らない: だから `offers` は、いつも空。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(feature = "ts", ts(as = "Option<bool>", optional))]
+    pub streamed: bool,
 }
+
+/// クリップのテンポを聞く長さの上限 (秒): 4 時間。推定に使うメモリは長さに比例し、レートの低いファイルなら 1 GiB で 18 時間になる。
+pub const MOST_HEARD_SECONDS: u64 = 4 * 60 * 60;
 
 /// テンポの使い方 1 つ: `clip_set_warp_tempo` と、あれば `clip_set_start`、`clip_set_length`。
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

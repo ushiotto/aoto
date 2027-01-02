@@ -190,6 +190,11 @@ pub enum AppReason {
         most: f64,
     },
     EmptyRange,
+    /// 少しずつ読む音のテンポを聞いているあいだに、読めなくなった。
+    SoundNotHeard {
+        name: String,
+        why: SampleStatus,
+    },
     /// 上限に入らず、鳴らしながら読んでいた音を、途中で読めなくなった。何も書いていない。
     SoundNotRead {
         name: String,

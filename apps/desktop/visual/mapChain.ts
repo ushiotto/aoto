@@ -180,6 +180,7 @@ export function clipSurveys(state: Script): Survey[] {
     controlSurvey("clip-sound", openClip(state, "map_clips", false), `.clip-sound :is(${CONTROLS}):not(.warp-bar *)`),
     controlSurvey("clip-loop", openClip(state, "map_clips", false), "[data-operation=clip_loop]", 1),
     controlSurvey("clip-tempo", openHeard(state), "[data-operation=warp_heard]", 1),
+    controlSurvey("clip-long-tempo", openClip(state, "map_clips_over", false), "[data-operation=tempo_hear]", 1),
     controlSurvey("clip-empty", openClip(state, "map_clips", true), `.sample-picker :is(${CONTROLS})`, 1),
     controlSurvey("clip-record", openClip(state, "map_clips", true), ".roll-bar button", 1),
     ...STUCK.map((script) => controlSurvey(script, openClip(state, script, false), ".sample-state button", 1)),
