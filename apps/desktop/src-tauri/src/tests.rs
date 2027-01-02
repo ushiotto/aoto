@@ -212,9 +212,12 @@ fn the_window_is_given_a_song_once_and_the_command_line_does_not_count() {
         start: aoto_core::SongPosition::Beats(0.0),
         length: None,
     });
-    let (_reply, view) = super::answers::reply_to_cli(&state, &add, |_| {});
-    assert!(view.is_some());
-    let (_reply, _view) = super::answers::reply_to_cli(&state, &Request::Show, |_| {});
+    let told_of = std::cell::Cell::new(0);
+    for request in [&add, &Request::Show] {
+        let tell = |_| told_of.set(told_of.get() + 1);
+        drop(super::answers::reply_to_cli(&state, request, tell, |_| {}));
+    }
+    assert_eq!(told_of.get(), 1);
     let first = told(&tempo);
     assert_eq!(first["list"].as_array().map(Vec::len), Some(1));
     let next = told(&tempo);
@@ -1107,10 +1110,9 @@ fn after_a_granted_quit_both_doors_refuse_changes_and_the_exit_starts_exactly_on
         let state = std::sync::Arc::clone(&state);
         move |request: Request| {
             let end = end.clone();
-            super::answers::reply_to_cli(&state, &request, move |complete| {
+            super::answers::reply_to_cli(&state, &request, drop, move |complete| {
                 end.send(complete).expect("end");
             })
-            .0
         }
     })
     .expect("serve");
