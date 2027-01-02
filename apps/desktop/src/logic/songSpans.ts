@@ -6,7 +6,7 @@ const sameId = (a: ClipId, b: ClipId) => a === b || Math.min(a, b) < 0;
 /** 同じところに、同じ配置が並んでいるか。答えを待つあいだの仮の番号 (0 より小さい) は、問わない。 */
 export function sameSpans(one: Track | undefined, other: Track | undefined): boolean {
   if (one === other) return true;
-  const [mine, own] = [one?.song?.placements, other?.song?.placements];
+  const [mine, own] = [one?.song?.list, other?.song?.list];
   if (!mine || !own || mine.length !== own.length) return false;
   return mine.every((a, at) => {
     const b = own[at];

@@ -5,7 +5,7 @@ import { foundTargets, sourceTarget, unusable, type FoundTarget } from "./foundI
 import { isPlaceThere, PADS_FULL, padTarget, type PadLanding, type PadPlace } from "./foundPads";
 import type { SourceLanding } from "./foundSource";
 import { plain } from "./plainText";
-import { isSelected, slotAt, type Slot } from "./slots";
+import { isSelected, isSlotThere, type Slot } from "./slots";
 import { soundRow } from "./sounds";
 import type { Spots } from "./spread";
 
@@ -47,7 +47,7 @@ export function foundOver(hold: FoundHold, { point, over, pad = null, source = n
 
 /** 下のスロットかパッドが、見せていたもののままか。 */
 export const isStillThere = (project: Project, { over, pad }: Under): boolean =>
-  (pad === null || isPlaceThere(project, pad)) && (over === null || slotAt(project, over) !== null);
+  (pad === null || isPlaceThere(project, pad)) && (over === null || isSlotThere(project, over));
 
 /** まだ掴んでいられるもの。文書が替わった・音が一覧からいなくなった・下のスロットかパッドが、見せていたものでなくなったら、null。 */
 export function liveFound(

@@ -1,4 +1,5 @@
 // シーンの依頼が当てにしていること (src/logic/premise.ts)。
+import { clipsOf } from "./clips";
 import type { Project } from "../types";
 import type { SentCommand } from "./action";
 import { sceneThere, type Between } from "./premiseParts";
@@ -10,7 +11,7 @@ const order = ({ scenes }: Project): string => scenes.map(({ id }) => id).join()
 /** シーン `id` の行にあるクリップ (トラックの並びのまま)。 */
 const row = ({ scenes, tracks }: Project, id: number): string => {
   const at = scenes.findIndex((scene) => scene.id === id);
-  return tracks.map((track) => track.clips[at]?.id ?? "-").join();
+  return tracks.map((track) => clipsOf(track)[at]?.id ?? "-").join();
 };
 
 /** 置く位置は番号で言うので、並びが見ていたままのときだけ。消すのは、一緒に消えるクリップが、見ていたものと同じときだけ。 */

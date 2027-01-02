@@ -16,7 +16,7 @@ import { midiStatus } from "./midiFixtures";
 import type { ClipRequest, LineRequest, ReadRequest } from "../logic/request";
 import { createOpenedLines } from "./linesSent";
 import { outlineOf, tableBy, tempoOf } from "./samplerFixture";
-import { clipOf, createOpened, createSentSongs } from "./summary";
+import { clipOf, createOpened, createSentLists } from "./summary";
 
 export { clipOf } from "./summary";
 
@@ -32,7 +32,7 @@ export const app: {
   /** 画面に渡した中身の覚え (アプリ本体の `AppState` と同じ)。 */
   opened: ReturnType<typeof createOpened>;
   lines: ReturnType<typeof createOpenedLines>;
-  songs: ReturnType<typeof createSentSongs>;
+  songs: ReturnType<typeof createSentLists>;
   current: View;
   audio: AudioReport;
   answering: Answering;
@@ -45,7 +45,7 @@ export const app: {
 } = {
   opened: createOpened(),
   lines: createOpenedLines(),
-  songs: createSentSongs(),
+  songs: createSentLists(),
   current: view(),
   audio: audioReport(),
   answering: () => ({}),
@@ -59,7 +59,7 @@ export const app: {
 export function forget() {
   app.opened = createOpened();
   app.lines = createOpenedLines();
-  app.songs = createSentSongs();
+  app.songs = createSentLists();
 }
 
 /** 読むだけの依頼 (何も変えない)。 */

@@ -15,7 +15,7 @@ export interface Chose {
   several: Several | null;
 }
 
-const songOf = ({ song }: Track): readonly PlacementSummary[] => song?.placements ?? [];
+const songOf = ({ song }: Track): readonly PlacementSummary[] => song?.list ?? [];
 
 /** 曲の配置すべて。行の順、始まりの順。 */
 export const everyPlaced = (project: Project): Placed[] =>
@@ -51,7 +51,7 @@ export function liveSeveral(held: Several, project: Project, selected: Chosen | 
 
 /** `places` から始まる配置 (いま写したもの)。位置は、拍の小数の端数だけ違ってよい。 */
 export function startingAt(project: Project, places: readonly { track: TrackId; start: number }[]): Placed[] {
-  const all = project.tracks.map(({ id, song }) => [id, song?.placements ?? []] as const);
+  const all = project.tracks.map(({ id, song }) => [id, song?.list ?? []] as const);
   const songs = new Map(all);
   return places.flatMap(({ track, start }) => {
     const song = songs.get(track) ?? [];

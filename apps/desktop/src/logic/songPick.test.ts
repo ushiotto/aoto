@@ -9,7 +9,7 @@ import { drawingOf, NAMED, NARROW } from "./songBlocks";
 
 const songTrack = (id: number, ...placements: PlacementSummary[]) => {
   const { song: _, ...plain } = track({ id });
-  return placements.length === 0 ? plain : { ...plain, song: { at: 1, placements } };
+  return placements.length === 0 ? plain : { ...plain, song: { at: 1, list: placements } };
 };
 const SONG = project({
   tracks: [

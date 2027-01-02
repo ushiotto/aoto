@@ -13,7 +13,7 @@ const FILL = clip({ id: 2, name: "Fill" });
 /** Bass は曲に 1 つ並んでいて、スロットに Riff と Fill がある。 */
 export const STAGE = project({
   tracks: [
-    track({ name: "Bass", clips: [RIFF, FILL], song: { at: 1, placements: [placement(60, 0, 16)] } }),
+    track({ name: "Bass", clips: [RIFF, FILL], song: { at: 1, list: [placement(60, 0, 16)] } }),
     track({ id: 11, name: "Lead", clips: [null, null] }),
   ],
 });

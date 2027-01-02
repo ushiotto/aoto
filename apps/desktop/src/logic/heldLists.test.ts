@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { dice } from "../test/dice";
-import { songWorld, withoutSongs } from "../test/songWorld";
+import { songWorld, withoutLists } from "../test/songWorld";
 
 test("a song that did not change is kept from the view that brought it", () => {
   const world = songWorld();
@@ -92,11 +92,43 @@ test("a late view of the document before does not take the songs of this one awa
 test("a song that comes after a newer one does not take its place", () => {
   const world = songWorld();
   const late = world.change({});
-  world.hear(world.change({ songs: { 1: [0], 2: [9] } }));
+  world.hear(world.change({ songs: { 1: [0], 2: [9] }, slots: { 1: [70], 2: [71] } }));
   world.hear(late);
   world.hear(world.change({}));
   expect(world.songs()).toEqual({ 1: [0], 2: [9] });
+  expect(world.slots()).toEqual({ 1: [70], 2: [71] });
   expect(world.counts.read).toBe(0);
+});
+
+test("slots that did not come are unknown, not empty, and the songs beside them stay", async () => {
+  const world = songWorld();
+  world.hear(world.change({}));
+  expect(world.slots()).toEqual({ 1: [null], 2: [null] });
+  world.change({ slots: { 1: [70] } });
+  world.hear(world.change({}));
+  expect(world.slots()).toEqual({ 1: null, 2: [null] });
+  expect(world.songs()).toEqual({ 1: [0, 4], 2: [8] });
+  await world.answer();
+  expect(world.slots()).toEqual({ 1: [70], 2: [null] });
+  expect(world.counts).toEqual({ read: 1, filled: 1 });
+});
+
+test("a view to send from gets the lists of its own state, or none", async () => {
+  const world = songWorld();
+  world.hear(world.change({}));
+  world.change({ slots: { 1: [70] } });
+  const short = world.arrive(world.change({}));
+  const filled = world.forSending(short);
+  await world.answer();
+  await world.answer();
+  expect((await filled)?.project.tracks[0]?.clips.list?.map((own) => own?.id)).toEqual([70]);
+  world.change({ slots: { 1: [71] } });
+  const old = world.arrive(world.change({}));
+  world.change({ slots: { 1: [72] } });
+  const none = world.forSending(old);
+  await world.answer();
+  await world.answer();
+  expect(await none).toBeNull();
 });
 
 test("the same number in another document is another song", () => {
@@ -104,12 +136,12 @@ test("the same number in another document is another song", () => {
   const first = world.change({ songs: { 1: [0] } });
   world.hear(first);
   // 新しい文書の revision は 0 からなので、番号が重なる。並びの付いた表示は、届かなかった。
-  world.hear(withoutSongs(first, world.change({ document: 2, songs: { 1: [20] } })));
+  world.hear(withoutLists(first, world.change({ document: 2, songs: { 1: [20] } })));
   expect(world.songs()).toEqual({ 1: null });
   expect(world.counts.read).toBe(1);
 });
 
-test("whatever is lost or late, the song shown is the one of its state, or is being read", async () => {
+test("whatever is lost or late, every list shown is the one of its state, or is being read", async () => {
   const seen = { missing: 0, lost: 0, late: 0, refused: 0, replaced: 0 };
   for (let seed = 1; seed <= 200; seed += 1) {
     const world = songWorld();

@@ -2,9 +2,9 @@
 // もう置いてあるものは切られない。DOM に依存しない。
 import type { ClipSummary, Project, Scene } from "../types";
 import type { Intent } from "./action";
-import { clipIn } from "./clips";
+import { clipIn, clipsOf } from "./clips";
 import { refs, type ClipTarget } from "./rollDrag";
-import { lacksPlacements } from "./songContent";
+import { lacksSongs } from "./toldLists";
 import { endOfSong } from "./songSight";
 
 /** シーンの行のクリップを、曲の終わりに置く。場所は送る直前の曲から決めるので、続けて押せば、うしろに並ぶ。 */
@@ -28,7 +28,7 @@ export const clipToSong =
 /** シーンの行にあるクリップ。 */
 function rowOf({ scenes, tracks }: Project, { id }: Pick<Scene, "id">): ClipSummary[] {
   const row = scenes.findIndex((scene) => scene.id === id);
-  return tracks.flatMap(({ clips }) => clips[row] ?? []);
+  return tracks.flatMap((track) => clipsOf(track)[row] ?? []);
 }
 
 const UNREAD = "曲を読んでいるので、まだ終わりが分かりません";
@@ -36,5 +36,5 @@ const UNREAD = "曲を読んでいるので、まだ終わりが分かりませ�
 /** 曲の終わりに置けない理由。`scene` を渡せば、その行のことも見る。置けるなら null。 */
 export function whyNotPut(project: Project, scene?: Pick<Scene, "id">): string | null {
   if (scene !== undefined && rowOf(project, scene).length === 0) return "このシーンには、クリップがありません";
-  return lacksPlacements(project) ? UNREAD : null;
+  return lacksSongs(project) ? UNREAD : null;
 }

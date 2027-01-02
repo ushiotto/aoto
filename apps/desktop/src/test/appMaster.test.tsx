@@ -6,14 +6,14 @@ import { answering, renderApp, requests, sent, serve, tellMeters } from "./appHa
 import { chainApp, order, panel } from "./chainHarness";
 import { compressorDevice, limiterDevice } from "./deviceFixtures";
 import { clip, project, track, view } from "./fixtures";
-import { summariesOf } from "./summary";
+import { slots } from "./summary";
 
 vi.mock(import("../api"));
 
 const OPEN = "Master のデバイスチェーン";
 const silent: Meter = { peak_db: [null, null], rms_db: [null, null], samples_over_0db: 0, samples_not_finite: 0 };
 
-async function openMaster(devices: Device[] = [], clips: Track["clips"] = [null, null]) {
+async function openMaster(devices: Device[] = [], clips: Track["clips"] = slots([null, null])) {
   const tracks = [track({ clips }), track({ id: 11, name: "Kick" })];
   serve(view({ project: project({ tracks, master: { volume_db: 0, devices } }) }));
   answering(chainApp);
@@ -58,7 +58,7 @@ test("the limiter on the master shows its reduction, and a compressor there take
 });
 
 test("choosing a clip leaves the panel of the master open", async () => {
-  const user = await openMaster([limiterDevice()], summariesOf([clip({ name: "Riff" }), null]));
+  const user = await openMaster([limiterDevice()], slots([clip({ name: "Riff" }), null]));
   await user.click(screen.getByRole("button", { name: "Bass シーン1 Riff" }));
   expect(screen.getByRole("button", { name: "長さ ×2" })).toBeTruthy();
   expect(panel().getByText("Master")).toBeTruthy();

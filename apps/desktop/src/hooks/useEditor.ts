@@ -51,7 +51,7 @@ export function useEditor(emit: (event: SessionEvent) => void): Desk {
         emit({ kind: "unread", why });
       },
     });
-    const { execute: ask, seen: arrived, ended: endOf, openClip, openLine } = arrival;
+    const { execute: ask, seen: arrived, ended: endOf, lists, openClip, openLine } = arrival;
     const waiting = (request: Request) => {
       emit({ kind: "waiting", request });
     };
@@ -59,6 +59,7 @@ export function useEditor(emit: (event: SessionEvent) => void): Desk {
       execute: ask,
       withClip: openClip.forSending,
       withLine: openLine.forSending,
+      withLists: lists.forSending,
       after,
       waiting,
     });

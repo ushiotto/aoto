@@ -12,7 +12,7 @@ vi.mock(import("../api"));
 const RIFF = clip({ id: 50, name: "Riff", length_beats: 4 });
 const BASS: Track = {
   ...track({ id: 10, name: "Bass", clips: [RIFF, null] }),
-  song: { at: 1, placements: [placement(60, 0, 8)] },
+  song: { at: 1, list: [placement(60, 0, 8)] },
 };
 const LEAD = track({ id: 11, name: "Lead", clips: [null, null] });
 const SONG = project({ tracks: [] });
@@ -151,7 +151,7 @@ test("the new clip is selected and focused only when asked for", async () => {
 test("the new placement is shown on the song page, whichever page is open", async () => {
   await open();
   const { scene: _, ...report } = { ...DONE, scene: 1 };
-  await finish(made({ ...TAPE, song: { at: 1, placements: [placement(71, 0, 8)] } }, report));
+  await finish(made({ ...TAPE, song: { at: 1, list: [placement(71, 0, 8)] } }, report));
   await press("見る");
   await waitFor(() => {
     expect(document.querySelectorAll(".song-chosen")).toHaveLength(1);
@@ -166,7 +166,7 @@ test("a placement that was made out of sight is brought into sight", async () =>
   await press("曲を拡大");
   const { scene: _, ...report } = { ...DONE, scene: 1 };
   await press("Bass をバウンスする");
-  await finish(made({ ...TAPE, song: { at: 1, placements: [placement(71, 0, 0.5)] } }, report));
+  await finish(made({ ...TAPE, song: { at: 1, list: [placement(71, 0, 0.5)] } }, report));
   await press("見る");
   // 見ている範囲の外にあるものは、描かない。
   expect(document.querySelectorAll(".song-chosen")).toHaveLength(1);

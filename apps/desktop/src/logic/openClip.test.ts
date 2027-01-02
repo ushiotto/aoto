@@ -1,9 +1,10 @@
+import { clipsOf } from "./clips";
 import { expect, test, vi } from "vitest";
 import { clip, note, project, track, view } from "../test/fixtures";
 import { tick } from "../test/closeHarness";
 import { dice } from "../test/dice";
 import { openClipWorld } from "../test/openClipWorld";
-import { windowed } from "../test/summary";
+import { slots, windowed } from "../test/summary";
 import type { View } from "../types";
 import { lacks } from "./clipContent";
 import { createOpenClip, type OpenClipDeps } from "./openClip";
@@ -25,7 +26,7 @@ const changed = (at: number): View => ({
     ...SONG.project,
     tracks: SONG.project.tracks.map((own) => ({
       ...own,
-      clips: own.clips.map((one) => one && { ...one, changed_at: one.id === 51 ? at : 0 }),
+      clips: slots(clipsOf(own).map((one) => one && { ...one, changed_at: one.id === 51 ? at : 0 })),
     })),
   },
 });

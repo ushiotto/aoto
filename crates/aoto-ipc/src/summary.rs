@@ -135,14 +135,15 @@ pub struct TrackSummary {
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Pad>>", optional))]
     pub pads: Vec<Pad>,
     pub strip: Strip,
-    pub clips: Vec<Option<ClipSummary>>,
+    /// シーンの順。空のスロットは `null`。
+    pub clips: Told<Option<ClipSummary>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<Lfo>>", optional))]
     pub lfos: Vec<Lfo>,
     /// 曲に配置があるときだけ。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
-    pub song: Option<SongSummary>,
+    pub song: Option<Told<PlacementSummary>>,
     /// 曲の時間の線 ([`Track::lines`]) の先と、点の数。点そのものは送らない。線がなければ、項目ごと出ない。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[cfg_attr(feature = "ts", ts(as = "Option<Vec<LineSummary>>", optional))]
@@ -159,16 +160,43 @@ pub struct LineSummary {
     pub points: usize,
 }
 
-/// トラック 1 本の曲。配置は何千にもなるので、並びは、変わったときにだけ渡す ([`crate::Opened`])。
+/// トラックの並び 1 つ。変わったときにだけ渡す ([`crate::Opened`])。
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
-pub struct SongSummary {
-    /// 最後に変わった revision。同じ文書の同じトラックで、これが同じなら、並びも同じ。
+pub struct Told<T> {
+    /// 最後に変わった revision。同じ文書の同じトラックの同じ並びで、これが同じなら、中身も同じ。
     pub at: Revision,
-    /// 始まりの順。この番号の並びを画面にもう渡してあれば、項目ごと出ない。
+    /// この番号の並びを画面にもう渡してあれば、項目ごと出ない。
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "ts", ts(optional))]
-    pub placements: Option<Vec<PlacementSummary>>,
+    pub list: Option<Vec<T>>,
+}
+
+/// 変わったときにだけ渡す並び。トラックごとに 1 つずつある。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum List {
+    /// セッションのスロット ([`Track::clips`])。
+    Slots,
+    /// 曲の配置 ([`Track::song`])。
+    Song,
+}
+
+/// どのトラックの、どの並びか。
+pub(crate) type ListAt = (TrackId, List);
+
+impl<T> Told<T> {
+    /// 並び `at`。中身は、`sends` が選んだときだけ `all` から作る。
+    fn of(
+        at: ListAt,
+        changes: &Changes,
+        sends: &impl Fn(ListAt) -> bool,
+        all: impl Iterator<Item = T>,
+    ) -> Self {
+        Self {
+            at: changes.of_list(at),
+            list: sends(at).then(|| all.collect()),
+        }
+    }
 }
 
 /// [`Placement`] の、クリップを要約にしたもの。位置は、どれも拍。
@@ -254,18 +282,18 @@ pub struct EnvelopeSummary {
 }
 
 impl ProjectSummary {
-    /// `project` の要約に、クリップ `open` の中身を添えたもの。どのトラックの曲も入れる。
+    /// `project` の要約に、クリップ `open` の中身を添えたもの。どのトラックの並びも入れる。
     #[must_use]
     pub fn of(project: &Project, open: Option<ClipId>, changes: &Changes) -> Self {
-        Self::with_songs(project, (open, None), changes, |_| true)
+        Self::with_lists(project, (open, None), changes, |_| true)
     }
 
-    /// [`ProjectSummary::of`] と同じ。ただし、曲の並びは、`sends` が選んだトラックのものだけ。
-    pub(crate) fn with_songs(
+    /// [`ProjectSummary::of`] と同じ。ただし、トラックの並びは、`sends` が選んだものだけ。
+    pub(crate) fn with_lists(
         project: &Project,
         (open, line): (Option<ClipId>, Option<LineAt>),
         changes: &Changes,
-        sends: impl Fn(TrackId) -> bool,
+        sends: impl Fn(ListAt) -> bool,
     ) -> Self {
         // 項目を並べて分ける: プロジェクトに項目を足したら、画面に渡すかを、ここで決めるまでコンパイルできない。
         let ProjectFields {
@@ -289,7 +317,7 @@ impl ProjectSummary {
             master: MasterSummary::of(master, changes),
             tracks: tracks
                 .iter()
-                .map(|track| TrackSummary::of(track, changes, sends(track.id)))
+                .map(|track| TrackSummary::of(track, changes, &sends))
                 .collect(),
             scenes: scenes.to_vec(),
             assets: assets.to_vec(),
@@ -345,13 +373,13 @@ fn clip_of(project: &Project, id: ClipId) -> Option<&Clip> {
 }
 
 impl TrackSummary {
-    fn of(track: &Track, changes: &Changes, sends_song: bool) -> Self {
+    fn of(track: &Track, changes: &Changes, sends: &impl Fn(ListAt) -> bool) -> Self {
         let Track {
             id,
             name,
             role,
             output,
-            sends,
+            sends: routes,
             devices,
             racks,
             pads,
@@ -366,27 +394,19 @@ impl TrackSummary {
             name: name.clone(),
             role: *role,
             output: *output,
-            sends: sends.clone(),
+            sends: routes.clone(),
             devices: devices.clone(),
             racks: racks.clone(),
             pads: pads.clone(),
             strip: *strip,
-            clips: clips
-                .iter()
-                .map(|clip| {
-                    clip.as_ref()
-                        .map(|clip| ClipSummary::of(clip, changes.of(clip.id)))
-                })
-                .collect(),
+            clips: Told::of((*id, List::Slots), changes, sends, {
+                let of = |own: &Clip| ClipSummary::of(own, changes.of(own.id));
+                clips.iter().map(move |own| own.as_ref().map(of))
+            }),
             lfos: lfos.clone(),
-            song: (!song.is_empty()).then(|| SongSummary {
-                at: changes.of_song(*id),
-                placements: sends_song.then(|| {
-                    let placed = song.iter();
-                    placed
-                        .map(|own| PlacementSummary::of(own, changes))
-                        .collect()
-                }),
+            song: (!song.is_empty()).then(|| {
+                let placed = song.iter().map(|own| PlacementSummary::of(own, changes));
+                Told::of((*id, List::Song), changes, sends, placed)
             }),
             lines: lines_of(Host::Track(*id), lines, changes),
         }

@@ -19,8 +19,8 @@ import type {
   PlacementSummary,
   Project,
   SentView,
+  Told,
   Track,
-  TrackId,
   View,
 } from "../types";
 import { lineOf } from "./linesSent";
@@ -53,13 +53,16 @@ export function summaryOf(clip: Clip | ClipSummary): ClipSummary {
 /** 中身の全部か、もう要約にしたクリップの並び。 */
 export type Clips = readonly (Clip | ClipSummary | null)[];
 export const summariesOf = (clips: Clips) => clips.map((clip) => clip && summaryOf(clip));
+/** 番号の付いた、スロットの並び。 */
+type Slots = Track["clips"];
+export const slots = (clips: Clips | Slots): Slots => ("list" in clips ? clips : { at: 0, list: summariesOf(clips) });
 
 /** 要約 `clip` の、もとの中身 (アプリだけが持っている)。 */
 export const wholeOf = (clip: ClipSummary | PlacedClipSummary | null | undefined): Clip | null =>
   clip && isKept(clip) ? clip[CONTENT] : null;
 const wholesIn = ({ tracks }: Project): Clip[] =>
   tracks.flatMap(({ clips, song }) =>
-    [...clips.map((clip) => wholeOf(clip)), ...(song?.placements ?? []).map(({ clip }) => wholeOf(clip))].filter(
+    [...(clips.list ?? []).map((clip) => wholeOf(clip)), ...(song?.list ?? []).map(({ clip }) => wholeOf(clip))].filter(
       (clip) => clip !== null,
     ),
   );
@@ -86,7 +89,7 @@ function placedOf(own: Placement | PlacementSummary): PlacementSummary {
 
 /** 要約にする前のトラック。クリップも、曲も、線も、もう要約でもよい。 */
 type GivenTrack = Omit<Track, "clips" | "song" | "lines"> & {
-  clips: Clips;
+  clips: Clips | Slots;
   song?: Placement[] | NonNullable<Track["song"]>;
   lines?: (Envelope | LineSummary)[];
 };
@@ -100,11 +103,11 @@ export function summarize(whole: Given, open?: ClipId | null): Project {
   const tracks = whole.tracks.map(({ song, lines, ...track }): Track => ({
     ...track,
     ...(lines && { lines: lines.map((line) => lineOf(line)) }),
-    clips: summariesOf(track.clips),
+    clips: slots(track.clips),
     ...(song && {
       song: {
         at: Array.isArray(song) ? 0 : song.at,
-        placements: (Array.isArray(song) ? song : (song.placements ?? [])).map((own) => placedOf(own)),
+        list: (Array.isArray(song) ? song : (song.list ?? [])).map((own) => placedOf(own)),
       },
     }),
   }));
@@ -122,7 +125,7 @@ export const withClips = (project: Project, change: (clip: Clip | null, row: num
       ...project,
       tracks: project.tracks.map((track) => ({
         ...track,
-        clips: summariesOf(track.clips.map((clip, row) => change(wholeOf(clip), row))),
+        clips: summariesOf((track.clips.list ?? []).map((clip, row) => change(wholeOf(clip), row))),
       })),
     },
     project.open?.id ?? null,
@@ -148,11 +151,11 @@ export function createOpened() {
     };
     const tracks = view.project.tracks.map((track) => ({
       ...track,
-      clips: track.clips.map((clip) => clip && mark(clip)),
+      clips: { ...track.clips, list: (track.clips.list ?? []).map((clip) => clip && mark(clip)) },
       ...(track.song && {
         song: {
           ...track.song,
-          placements: track.song.placements?.map((own) => ({ ...own, clip: mark(own.clip) })) ?? null,
+          placements: track.song.list?.map((own) => ({ ...own, clip: mark(own.clip) })) ?? null,
         },
       }),
     }));
@@ -181,27 +184,33 @@ export function createOpened() {
   };
 }
 
+/** 1 つの並びの、番号と中身。 */
+type Numbered = ReadonlyMap<string, { at: number; text: string }>;
 /**
- * アプリ役が、画面に渡した曲の並びの覚え (Rust の `aoto_ipc::Opened` と同じ決まり): 並びは、変わったときと、いまの状態を読んだ答え
+ * アプリ役が、画面に渡した並びの覚え (Rust の `aoto_ipc::Opened` と同じ決まり): トラックの並びは、変わったときと、いまの状態を読んだ答え
  * (`all`) にだけ付く。
  */
-export function createSentSongs() {
-  let given = new Map<TrackId, { at: number; text: string }>();
+export function createSentLists() {
+  let given: Numbered = new Map();
   let of = "";
   const send = (view: View, all = false): SentView => {
-    const before = of === view.document ? given : new Map<TrackId, { at: number; text: string }>();
-    given = new Map();
-    of = view.document;
-    const tracks = view.project.tracks.map(({ song, ...track }) => {
-      if (song === undefined) return track;
-      const text = JSON.stringify(song.placements);
-      const old = before.get(track.id);
+    const before: Numbered = of === view.document ? given : new Map();
+    const now = new Map<string, { at: number; text: string }>();
+    const told = <T>(name: string, { list }: { list: T[] | null }): Told<T> => {
+      const text = JSON.stringify(list);
+      const old = before.get(name);
       const same = old?.text === text;
       const at = same ? old.at : Math.max(view.revision, (old?.at ?? -1) + 1);
-      given.set(track.id, { at, text });
-      const { placements } = song;
-      return { ...track, song: placements !== null && (all || !same) ? { at, placements } : { at } };
-    });
+      now.set(name, { at, text });
+      return list !== null && (all || !same) ? { at, list } : { at };
+    };
+    of = view.document;
+    const tracks = view.project.tracks.map(({ clips, song, ...track }) => ({
+      ...track,
+      clips: told(`${track.id} clips`, clips),
+      ...(song && { song: told(`${track.id} song`, song) }),
+    }));
+    given = now;
     const { project, ...rest } = withSentDisk(view);
     const { assets, ...parts } = project;
     // アプリの答えの並びは、いつも新しい。

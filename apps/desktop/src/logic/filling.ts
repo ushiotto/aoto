@@ -3,6 +3,7 @@
 import type { View } from "../types";
 import { contentIn, lacks, withContent, type Content } from "./clipContent";
 import { filled, type Courier } from "./courier";
+import { lacksLists } from "./toldLists";
 import { lacksLine, lineIn, placeOf, withLine, type LineContent } from "./lineContent";
 
 /** 見ていた中身 1 つ。 */
@@ -14,9 +15,14 @@ export interface SeenPart {
 }
 
 const clipPart = (seen: Content): SeenPart => ({
-  lacksIn: (base) => lacks(base, seen.clip.id),
+  // 並びが無いと、クリップが「もう無い」のか分からない。
+  lacksIn: (base) => lacksLists(base.project) || lacks(base, seen.clip.id),
   into: (base) => withContent(base, seen),
-  read: (courier, base) => courier.withClip(base, seen.clip.id),
+  async read(courier, base) {
+    const listed = await courier.withLists(base);
+    const full = listed && withContent(listed, seen);
+    return full && lacks(full, seen.clip.id) ? courier.withClip(full, seen.clip.id) : full;
+  },
 });
 const linePart = (seen: LineContent): SeenPart => ({
   lacksIn: (base) => lacksLine(base, placeOf(seen.detail)),

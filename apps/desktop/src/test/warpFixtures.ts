@@ -18,5 +18,5 @@ export function warpSong(markers: readonly WarpMarker[] | null = MARKERS, enable
   return project({ tracks: [loops([{ ...clip, audio }, null])], assets: [asset] });
 }
 
-export const AT = { track: 90, clip: 51, sound: clipSoundOf(warpSong(), warpSong().tracks[0]?.clips[0]) };
+export const AT = { track: 90, clip: 51, sound: clipSoundOf(warpSong(), warpSong().tracks[0]?.clips.list?.[0]) };
 export const REFS = { track: { id: 90 }, scene: { clip: 51 } };

@@ -38,7 +38,7 @@ export const bounceable = (track: Track, { project }: View): Bounceable[] =>
     clip === null ? [] : [{ scene: scene.id, name: `${number} ${clip.name}`, beats: clip.length_beats }],
   );
 
-const songOf = ({ song }: Track) => song?.placements ?? [];
+const songOf = ({ song }: Track) => song?.list ?? [];
 
 /** バウンスできるトラックか。リターンとグループの音は、ほかのトラックから来る。 */
 export const canBounce = (track: Track): boolean => hasClips(track);

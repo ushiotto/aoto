@@ -1,4 +1,4 @@
-// トラックの曲の並びの、ただ 1 つの持ち主。並びは、読んだときと、変わったときにだけ、表示に付いて届く (付かないトラックには、番号だけが
+// トラックの並び (スロットと、曲の配置) の、ただ 1 つの持ち主。並びは、読んだときと、変わったときにだけ、表示に付いて届く (付かないトラックには、番号だけが
 // ある)。ここは、届いた並びを番号と一緒に持ち、そのあとに届く表示に、番号が合えば入れる。合うものが無ければ読む。部品は読まない。
 //
 // アプリから届いた表示 (`SentView`) は、ここを通って初めて、画面の表示 (`View`) になる: 通し忘れると、型が合わない。無い並びは null で、
@@ -6,24 +6,26 @@
 //
 // React にも Tauri にも時計にも依存しない (読み方と待ち方は引数で受け取る)。
 import { drawnDisk } from "./onDisk";
-import type { PlacementSummary, SentView, Track, TrackId, View } from "../types";
+import type { SentView, Track, TrackId, TrackSummary, View } from "../types";
 import { READ_TIMEOUT_MS, readAgainMs } from "./openPart";
 import type { SentOutcome } from "./refusal";
-import { lacksSongs } from "./songContent";
+import { filledFrom, lacksLists, withLists, type Lists } from "./toldLists";
 import { isNewer } from "./viewOrder";
 
-/** ある番号の並び。 */
-interface Held {
-  at: number;
-  placements: PlacementSummary[];
-}
+/** 1 つのトラックの、いちばん新しい並び。 */
+type Held = Partial<Lists<TrackSummary>>;
+/** `own` に並びが付いていて、`known` より新しければ、それ。順番が入れ替わって届いた、古い並びに戻さない。 */
+const newer = <T extends { at: number; list?: unknown }>(own: T | undefined, known: T | undefined): T | undefined =>
+  own?.list !== undefined && (known?.at ?? -1) < own.at ? own : known;
 
-export interface HeldSongs {
-  /** 届いた表示に、曲の並びを入れて返す。待たない。無い並びがあれば、読みはじめる。 */
+export interface HeldLists {
+  /** 届いた表示に、並びを入れて返す。待たない。無い並びがあれば、読みはじめる。 */
   seen: (sent: SentView) => View;
+  /** 送る依頼の元にする表示 `view` に、`view` のときの並びを足す。もう読めなければ null。 */
+  forSending: (view: View) => Promise<View | null>;
 }
 
-export interface HeldSongsDeps {
+export interface HeldListsDeps {
   /** いまの状態を読む。答えには、すべての並びが付く。 */
   read: () => Promise<SentOutcome>;
   /** `ms` ミリ秒たったら `run` を呼ぶ。戻り値を呼ぶと、やめる。 */
@@ -32,8 +34,8 @@ export interface HeldSongsDeps {
   filled: (view: View) => void;
 }
 
-export function createHeldSongs({ read, after, filled }: HeldSongsDeps): HeldSongs {
-  let held = new Map<TrackId, Held>();
+export function createHeldLists({ read, after, filled }: HeldListsDeps): HeldLists {
+  const held = new Map<TrackId, Held>();
   /** いちばん新しい表示。並びを持つのは、その文書のものだけ。 */
   let newest: SentView | null = null;
   /** `newest` に、無い並びがあるか。 */
@@ -42,18 +44,20 @@ export function createHeldSongs({ read, after, filled }: HeldSongsDeps): HeldSon
   let asking = false;
 
   const keep = ({ project }: SentView) => {
-    for (const { id, song } of project.tracks) {
-      // 順番が入れ替わって届いた、古い並びに戻さない。
-      if (song?.placements && (held.get(id)?.at ?? -1) < song.at)
-        held.set(id, { at: song.at, placements: song.placements });
+    for (const { id, clips, song } of project.tracks) {
+      const known = held.get(id);
+      const [slots, placed] = [newer(clips, known?.clips), newer(song, known?.song)];
+      held.set(id, { ...(slots && { clips: slots }), ...(placed && { song: placed }) });
     }
   };
   const drawn = ({ on_disk: disk, ...sent }: SentView, own: ReadonlyMap<TrackId, Held>): View => {
-    const tracks = sent.project.tracks.map(({ song, ...track }): Track => {
-      if (song === undefined) return track;
+    const tracks = sent.project.tracks.map(({ clips, song, ...track }): Track => {
       const known = own.get(track.id);
-      const placements = song.placements ?? (known?.at === song.at ? known.placements : null);
-      return { ...track, song: { at: song.at, placements } };
+      return {
+        ...track,
+        clips: filledFrom(clips, known?.clips),
+        ...(song && { song: filledFrom(song, known?.song) }),
+      };
     });
     return { ...sent, ...drawnDisk(disk), project: { ...sent.project, tracks } };
   };
@@ -83,13 +87,13 @@ export function createHeldSongs({ read, after, filled }: HeldSongsDeps): HeldSon
       .then(finish);
   };
   const seen = (sent: SentView): View => {
-    const newer = newest === null || isNewer(sent, newest);
+    const isNewest = newest === null || isNewer(sent, newest);
     if (newest?.document !== sent.document) {
       // 替わる前の文書の、遅れて届いた表示。描かれないので、読みもしない。
-      if (!newer) return drawn(sent, new Map());
-      held = new Map();
+      if (!isNewest) return drawn(sent, new Map());
+      held.clear();
     }
-    if (newer) {
+    if (isNewest) {
       newest = sent;
       const here = new Set(sent.project.tracks.map(({ id }) => id));
       for (const id of held.keys()) if (!here.has(id)) held.delete(id);
@@ -97,9 +101,17 @@ export function createHeldSongs({ read, after, filled }: HeldSongsDeps): HeldSon
     keep(sent);
     const view = drawn(sent, held);
     // 遅れて届いた古い表示の並びで、そろうこともある (画面へは、viewOrder.ts の `completed` が入れる)。
-    isShort = lacksSongs(newer || newest === null ? view : drawn(newest, held));
+    isShort = lacksLists((isNewest || newest === null ? view : drawn(newest, held)).project);
     if (isShort && !asking) ask(0);
     return view;
   };
-  return { seen };
+  return {
+    seen,
+    async forSending(view) {
+      if (!lacksLists(view.project)) return view;
+      const outcome = await read();
+      const full = outcome.ok ? withLists(view, seen(outcome.view)) : view;
+      return lacksLists(full.project) ? null : full;
+    },
+  };
 }

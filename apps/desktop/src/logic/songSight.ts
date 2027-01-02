@@ -1,5 +1,5 @@
 // 曲の画面の、見ている範囲 (拍) と、上の目盛り。範囲は画面だけのもの: プロジェクトにも Undo にも CLI にも入らない。DOM に依存しない。
-import { lacksPlacements, lacksSongs } from "./songContent";
+import { lacksSongs } from "./toldLists";
 import type { Project, Track, View, TrackId } from "../types";
 import { barOf, lineAfter, linesFrom, linesIn, lineUnder, NARROWEST, type Line } from "./songLines";
 import { shareAt, type Sight } from "./window";
@@ -27,13 +27,13 @@ export function rowFrom(project: Project, home: TrackId, rows: number): TrackId 
 
 /** どのトラックにも配置が無いか。まだ届いていない曲があるうちは、言わない。 */
 export const isSongEmpty = (view: View): boolean =>
-  !lacksSongs(view) && songTracks(view.project).every(({ track }) => track.song === undefined);
+  !lacksSongs(view.project) && songTracks(view.project).every(({ track }) => track.song === undefined);
 
 /** 曲の終わり (拍)。何も置いていなければ頭。まだ届いていない曲があれば、分からないので null。 */
 export function endOfSong(project: Project): number | null {
-  if (lacksPlacements(project)) return null;
+  if (lacksSongs(project)) return null;
   // 配置は始まりの順で、重ならない: トラックの終わりは、最後のもの。
-  const last = Math.max(0, ...project.tracks.map(({ song }) => song?.placements?.at(-1)?.end ?? 0));
+  const last = Math.max(0, ...project.tracks.map(({ song }) => song?.list?.at(-1)?.end ?? 0));
   return barAfter(last, meterOf(project));
 }
 
@@ -52,7 +52,7 @@ export function songEnd(project: Project): number {
   } = project;
   let end = loop.enabled ? loop.end : 0;
   // 配置は始まりの順で、重ならない: 終わりは、最後のものだけを見ればよい。
-  for (const { song } of tracks) end = Math.max(end, song?.placements?.at(-1)?.end ?? 0);
+  for (const { song } of tracks) end = Math.max(end, song?.list?.at(-1)?.end ?? 0);
   const meter = meterOf(project);
   return Math.max(FEWEST_BARS * barOf(signatureAt(meter, 0)), barAfter(end, meter));
 }

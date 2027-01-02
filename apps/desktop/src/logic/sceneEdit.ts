@@ -1,11 +1,12 @@
 // シーンの行での操作 (名前・並べ替え・複製・挿す・消す)。DOM に依存しない。
+import { clipsOf } from "./clips";
 import type { Project, Scene, SceneId } from "../types";
 import type { Confirmed, Ends, Intent, ScreenCommand } from "./action";
 
 /** シーン `id` の行にあるクリップの ID (トラックの順)。 */
 const clipsIn = ({ scenes, tracks }: Project, id: SceneId): number[] => {
   const at = scenes.findIndex((scene) => scene.id === id);
-  return tracks.flatMap(({ clips }) => clips[at]?.id ?? []);
+  return tracks.flatMap((track) => clipsOf(track)[at]?.id ?? []);
 };
 
 /** シーンと一緒に消えるもの。確認が、何について尋ねているか (src/logic/trackEdit.ts の `askingNow`)。 */

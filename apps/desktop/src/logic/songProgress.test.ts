@@ -6,7 +6,7 @@ import { heardIn, songProgress } from "./songProgress";
 
 const OWN = { ...placement(60, 8, 16), offset: 5 };
 const { song: _, ...PLAIN } = track();
-const TRACK = { ...PLAIN, song: { at: 1, placements: [placement(59, 0, 8), OWN] } };
+const TRACK = { ...PLAIN, song: { at: 1, list: [placement(59, 0, 8), OWN] } };
 const at = (beats: number, countingIn = false) => ({ beats, unwrapped: beats + 100, played: null, countingIn });
 
 test("the line starts at the offset, goes round with the content, and is only inside the placement", () => {

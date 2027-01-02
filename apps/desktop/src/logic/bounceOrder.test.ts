@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { clip, project, track, view } from "../test/fixtures";
 import { placement } from "../test/songRoll";
-import { summaryOf } from "../test/summary";
+import { slots, summaryOf } from "../test/summary";
 import { BOUNCE_LIMITS } from "../parameters";
 import type { BounceOrder, Job, Track } from "../types";
 import {
@@ -23,11 +23,11 @@ const SCENES = [
   { id: 2, name: "" },
   { id: 3, name: "" },
 ];
-const song = { at: 1, placements: [placement(60, 2, 8), placement(61, 8, 12)] };
-const BOTH: Track = { ...track({ id: 10 }), clips: [null, RIFF, FILL], song };
-const CLIPS: Track = { ...BOTH, song: { at: 1, placements: [] } };
-const PLACED: Track = { ...BOTH, clips: [null, null, null] };
-const EMPTY: Track = { ...PLACED, song: { at: 1, placements: [] } };
+const song = { at: 1, list: [placement(60, 2, 8), placement(61, 8, 12)] };
+const BOTH: Track = { ...track({ id: 10 }), clips: slots([null, RIFF, FILL]), song };
+const CLIPS: Track = { ...BOTH, song: { at: 1, list: [] } };
+const PLACED: Track = { ...BOTH, clips: slots([null, null, null]) };
+const EMPTY: Track = { ...PLACED, song: { at: 1, list: [] } };
 const VIEW = view({ project: project({ tempo: 120, scenes: SCENES, tracks: [BOTH] }) });
 const on = (isSong: boolean) => ({ song: isSong, selected: { track: 10, scene: 3 }, rate: "output" as const });
 const CHOICES: BounceChoices = {

@@ -15,7 +15,7 @@ const RIFF = { track: 10, scene: 1 };
 /** 1 つのスロットのクリップと、曲の並びを持つトラック。`open` は、中身の届いているクリップ。 */
 const songOf = (placements: PlacementSummary[], open?: Clip): Project => {
   const { song: _, ...plain } = track({ clips: [clip({ id: 50, name: "Riff" }), null] });
-  const made = project({ tracks: [{ ...plain, song: { at: 1, placements } }] }, null);
+  const made = project({ tracks: [{ ...plain, song: { at: 1, list: placements } }] }, null);
   return open === undefined ? made : { ...made, open };
 };
 const SONG = songOf([placement(60, 0, 8), placement(61, 8, 16)]);

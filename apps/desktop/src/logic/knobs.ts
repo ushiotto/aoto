@@ -4,7 +4,7 @@ import type { SentCommand } from "./action";
 import { isClipKnob, type KnobParam } from "./chain";
 import { chainKnobs, sendKnobs, withGains } from "./chainGain";
 import { clipValue, mendsPlace, setClipValue, withClipValue } from "./clipKnobs";
-import { clipIn, isNoteClip, soundClipIn } from "./clips";
+import { clipIn, clipsOf, isNoteClip, soundClipIn } from "./clips";
 import { macroKnobs, withPositions, withTargets } from "./macroKnobs";
 import { chainKey, clipKey, clipOwner, macroKey, padKey, sendKey, type Owner } from "./owner";
 import { paramKnobs } from "./paramKnobs";
@@ -131,7 +131,7 @@ export function withValues(project: Project, set: readonly Values[]): Project {
     const ownerOf = ({ to }: TrackSend) => sendKey(track.id, to);
     const devices = track.devices.some(({ id }) => touched(id));
     const sends = track.sends.some((send) => touched(ownerOf(send)));
-    const clips = track.clips.some((clip) => clip !== null && touched(clipKey(clip.id)));
+    const clips = clipsOf(track).some((clip) => clip !== null && touched(clipKey(clip.id)));
     const racks = overRacks(track.racks);
     const pads = track.pads?.some(({ id }) => touched(padKey(id))) === true ? track.pads : null;
     if (!devices && !sends && !clips && !racks && !pads) return track;
@@ -139,7 +139,7 @@ export function withValues(project: Project, set: readonly Values[]): Project {
       ...track,
       ...(racks && { racks }),
       ...(pads && { pads: pads.map((pad) => over(padKey(pad.id), pad)) }),
-      clips: clips ? track.clips.map((clip) => overClip(clip)) : track.clips,
+      clips: clips ? { ...track.clips, list: clipsOf(track).map((clip) => overClip(clip)) } : track.clips,
       devices: devices ? track.devices.map((device) => over(device.id, device)) : track.devices,
       sends: sends ? track.sends.map((send) => over(ownerOf(send), send)) : track.sends,
     };

@@ -1,4 +1,4 @@
-// 曲の並びは、変わったときにだけ届く (src/logic/heldSongs.ts): 届かなかった並びは、画面が読み直す。
+// 曲の並びは、変わったときにだけ届く (src/logic/heldLists.ts): 届かなかった並びは、画面が読み直す。
 import { act, screen } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import { external, renderApp, serve } from "./appHarness";
@@ -25,7 +25,7 @@ test("a sound of a song that has not come yet is not called unused, and the song
     fade_out: 0,
     clip: { ...sound, audio: { asset: 41, region: { start: 0, end: 9 } } },
   };
-  const placedIn = { ...loops([null]), song: { at: 1, placements: [placed] } };
+  const placedIn = { ...loops([null]), song: { at: 1, list: [placed] } };
   const whole = { ...song(), tracks: [...song().tracks, placedIn] };
   serve(MISSING);
   const user = await renderApp();

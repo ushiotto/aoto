@@ -132,7 +132,7 @@ const startsOf = (all: readonly { start: number }[], whole: number): number[] =>
 export function overviewOf(project: Project, seen: Sight, whole: number, width: number) {
   const { loop } = project.transport;
   return {
-    songs: songTracks(project).map(({ track: { song } }) => (song === undefined ? [] : song.placements)),
+    songs: songTracks(project).map(({ track: { song } }) => (song === undefined ? [] : song.list)),
     loop: spanIn({ start: 0, end: whole }, width, loop.start, loop.end),
     /** 拍子の変わるところは上の端に、テンポの変わるところは下の端に。 */
     signatures: ticksAt(startsOf(meterOf(project).later, whole), whole, width, 0),

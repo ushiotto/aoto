@@ -1,4 +1,5 @@
 // クリップを運ぶ画面のテストの土台: 移す・写す・複製するを、本物と同じ前提と断り方で中身に当てるアプリ役と、スロットの上のポインター。
+import { clipsOf } from "../logic/clips";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import * as api from "../api";
@@ -7,7 +8,7 @@ import { answering, external, renderApp, requests, serve } from "./appHarness";
 import { down, settled } from "./chainHarness";
 import { audioClip, BREAK, loops } from "./clipFixtures";
 import { bus, clip, project, track, view } from "./fixtures";
-import { summaryOf, wholeOf } from "./summary";
+import { slots, summaryOf, wholeOf } from "./summary";
 
 export const RIFF = clip({ name: "Riff" });
 /** Bass (10): Riff (50) と空。Drums (11): 空と Beat (52)。Loops (90): Break (51) と空。リターン (20)。 */
@@ -30,7 +31,7 @@ const idOf = (ref: ClipRef): number => {
 const put = (current: Project, id: number, row: number, made: Clip | null): Project => ({
   ...current,
   tracks: current.tracks.map((one) =>
-    one.id === id ? { ...one, clips: one.clips.with(row, made && summaryOf(made)) } : one,
+    one.id === id ? { ...one, clips: slots(clipsOf(one).with(row, made && summaryOf(made))) } : one,
   ),
 });
 
@@ -38,15 +39,17 @@ const put = (current: Project, id: number, row: number, made: Clip | null): Proj
 function carried(current: Project, command: Command): Project | null {
   if (command.type !== "clip_move" && command.type !== "clip_copy" && command.type !== "clip_duplicate") return current;
   const from = current.tracks.find((one) => one.id === idOf(command.track));
-  const row = from?.clips.findIndex((one) => one?.id === idOf(command.scene)) ?? -1;
-  const source = wholeOf(from?.clips[row]);
-  if (!from || !source) return null;
+  if (!from) return null;
+  const clips = clipsOf(from);
+  const row = clips.findIndex((one) => one?.id === idOf(command.scene));
+  const source = wholeOf(clips[row]);
+  if (!source) return null;
   const to =
     command.type === "clip_duplicate"
-      ? { track: from.id, row: from.clips.findIndex((one, index) => index > row && one === null) }
+      ? { track: from.id, row: clips.findIndex((one, index) => index > row && one === null) }
       : { track: idOf(command.to_track), row: current.scenes.findIndex(({ id }) => id === idOf(command.to_scene)) };
   const target = current.tracks.find((one) => one.id === to.track);
-  if (target?.clips[to.row] !== null || (target.role === "audio") !== (from.role === "audio")) return null;
+  if (!target || clipsOf(target)[to.row] !== null || (target.role === "audio") !== (from.role === "audio")) return null;
   if (command.type === "clip_move") return put(put(current, from.id, row, null), to.track, to.row, source);
   return put(current, to.track, to.row, { ...source, id: 200 });
 }

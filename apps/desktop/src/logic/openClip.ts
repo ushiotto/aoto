@@ -5,7 +5,7 @@ import { clipIn } from "./clips";
 import { createOpenPart, type Kind, type OpenPartDeps, type Part } from "./openPart";
 import type { Outcome } from "./refusal";
 import type { ClipRequest } from "./request";
-import { openClip, type Chosen } from "./slots";
+import { isUnknown, openClip, type Chosen } from "./slots";
 
 export interface OpenClip {
   /** 画面が `view` で、スロットか配置 `selected` のクリップを開いている。中身が無ければ、届くまで読む。 */
@@ -35,6 +35,8 @@ export function createOpenClip({ read, ...deps }: OpenClipDeps): OpenClip {
   });
   return {
     want(view, selected) {
+      // どのクリップかが分からないあいだは、開いているものを替えない。
+      if (view && isUnknown(view.project, selected)) return;
       const clip = view && openClip(view.project, selected)?.clip.id;
       owner.want(view, clip === null || clip === undefined ? null : partOf(clip));
     },

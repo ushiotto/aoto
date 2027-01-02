@@ -14,6 +14,7 @@ function desk(change: Partial<Courier> = {}) {
     execute: () => never(),
     withClip: () => never(),
     withLine: () => never(),
+    withLists: () => never(),
     after: (ms, run) => {
       timers.set(ms, run);
       return () => {

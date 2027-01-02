@@ -1,4 +1,5 @@
 // クリップのフォローアクション (決めた長さだけ鳴ったあとにすること) を、画面から変えるときの Command と、画面での読み方。DOM に依存しない。
+import { clipsOf } from "./clips";
 import type {
   Clip,
   ClipId,
@@ -31,7 +32,7 @@ interface Option {
 /** すること。決まったもののあとに、同じトラックのクリップが、シーンの順に並ぶ。 */
 const optionsOf = (track: Track): Option[] => [
   ...PLAINS.map((type) => ({ value: type, label: PLAIN_LABELS[type], deed: { type } })),
-  ...track.clips.flatMap((clip, index): Option[] =>
+  ...clipsOf(track).flatMap((clip, index): Option[] =>
     clip === null
       ? []
       : [
@@ -81,7 +82,7 @@ const changed =
   ): Intent =>
   (project: Project) => {
     const track = project.tracks.find(({ id }) => id === target.track);
-    const clip = track?.clips.find((own) => own?.id === target.clip);
+    const clip = (track && clipsOf(track))?.find((own) => own?.id === target.clip);
     const now = clip?.launch.follow ?? start;
     if (!track || !clip || now === undefined) return null;
     const fields = change(now, track);

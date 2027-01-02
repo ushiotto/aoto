@@ -36,7 +36,7 @@ function found(
 ): Map<ClipId, { track: TrackId; own: PlacementSummary }> {
   const wanted = new Set(spots.map(({ clip }) => clip));
   const all = tracks.flatMap(({ id, song }) =>
-    (song?.placements ?? [])
+    (song?.list ?? [])
       .filter(({ clip }) => wanted.has(clip.id))
       .map((own) => [own.clip.id, { track: id, own }] as const),
   );
@@ -67,8 +67,8 @@ export const MOVED: Parts<Track[], readonly Spot[]> = {
           return own === undefined ? [] : [{ ...own, start, end }];
         })
         .toSorted((a, b) => a.start - b.start);
-      if (!song?.placements || (moved.length === 0 && !homes.has(id))) return track;
-      return { ...track, song: { ...song, placements: laid(song.placements, moved, held) } };
+      if (!song?.list || (moved.length === 0 && !homes.has(id))) return track;
+      return { ...track, song: { ...song, list: laid(song.list, moved, held) } };
     });
   },
   same: (a, b) => a.length === b.length && a.every((one, at) => b[at] !== undefined && isSame(one, b[at])),

@@ -27,6 +27,7 @@ const desk = () => ({
   execute: vi.fn<Courier["execute"]>(),
   withClip: vi.fn<Courier["withClip"]>((base, id) => Promise.resolve(windowed(base, id))),
   withLine: vi.fn<Courier["withLine"]>((base) => Promise.resolve(lined(base))),
+  withLists: vi.fn<Courier["withLists"]>((base) => Promise.resolve(base)),
   after: () => () => {},
   waiting: () => {},
 });

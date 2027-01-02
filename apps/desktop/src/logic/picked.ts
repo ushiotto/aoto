@@ -6,6 +6,7 @@ import { stillLifted, type Lifted } from "./clipMoves";
 import { chainShown, NO_SIDES, sided, type SideNotice, type Sides } from "./sides";
 import {
   isPlaced,
+  isUnknown,
   openClip,
   openContent,
   sameChosen,
@@ -97,9 +98,11 @@ export function pickedIn(picked: Picked, project: Project, before: Project | nul
 
 /**
  * クリップの欄に出す表示。`view` に、選んだクリップの中身があれば `view`。無ければ、前に出していた `before` のまま: 同じクリップの、
- * 新しい中身が届くまで。何も開いていないか、別のクリップなら null。
+ * 新しい中身が届くまで。何も開いていないか、別のクリップなら null。選んだクリップのあるところがまだ分からないあいだも、前のまま:
+ * 閉じると、打ちかけも、掴んでいるものもなくなる。
  */
 export function drawnIn(view: View | null, selected: Chosen | null, before: View | null): View | null {
+  if (view && isUnknown(view.project, selected)) return before?.document === view.document ? before : null;
   const clip = view && openClip(view.project, selected)?.clip.id;
   if (!view || clip === null || clip === undefined) return null;
   if (!lacks(view, clip)) return view;

@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { clip, project, track, view } from "../test/fixtures";
 import { placement } from "../test/songRoll";
-import { summaryOf } from "../test/summary";
+import { slots } from "../test/summary";
 import { BOUNCE_LIMITS } from "../parameters";
 import type { BounceReport, Track, View } from "../types";
 import { bouncedIn, bounceNews, isLatest, placeOf, type Bounced, type BounceEnd } from "./bounceReport";
@@ -17,9 +17,9 @@ const REPORT: BounceReport = {
 };
 const PLACED: Track = {
   ...track({ id: 11, name: "Bass (bounced)" }),
-  song: { at: 1, placements: [placement(61, 0, 8)] },
+  song: { at: 1, list: [placement(61, 0, 8)] },
 };
-const SLOTS: Track = { ...PLACED, clips: [null, summaryOf(clip({ id: 62 }))] };
+const SLOTS: Track = { ...PLACED, clips: slots([null, clip({ id: 62 })]) };
 const viewOf = (own: Track, change: Partial<Parameters<typeof view>[0]> = {}) =>
   view({
     revision: 7,

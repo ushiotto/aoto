@@ -1,4 +1,5 @@
 // 点は、見ていた並びと一緒にしか指せない。並びがほかのだれかに変えられたら、同じ番号でも、もう何も指さない。
+import { slots } from "../test/summary";
 import { expect, test } from "vitest";
 import { at, CUTOFF, drawn, laneFor } from "../test/laneFixtures";
 import { PickedPoints, trailFrom } from "./lanePicked";
@@ -28,7 +29,7 @@ test("the same number in another list, clip, target or length points at nothing"
   expect(picked?.of(song(POINTS, 0.5))).toBeNull();
   expect(picked?.of(song(POINTS, 8))).toBeNull();
   expect(picked?.of(drawn([]))).toBeNull();
-  expect(picked?.of(drawn([], { clips: [null, null] }))).toBeNull();
+  expect(picked?.of(drawn([], { clips: slots([null, null]) }))).toBeNull();
   expect(picked?.now({ ...lane, key: "other" })).toBeNull();
   expect(picked?.now({ ...lane, at: { track: 10, clip: 51 } })).toBeNull();
   expect(picked?.now(null)).toBeNull();

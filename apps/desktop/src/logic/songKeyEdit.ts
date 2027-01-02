@@ -30,7 +30,7 @@ export function aimOf(project: Project, source: Source, edit: KeyEdit, scale: Sc
   const { track, edge, start, end } = place;
   if (track.id === home.id && start === own.start && end === own.end) return null;
   const held = track.id === home.id ? own.clip.id : null;
-  const cuts = cutBy(track.song?.placements ?? [], held, { start, end });
+  const cuts = cutBy(track.song?.list ?? [], held, { start, end });
   const hold = { own, home: home.id, edge };
   const landing = { track, start, end, cuts, refusal: null };
   return { edit, hold, landing, harmless: losesNothing(hold, landing) };

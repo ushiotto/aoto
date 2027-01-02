@@ -24,7 +24,7 @@ const lined = (id: number, start: number, end: number) => {
 };
 // すき間なく並ぶ 2 つと、すき間のあとの 1 つ。はじめのものだけに、線がない。
 const placements = [placement(71, 0, 4), lined(72, 4, 6), lined(73, 8, 9)];
-const SONG = { ...lfoAlong([], { song: { at: 1, placements } }), tempo: 60 };
+const SONG = { ...lfoAlong([], { song: { at: 1, list: placements } }), tempo: 60 };
 /** 60 BPM: 1 秒で 1 拍。 */
 const beats = (count: number) => {
   act(() => {

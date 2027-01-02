@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import { tick } from "../test/closeHarness";
 import { clip, note, project, track, view } from "../test/fixtures";
-import { createSentSongs, summarize, windowed } from "../test/summary";
+import { createSentLists, summarize, windowed } from "../test/summary";
 import { createOpenedLines, lineOf } from "../test/linesSent";
 import type { View } from "../types";
 import { createArrival } from "./arrival";
@@ -20,7 +20,7 @@ const at = (sequence: string): View =>
   );
 
 test("whatever arrives gets the song and the open clip it does not carry, and a missing song is read once", async () => {
-  const songs = createSentSongs();
+  const songs = createSentLists();
   const asked: string[] = [];
   const drawn: View[] = [];
   const arrival = createArrival({
@@ -40,16 +40,19 @@ test("whatever arrives gets the song and the open clip it does not carry, and a 
   // 並びの入った表示は、届かなかった。
   songs.send(at("1"));
   const first = arrival.seen(songs.send(at("2")));
-  expect(first.project.tracks[0]?.song?.placements).toBeNull();
+  expect(first.project.tracks[0]?.song?.list).toBeNull();
   arrival.openClip.want(first, { track: LEAD.id, scene: 1 });
   await tick();
   expect(asked).toEqual(["show"]);
-  const last = drawn.at(-1);
-  expect(last?.project.tracks[0]?.song?.placements?.length).toBe(1);
+  const last = drawn.at(-1) ?? null;
+  expect(last?.project.tracks[0]?.song?.list?.length).toBe(1);
+  // スロットが分かるまで、どのクリップかは分からない。分かれば、画面がもう 1 度頼む。
+  arrival.openClip.want(last, { track: LEAD.id, scene: 1 });
+  await tick();
   // どちらも、もう付いてこない。
   await expect(arrival.execute({ op: "audio_restart" })).resolves.toMatchObject({
     ok: true,
-    view: { project: { open: { id: 50 }, tracks: [{ song: { placements: [{ clip: { id: 60 } }] } }] } },
+    view: { project: { open: { id: 50 }, tracks: [{ song: { list: [{ clip: { id: 60 } }] } }] } },
   });
   expect(asked).toEqual(["show", "audio_restart"]);
 });
@@ -58,7 +61,7 @@ test("whatever arrives gets the song and the open clip it does not carry, and a 
 const wholeIn = ({ project: { open: clipOpen, open_line: lineOpen, tracks } }: View) => [
   clipOpen?.id,
   lineOpen?.line.points.length,
-  tracks[0]?.song?.placements?.length,
+  tracks[0]?.song?.list?.length,
 ];
 
 test("an open clip and an open line are both whole, whichever of them was read and whatever arrives", async () => {
@@ -69,7 +72,7 @@ test("an open clip and an open line are both whole, whichever of them was read a
     const [lead = track()] = own.project.tracks;
     return { ...own, project: { ...own.project, tracks: [{ ...lead, lines }] } };
   };
-  const songs = createSentSongs();
+  const songs = createSentLists();
   const role = createOpenedLines();
   const drawn: View[] = [];
   const reads: string[] = [];
@@ -110,7 +113,10 @@ test("an open clip and an open line are both whole, whichever of them was read a
   // 並びを持っていない表示が届くと、曲を読み直す。その答えにも、両方が入る。
   const changed = songs.send(state("10"));
   const [lead = LEAD] = changed.project.tracks;
-  arrival.seen({ ...changed, project: { ...changed.project, tracks: [{ ...lead, clips: [], song: { at: 99 } }] } });
+  arrival.seen({
+    ...changed,
+    project: { ...changed.project, tracks: [{ ...lead, clips: { at: 99 }, song: { at: 99 } }] },
+  });
   await tick();
   expect(drawn.at(-1)?.sequence).toBe("11");
   expect(drawn.map((own) => wholeIn(own)).at(-1)).toEqual([50, 1, 1]);
@@ -132,7 +138,7 @@ test("a refusal, also that of a job, gets the names of the newest view", async (
   await expect(ask()).resolves.toEqual({ ok: false, refusal });
   const named = (name: string, sequence: string) => {
     const now = at(sequence);
-    const songs = createSentSongs();
+    const songs = createSentLists();
     const tracks = now.project.tracks.map((own) => Object.assign(own, { name }));
     arrival.seen(songs.send({ ...now, project: { ...now.project, tracks } }));
   };

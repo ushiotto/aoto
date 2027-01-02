@@ -16,6 +16,8 @@ export interface Courier {
   withClip: (base: View, clip: ClipId) => Promise<View | null>;
   /** 前提にする表示に、曲の時間の線の点を足す (src/logic/openLine.ts)。読めなければ null。 */
   withLine: (base: View, place: LinePlace) => Promise<View | null>;
+  /** 前提にする表示に、無いトラックの並びを足す (src/logic/heldLists.ts)。読めなければ null。 */
+  withLists: (base: View) => Promise<View | null>;
   /** `ms` ミリ秒たったら `run` を呼ぶ。戻り値を呼ぶと、やめる。 */
   after: (ms: number, run: () => void) => () => void;
   /** 送った依頼の答えが、{@link WAITING_NOTICE_MS} たっても返らない。 */

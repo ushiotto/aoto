@@ -1,3 +1,4 @@
+import { clipsOf } from "./clips";
 import { expect, test } from "vitest";
 import { audioClip } from "../test/clipFixtures";
 import { project, scenesOf, track, view } from "../test/fixtures";
@@ -53,7 +54,7 @@ const sounds = (shown: View) =>
         selected: null,
         carrying: NOTHING_CARRIED,
       };
-      return slotLook(scenery, { scene, clip: own.clips[index] ?? null, number: index + 1 }).sound;
+      return slotLook(scenery, { scene, clip: clipsOf(own)[index] ?? null, number: index + 1 }).sound;
     }),
   );
 

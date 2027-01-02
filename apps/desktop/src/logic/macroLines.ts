@@ -80,9 +80,9 @@ export function taken(
 }
 
 /** `track` のクリップ (スロットと配置) の、名前と線の先。 */
-const clipsOf = ({ clips = [], song }: ChainHost) => [
-  ...clips.flatMap((clip) => (clip === null ? [] : [{ name: clip.name, lines: clip.envelopes ?? [] }])),
-  ...(song?.placements ?? []).map(({ clip }) => ({
+const linedClips = ({ clips, song }: ChainHost) => [
+  ...(clips?.list ?? []).flatMap((clip) => (clip === null ? [] : [{ name: clip.name, lines: clip.envelopes ?? [] }])),
+  ...(song?.list ?? []).map(({ clip }) => ({
     name: clip.name,
     lines: (clip.lines ?? []).map((target) => ({ target })),
   })),
@@ -92,7 +92,7 @@ const clipsOf = ({ clips = [], song }: ChainHost) => [
 export function overfull(host: ChainHost, rack: Rack): { where: string; count: number } | null {
   const mine = new Set(macrosOf(rack).map(({ id }) => id));
   const places = [
-    ...clipsOf(host).map(({ name, lines }) => ({ where: `クリップ「${name}」`, lines })),
+    ...linedClips(host).map(({ name, lines }) => ({ where: `クリップ「${name}」`, lines })),
     { where: "曲", lines: host.lines ?? [] },
   ];
   return (

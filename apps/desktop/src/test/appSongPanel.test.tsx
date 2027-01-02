@@ -11,7 +11,7 @@ vi.mock(import("../api"));
 
 const withSong = (id: number, name: string, at: number) => ({
   ...track({ id, name }),
-  song: { at: 1, placements: [placement(at, 0, 8)] },
+  song: { at: 1, list: [placement(at, 0, 8)] },
 });
 const PAD = track({ id: 12, name: "Pad" });
 const SONG: Project = { ...project({ tracks: [] }), tracks: [withSong(10, "Bass", 60), withSong(11, "Lead", 61), PAD] };

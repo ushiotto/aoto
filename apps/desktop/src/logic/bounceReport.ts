@@ -1,4 +1,5 @@
 // 終わったバウンスの知らせの文と、できたものの場所。React にも Tauri にも依存しない。
+import { clipsOf } from "./clips";
 import type { BounceReport, DocumentId, Revision, View } from "../types";
 import { BOUNCE_LIMITS } from "../parameters";
 import { aftermathText } from "./aftermath";
@@ -60,9 +61,9 @@ export function placeOf(end: BounceEnd, { document, project }: View): Chosen | n
   if (track === undefined) return null;
   if (scene !== undefined) {
     const at = project.scenes.findIndex((one) => one.id === scene);
-    return track.clips[at] ? { track: id, scene } : null;
+    return clipsOf(track)[at] ? { track: id, scene } : null;
   }
-  const first = track.song?.placements?.[0];
+  const first = track.song?.list?.[0];
   return first === undefined ? null : { track: id, clip: first.clip.id };
 }
 

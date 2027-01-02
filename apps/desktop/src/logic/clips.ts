@@ -38,14 +38,19 @@ export const takesNotes = ({ role }: Pick<Track, "role">): boolean => role === "
 /** 入力の音を聞けるトラックか (音声を録るトラック)。 */
 export const hearsInput = ({ role }: Pick<Track, "role">): boolean => role === "audio";
 
+/** トラックのスロットのクリップを、シーンの順に。まだ分からなければ、空の並び: どのクリップも見つからない。空のスロットと分けるなら {@link knowsSlots}。 */
+export const clipsOf = ({ clips }: Pick<Track, "clips">): readonly (ClipSummary | null)[] => clips.list ?? [];
+/** スロットの中身が分かっているか。分からないあいだは、起動も、上書きも、消すこともさせない。 */
+export const knowsSlots = ({ clips }: Pick<Track, "clips">): boolean => clips.list !== null;
+
 /** トラックの曲に置いてある、クリップ `id` の配置。無いか、曲の並びがまだ届いていなければ undefined。 */
 export const placementIn = ({ song }: Track, id: ClipId): PlacementSummary | undefined =>
-  song?.placements?.find(({ clip }) => clip.id === id);
+  song?.list?.find(({ clip }) => clip.id === id);
 
 /** クリップ `id` (要約) と、いまあるトラック。スロットのものも、曲に置いたものも。もう無ければ null。 */
 export function clipIn(project: Project, id: ClipId): { track: Track; clip: ClipSummary | PlacedClipSummary } | null {
   for (const track of project.tracks) {
-    const clip = track.clips.find((one) => one?.id === id) ?? placementIn(track, id)?.clip;
+    const clip = clipsOf(track).find((one) => one?.id === id) ?? placementIn(track, id)?.clip;
     if (clip) return { track, clip };
   }
   return null;

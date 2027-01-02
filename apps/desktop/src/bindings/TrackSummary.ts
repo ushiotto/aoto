@@ -4,9 +4,10 @@ import type { Device } from "./Device";
 import type { Lfo } from "./Lfo";
 import type { LineSummary } from "./LineSummary";
 import type { Pad } from "./Pad";
+import type { PlacementSummary } from "./PlacementSummary";
 import type { Rack } from "./Rack";
-import type { SongSummary } from "./SongSummary";
 import type { Strip } from "./Strip";
+import type { Told } from "./Told";
 import type { TrackId } from "./TrackId";
 import type { TrackRole } from "./TrackRole";
 import type { TrackSend } from "./TrackSend";
@@ -14,11 +15,15 @@ import type { TrackSend } from "./TrackSend";
 /**
  * [`Track`] の、クリップを要約にしたもの。
  */
-export type TrackSummary = { id: TrackId, name: string, role: TrackRole, output: TrackId | null, sends: Array<TrackSend>, devices: Array<Device>, racks?: Array<Rack>, pads?: Array<Pad>, strip: Strip, clips: Array<ClipSummary | null>, lfos?: Array<Lfo>, 
+export type TrackSummary = { id: TrackId, name: string, role: TrackRole, output: TrackId | null, sends: Array<TrackSend>, devices: Array<Device>, racks?: Array<Rack>, pads?: Array<Pad>, strip: Strip, 
+/**
+ * シーンの順。空のスロットは `null`。
+ */
+clips: Told<ClipSummary | null>, lfos?: Array<Lfo>, 
 /**
  * 曲に配置があるときだけ。
  */
-song?: SongSummary, 
+song?: Told<PlacementSummary>, 
 /**
  * 曲の時間の線 ([`Track::lines`]) の先と、点の数。点そのものは送らない。線がなければ、項目ごと出ない。
  */

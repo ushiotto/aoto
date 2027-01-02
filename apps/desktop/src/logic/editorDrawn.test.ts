@@ -13,7 +13,7 @@ const song = (...ids: number[]) =>
   project({ tracks: [track({ clips: [clip({ id: 50, notes: ids.map((id) => note({ id })) })] })] });
 /** はじめのクリップに音があれば、それを消す。 */
 const removeFirst = ({ tracks: [first] }: Project): IntentCommand | null =>
-  first?.clips[0] && "notes" in first.clips[0] && first.clips[0].notes > 0
+  first?.clips.list?.some((own) => own && "notes" in own && own.notes > 0) === true
     ? { type: "note_remove", track: { id: 10 }, scene: { clip: 50 }, note: { id: 1 } }
     : null;
 

@@ -6,7 +6,7 @@ import { bus, clip, FOLLOW, note, project, track, view } from "../test/fixtures"
 import type { Project, Track } from "../types";
 import type { SentCommand } from "./action";
 import { checkedRequest } from "./premise";
-import { summariesOf } from "../test/summary";
+import { slots } from "../test/summary";
 
 const RIFF = clip({ id: 50, notes: [note({ id: 60 })] });
 const kick = track({ id: 10, output: 30, sends: [{ to: 20, level_db: 0, pre: false }], clips: [RIFF, null] });
@@ -92,8 +92,8 @@ const CASES: [string, SentCommand[], Project][] = [
   ["the group", [{ type: "track_set_output", ...KICK, group: { id: 30 } }], without(30)],
   ["the key", [{ type: "device_set_key", ...EQ, source: { id: 11 } }], without(11)],
   ["the device", ON_DEVICE, kickWith({ devices: [] })],
-  ["the clip", [...ON_CLIP, ...ON_NOTE], kickWith({ clips: summariesOf([clip({ id: 51 }), null]) })],
-  ["the note", ON_NOTE, kickWith({ clips: summariesOf([clip({ id: 50, notes: [] }), null]) })],
+  ["the clip", [...ON_CLIP, ...ON_NOTE], kickWith({ clips: slots([clip({ id: 51 }), null]) })],
+  ["the note", ON_NOTE, kickWith({ clips: slots([clip({ id: 50, notes: [] }), null]) })],
   ["the scene", [{ type: "scene_launch", scene: { id: 1 } }], project({ scenes: [] })],
 ];
 
