@@ -2,6 +2,7 @@
 import { MIX_PARAMETERS } from "../parameters";
 import type { MixParam, Monitor, Project, Strip, Track, Rack } from "../types";
 import type { Intent } from "./action";
+import type { Stepped } from "./stepped";
 import type { Direction } from "./trackCommands";
 
 /** 1 刻み。音量は 1 dB、パンは 1/10。 */
@@ -21,13 +22,14 @@ const stripOf = (project: Project, track: Track): Strip | undefined =>
   project.tracks.find((candidate) => candidate.id === track.id)?.strip;
 
 /** ストリップの値を、いまの値から 1 刻み動かす。 */
-export const stepMix =
-  (track: Track, param: MixParam, direction: Direction): Intent =>
-  (project) => {
+export const stepMix = (track: Track, param: MixParam, direction: Direction): Stepped => ({
+  of: { type: "track_mix", track: { id: track.id }, param },
+  stepped: (project) => {
     const strip = stripOf(project, track);
     const value = strip === undefined ? null : stepped(param, strip[param], direction);
     return value === null ? null : { type: "track_set_mix", track: { id: track.id }, param, value };
-  };
+  },
+});
 
 // 切り替えも、送る直前の値を裏返す: 答えを待たずに 2 度押せば、元に戻る。
 
@@ -74,12 +76,13 @@ export const setMonitor =
       : { type: "track_set_monitor", track: { id: track.id }, monitor };
   };
 
-export const stepMaster =
-  (direction: Direction): Intent =>
-  (project) => {
+export const stepMaster = (direction: Direction): Stepped => ({
+  of: { type: "master_volume" },
+  stepped: (project) => {
     const volume = stepped("volume_db", project.master.volume_db, direction);
     return volume === null ? null : { type: "master_set_volume", volume_db: volume };
-  };
+  },
+});
 
 /** パンの表示 ("C"、"L50"、"R100")。 */
 export function formatPan(pan: number): string {

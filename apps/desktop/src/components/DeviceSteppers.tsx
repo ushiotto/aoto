@@ -20,7 +20,7 @@ import {
 } from "../logic/trackCommands";
 import type { Track } from "../types";
 import { Choice } from "./Choice";
-import { Stepper } from "./Stepper";
+import { HeardStepper } from "./HeardStepper";
 
 interface DeviceProps {
   /** デバイスが入っているトラック (名前は、ボタンの読み上げに使う) */
@@ -34,21 +34,22 @@ export function DeviceSteppers({ track, chain, run }: DeviceProps & { chain: Cha
   return (
     <>
       {gain && (
-        <Stepper
+        <HeardStepper
           key={`gain ${gain.id}`}
           operation="device_param"
           name="Gain"
           label={`${track.name} のGain`}
-          value={formatDb(gain.gain_db)}
+          value={gain.gain_db}
+          show={formatDb}
           map={paramTarget(track, gain, "gain_db")}
-          hot={gain.gain_db > 0}
+          warns
           onStep={(d) => {
             run(stepGain(track, gain, d));
           }}
         />
       )}
       {drive && (
-        <Stepper
+        <HeardStepper
           key={`drive ${drive.id}`}
           operation="device_param"
           name={
@@ -63,9 +64,10 @@ export function DeviceSteppers({ track, chain, run }: DeviceProps & { chain: Cha
             />
           }
           label={`${track.name} のDrive`}
-          value={formatDb(drive.drive_db)}
+          value={drive.drive_db}
+          show={formatDb}
           map={paramTarget(track, drive, "drive_db")}
-          hot={drive.drive_db > 0}
+          warns
           onStep={(d) => {
             run(stepDrive(track, drive, d));
           }}
@@ -81,24 +83,26 @@ export function DeviceSteppers({ track, chain, run }: DeviceProps & { chain: Cha
 function CrushSteppers({ track, crush, run }: DeviceProps & { crush: Placed<"crush"> }) {
   return (
     <>
-      <Stepper
+      <HeardStepper
         operation="device_param"
         name="Bits"
         label={`${track.name} のビット数`}
-        value={formatBits(crush.crush_bits)}
+        value={crush.crush_bits}
+        show={formatBits}
         map={paramTarget(track, crush, "crush_bits")}
-        hot={crush.crush_bits > 0}
+        warns
         onStep={(d) => {
           run(stepCrushBits(track, crush, d));
         }}
       />
-      <Stepper
+      <HeardStepper
         operation="device_param"
         name="Rate"
         label={`${track.name} のクラッシャーのレート`}
-        value={formatRate(crush.crush_rate_hz)}
+        value={crush.crush_rate_hz}
+        show={formatRate}
         map={paramTarget(track, crush, "crush_rate_hz")}
-        hot={crush.crush_rate_hz > 0}
+        warns
         onStep={(d) => {
           run(stepCrushRate(track, crush, d));
         }}
@@ -111,7 +115,7 @@ function CrushSteppers({ track, crush, run }: DeviceProps & { crush: Placed<"cru
 function FilterSteppers({ track, filter, run }: DeviceProps & { filter: Placed<"filter"> }) {
   return (
     <>
-      <Stepper
+      <HeardStepper
         operation="device_param"
         name={
           <Choice
@@ -125,17 +129,19 @@ function FilterSteppers({ track, filter, run }: DeviceProps & { filter: Placed<"
           />
         }
         label={`${track.name} のカットオフ`}
-        value={formatHz(filter.cutoff_hz)}
+        value={filter.cutoff_hz}
+        show={formatHz}
         map={paramTarget(track, filter, "cutoff_hz")}
         onStep={(d) => {
           run(stepTrackCutoff(track, filter, d));
         }}
       />
-      <Stepper
+      <HeardStepper
         operation="device_param"
         name="Reso"
         label={`${track.name} のレゾナンス`}
-        value={formatResonance(filter.resonance)}
+        value={filter.resonance}
+        show={formatResonance}
         map={paramTarget(track, filter, "resonance")}
         onStep={(d) => {
           run(stepTrackResonance(track, filter, d));

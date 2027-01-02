@@ -1,4 +1,4 @@
-import { useDriven } from "../hooks/useDriven";
+import { useHeardKind } from "../hooks/useHeardKind";
 import { mappable, type ScreenTarget } from "../logic/mapTargets";
 
 interface Props<T extends string> {
@@ -12,16 +12,18 @@ interface Props<T extends string> {
   onChange: (value: T) => void;
 }
 
-/** 種類を選ぶ項目。 */
+/** 種類を選ぶ項目。線が動かしていれば、いま鳴っている種類を見せる。選ぶと、手の値になる。 */
 export function Choice<T extends string>({ label, value, options, labels, map, onChange }: Props<T>) {
-  const driven = useDriven(map);
+  const nameOf = (option: T) => labels?.[option] ?? option;
+  const { driven, shown, note } = useHeardKind(map, value, options, nameOf);
+  const notes = [driven.note, note];
   return (
     <select
       className={driven.classOf()}
-      title={driven.note}
+      title={notes.filter((text) => text !== undefined).join("。") || undefined}
       aria-label={label}
       {...mappable(map)}
-      value={value}
+      value={shown}
       onChange={(e) => {
         const chosen = options.find((o) => o === e.target.value);
         if (chosen !== undefined) onChange(chosen);
@@ -29,7 +31,7 @@ export function Choice<T extends string>({ label, value, options, labels, map, o
     >
       {options.map((o) => (
         <option key={o} value={o}>
-          {labels?.[o] ?? o}
+          {nameOf(o)}
         </option>
       ))}
     </select>

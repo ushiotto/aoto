@@ -9,7 +9,7 @@
 import type { Project, View } from "../types";
 import type { SentCommand } from "./action";
 import type { KnobParam } from "./chain";
-import { sharedName } from "./clipKnobs";
+import { placeEdge, sharedName } from "./clipKnobs";
 import { stillOn, type Held } from "./held";
 import { findKnobs, isThere, settingValues, withValues, type Values } from "./knobs";
 import { dependents, type Delivery } from "./waiting";
@@ -24,6 +24,9 @@ export interface Edit extends Values {
   held: Held;
   touches: readonly string[];
 }
+
+/** 両端を運ぶ書き換えの、動かしている端 ({@link placeEdge})。 */
+export const edgeOf = ({ values }: Values): string => placeEdge(values[0]?.param);
 
 export interface Hand {
   /** 最後に採ったアプリの表示。 */
@@ -137,7 +140,7 @@ function turning(hand: Hand, event: Exclude<TurnEvent, { kind: "press" }>): Step
 }
 
 /** 答えを待っている値は、もう手のもの。 */
-const waitsFor = ({ edits }: Hand, owner: Held["owner"], param: KnobParam) =>
+export const waitsFor = ({ edits }: Hand, owner: Held["owner"], param: KnobParam) =>
   dependents(touchesOf(owner, [param]), edits).length > 0;
 
 /** `held` の `params` を、線が動かしていれば、いま鳴っている値にしたもの。値を 1 刻み動かすときの元。 */

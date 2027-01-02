@@ -31,13 +31,13 @@ test("a step moves by one notch and stops at the ends of the table", () => {
 });
 
 test("strip steps start from the current value of the track and address it by id", () => {
-  expect(on({ volume_db: -6 }, stepMix(track(), "volume_db", -1))).toEqual({
+  expect(on({ volume_db: -6 }, stepMix(track(), "volume_db", -1).stepped)).toEqual({
     type: "track_set_mix",
     track: { id: 10 },
     param: "volume_db",
     value: -7,
   });
-  expect(on({ pan: 1 }, stepMix(track(), "pan", 1))).toBeNull();
+  expect(on({ pan: 1 }, stepMix(track(), "pan", 1).stepped)).toBeNull();
 });
 
 test("the switches flip the value the track has now", () => {
@@ -54,7 +54,7 @@ test("the switches flip the value the track has now", () => {
 test("nothing is sent for a track that is gone", () => {
   const gone = track({ id: 99 });
   for (const intent of [
-    stepMix(gone, "pan", 1),
+    stepMix(gone, "pan", 1).stepped,
     toggleMute(gone),
     toggleSolo(gone),
     toggleArm(gone),
@@ -65,11 +65,11 @@ test("nothing is sent for a track that is gone", () => {
 });
 
 test("the master steps its own volume", () => {
-  expect(stepMaster(-1)(project({ master: { volume_db: -2, devices: [] } }))).toEqual({
+  expect(stepMaster(-1).stepped(project({ master: { volume_db: -2, devices: [] } }))).toEqual({
     type: "master_set_volume",
     volume_db: -3,
   });
-  expect(stepMaster(1)(project({ master: { volume_db: 6, devices: [] } }))).toBeNull();
+  expect(stepMaster(1).stepped(project({ master: { volume_db: 6, devices: [] } }))).toBeNull();
 });
 
 test("pan reads as a side and an amount", () => {
