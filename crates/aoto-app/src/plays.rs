@@ -95,7 +95,6 @@ impl Play {
     }
 
     /// 同じ音を、曲のほかのところ `song` に合わせて、はじめから読み直すもの。
-    #[must_use]
     pub fn again(&self, song: Beside) -> Self {
         Self::new(&self.disk, &self.path, self.seen.as_ref()).beside(song)
     }
