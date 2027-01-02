@@ -6,7 +6,7 @@ import { answering, external, requests, sent } from "./appHarness";
 import { advance, app, forWindow } from "./appRole";
 import { down, move, settled, up } from "./chainHarness";
 import { clip, note, track } from "./fixtures";
-import { HOOK, notes, onlyNote, openRiff, songOf } from "./openClipSteps";
+import { contentReads, HOOK, notes, onlyNote, openRiff, songOf } from "./openClipSteps";
 
 vi.mock(import("../api"));
 
@@ -84,6 +84,8 @@ test("the open clip stays open, and what is done to it is sent when its slot is 
   expect(requests()).toEqual([]);
   await deliver();
   expect(sent()).toMatchObject({ type: "note_move", scene: { clip: 50 }, note: { id: 101 }, pitch: 49 });
+  // 開いたままだったので、読み直さない。
+  expect(contentReads()).toBe(0);
 });
 
 test("a note that is being dragged is still held, and lands where it is let go", async () => {
