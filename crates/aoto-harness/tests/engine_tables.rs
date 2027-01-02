@@ -59,8 +59,9 @@ use aoto_core::{
     AssetSource, AudioClip, Automated, BandSwitch, Beats, ChainPart, Command, DeviceKind,
     DeviceSettings, EqSettings, FrameSpan, Identity, Lfo, LfoRate, ParamId, ParamValue,
     QuantizeGrid, SampleMode, SampleRate, SamplerSettings, ScaleType, Session, WarpMarker,
-    MAX_CHAINS_PER_RACK, MAX_CLIP_BEATS, MAX_EFFECTS_PER_TRACK, MAX_MACROS_PER_RACK,
-    MAX_MACRO_TARGETS, MAX_PADS_PER_TRACK, MAX_RACKS_PER_HOST, MAX_SONG_BEATS, WARP_TEMPOS,
+    MAX_AUDIO_CLIP_BEATS, MAX_CHAINS_PER_RACK, MAX_CLIP_BEATS, MAX_EFFECTS_PER_TRACK,
+    MAX_MACROS_PER_RACK, MAX_MACRO_TARGETS, MAX_PADS_PER_TRACK, MAX_RACKS_PER_HOST, MAX_SONG_BEATS,
+    WARP_TEMPOS,
 };
 use aoto_engine::chain::{eq_response_db, latency};
 use aoto_engine::swung;
@@ -867,7 +868,7 @@ fn import_limits() -> String {
 /// クリップの長さの上限。
 fn clip_limit() -> String {
     format!(
-        "{}\n/** クリップの長さの上限 (拍)。Rust の `MAX_CLIP_BEATS` の写し。 */\nexport const CLIP_LIMIT = {MAX_CLIP_BEATS};\n",
+        "{}\n/** クリップの長さの上限 (拍)。中身で違う。ノート 1 つの長さも `notes` まで。Rust の `ClipContent::most_beats` の写し。 */\nexport const CLIP_LIMIT = {{ notes: {MAX_CLIP_BEATS}, audio: {MAX_AUDIO_CLIP_BEATS} }} as const;\n",
         header(),
     )
 }

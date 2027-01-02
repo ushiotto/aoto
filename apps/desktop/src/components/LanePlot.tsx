@@ -1,5 +1,5 @@
 import type { ComponentProps } from "react";
-import { gridLines, stepCount } from "../logic/rollMath";
+import { gridLines, laneSteps } from "../logic/rollMath";
 import { LaneEdges } from "./LaneEdges";
 import { LaneStage } from "./LaneStage";
 
@@ -9,7 +9,7 @@ export function LanePlot(props: Pick<ComponentProps<typeof LaneStage>, "lane" | 
   return (
     <div className="roll-body">
       <LaneEdges lane={lane} />
-      <LaneStage {...props} grid={gridLines(stepCount(lane.length))} />
+      <LaneStage {...props} grid={gridLines(laneSteps(lane.length))} />
     </div>
   );
 }

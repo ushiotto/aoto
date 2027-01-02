@@ -10,6 +10,7 @@ use crate::envelope::{
 use crate::ids::{HostRef, LineHome, LineHomeRef};
 use crate::project::Project;
 use crate::target::{LineTarget, LineTargetRef};
+use crate::transport::MAX_SONG_BEATS;
 
 impl Project {
     pub(super) fn plan_envelopes(
@@ -86,11 +87,12 @@ impl Project {
         ) -> Result<Option<Vec<EnvelopePoint>>, CommandError>,
     ) -> Result<Vec<Change>, CommandError> {
         let own = self.chain(track)?.id;
-        let (kind, clip) = match home {
-            LineHome::Song => (LineHome::Song, None),
+        let (last, clip) = match home {
+            LineHome::Song => (MAX_SONG_BEATS, None),
             LineHome::Clip(clip) => {
                 let track = track.track().ok_or(EnvelopeError::OnMaster)?;
-                (LineHome::Clip(()), Some(self.clip_position(track, clip)?.2))
+                let clip = self.clip_position(track, clip)?.2;
+                (clip.content.most_beats(), Some(clip))
             }
         };
         let lines = clip.map(|clip| clip.envelopes.as_slice());
@@ -102,7 +104,7 @@ impl Project {
             let found = lines.len() + 1;
             return Err(EnvelopeError::TooManyEnvelopes { found }.into());
         }
-        let after = points.map(|points| Envelope::of(kind, target, &points));
+        let after = points.map(|points| Envelope::of(last, target, &points));
         let after = after.transpose()?;
         Ok(match clip {
             Some(clip) => vec![Change::Envelope {
