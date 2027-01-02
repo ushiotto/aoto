@@ -149,6 +149,7 @@ run() {
       ./scripts/check-conflict-marks.sh
       python3 scripts/tests/ci_test.py
       python3 scripts/tests/nightly_test.py
+      python3 scripts/tests/trim_test.py
       ;;
     fmt)
       step "fmt"
