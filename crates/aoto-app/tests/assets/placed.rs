@@ -13,7 +13,7 @@ use aoto_file::{Dir, Disk, Files as _, Identify, Identity};
 use aoto_ipc::{AssetStatus, JobId, Request};
 use aoto_props::{Locked, Over};
 
-use crate::jobs::{Kind, Scene};
+use crate::jobs::{long_wav, Kind, Scene};
 use crate::studio::*;
 use crate::touches::{ask, drafts, set, Setting, SETTINGS};
 
@@ -289,4 +289,56 @@ fn the_folder_of_a_first_sound_is_held_even_if_the_answer_never_looks_at_it() {
         matches!(taken, Err(std::fs::TryLockError::WouldBlock)),
         "{taken:?}"
     );
+}
+
+/// 消し終えるまでのあいだの Redo は、断らない。戻る音のファイルは、仕事がなかったときと同じ: もとからあれば (仕事は、それを使う)、残る。
+/// 仕事のあいだに人が消していれば、ないまま。仕事のあいだに履歴に入ったものも、残る。
+#[test]
+fn a_redo_while_a_sound_is_put_away_ends_as_if_there_had_been_no_job() {
+    #[derive(Debug, PartialEq)]
+    enum When {
+        /// 仕事の前に取り込んで、取り消してある。
+        Before,
+        /// それを、写しているあいだに、人が消す。
+        BeforeAndRemoved,
+        /// 仕事が置いたあとで、手で指して、取り消す。
+        During,
+    }
+    for when in [When::Before, When::BeforeAndRemoved, When::During] {
+        let mut scene = Scene::on(Kind::Import, 5_000, Disk);
+        let (song, own) = (
+            scene.workspace.at("songs/one.aoto"),
+            scene.workspace.at("extra.wav"),
+        );
+        std::fs::write(&own, long_wav(9, 5_000)).expect("wav");
+        scene.ask(import(own.clone()));
+        let others = sounds(&song);
+        let app = &mut scene.app;
+        if when != When::During {
+            run(app, &import(own.clone()));
+            let work = scene.works.try_recv().expect("the work");
+            app.execute(work.run()).expect("imported");
+            run(app, &dispatch(Command::Undo));
+        }
+        let (job, work) = scene.begin();
+        let copied = work.prepare();
+        if when == When::BeforeAndRemoved {
+            for path in sounds(&song).difference(&others) {
+                std::fs::remove_file(path).expect("by hand");
+            }
+        }
+        let finished = copied.placed();
+        let app = &mut scene.app;
+        if when == When::During {
+            run(app, &dispatch(naming(&own)));
+            run(app, &dispatch(Command::Undo));
+        }
+        run(app, &Request::JobCancel { job: Some(job) });
+        let answer = app.execute_apart(finished);
+        run(app, &dispatch(Command::Redo));
+        answer.wait().expect_err("cancelled");
+        let left = sounds(&song).difference(&others).count();
+        let stays = usize::from(when != When::BeforeAndRemoved);
+        assert_eq!(left, stays, "{when:?}");
+    }
 }

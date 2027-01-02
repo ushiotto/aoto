@@ -361,7 +361,9 @@ impl Session {
 
     /// `contents` のファイルを、いま片付けている: 空に戻すまで、それを指す編集は断る ([`CommandError::SoundLeaving`])。
     ///
-    /// Undo / Redo は、断らない: 戻ってくるものは、履歴が指している ([`Session::asset_contents`]) ので、片付けるものに入らない。
+    /// Undo / Redo は、断らない。履歴だけが指すものも、片付けるものに入りうるが、失うものはない。仕事の前から履歴にあるなら、ファイルは、
+    /// あれば仕事がそのまま使っていて (片付けるのは、仕事が置いたものだけ)、なければ、仕事がなかったときと同じ、ないまま。仕事の
+    /// あいだに履歴に入ったなら、1 度はプロジェクトが指していたので、呼び手が残す。
     pub fn bar(&mut self, contents: BTreeSet<Identity>) {
         self.barred = Barred(contents);
     }
