@@ -41,7 +41,11 @@ test("⌘/ and the Keys button open the shortcut list; while it is up the docume
   await vi.waitFor(() => {
     expect(document.activeElement).toBe(close);
   });
-  // Tab は、表 (スクロールする) と「閉じる」のあいだを回る。うしろの画面へは出ない。
+  // Tab は、探す欄・絞る欄・表 (スクロールする) と「閉じる」のあいだを回る。うしろの画面へは出ない。
+  await user.keyboard("{Tab}");
+  expect(document.activeElement).toBe(within(list).getByRole("textbox"));
+  await user.keyboard("{Tab}");
+  expect(document.activeElement).toBe(within(list).getByRole("combobox"));
   await user.keyboard("{Tab}");
   expect(document.activeElement).toBe(within(list).getByRole("region", { name: "ショートカットの表" }));
   await user.keyboard("{Tab}");

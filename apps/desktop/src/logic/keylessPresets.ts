@@ -1,5 +1,5 @@
 // キーの無い操作のうち、利用者のライブラリ (プリセット) のもの (src/logic/keyless.ts の続き)。
-import { request } from "./keyPress";
+import { request } from "./keyRow";
 
 export const PRESETS = [
   request(

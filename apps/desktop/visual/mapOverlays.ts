@@ -1,5 +1,5 @@
 // 機能地図 (docs/feature-map.md) の、ダイアログのボタンと、窓を閉じるキーの行。
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { formatChord } from "../src/logic/keyHelp";
 import { OPERATIONS } from "../src/logic/keymap";
 import { open, sendsOf, takeReceived, type Options } from "./app";
@@ -97,7 +97,7 @@ const OVERLAYS: Overlay[] = [
     stage: CLEAN,
     dialog: SHORTCUTS,
     how: "⌘/ で開いて",
-    buttons: `tr:first-child [data-key-row], .dialog-buttons button`,
+    buttons: ".key-finder :is(input, select), tr:first-child [data-key-row], .dialog-buttons button",
   },
   {
     open: async (page) => {
@@ -190,6 +190,21 @@ export function overlaySurveys(state: Script): Survey[] {
   ];
 }
 
+/** 部品を使い、どう使ったかを返す。 */
+async function operate(element: Locator, role: string): Promise<string> {
+  if (role === "combobox") {
+    await element.selectOption({ index: 1 });
+    return "選択";
+  }
+  if (role === "textbox") {
+    await element.fill("a");
+    return "入力";
+  }
+  // いまは押せないわけを言うボタン (`aria-disabled`) は、押しても何も送らないことまで見る。
+  await element.click({ force: (await element.getAttribute("aria-disabled")) === "true" });
+  return "クリック";
+}
+
 /** `overlay` を調べる。操作のたびに、画面を開き直す (終える依頼が通ると、画面はそこで終わるので)。 */
 async function overlayRows(page: Page, state: Script, overlay: Overlay): Promise<Row[]> {
   const show = async () => {
@@ -213,11 +228,10 @@ async function overlayRows(page: Page, state: Script, overlay: Overlay): Promise
     const control = await describeControl(buttons.nth(index));
     // 開くまでに送ったもの (断られた保存など) は、数えない。
     await takeReceived(page);
-    // いまは押せないわけを言うボタン (`aria-disabled`) は、押しても何も送らないことまで見る。
-    await buttons.nth(index).click({ force: (await buttons.nth(index).getAttribute("aria-disabled")) === "true" });
+    const gesture = await operate(buttons.nth(index), control.role);
     // 保存してから終える、のように、依頼が続くことがある。出そろうまで待つ。
     await page.waitForTimeout(100);
-    rows.push({ ...control, gesture: `${overlay.how}クリック`, sends: await sent() });
+    rows.push({ ...control, gesture: `${overlay.how}${gesture}`, sends: await sent() });
   }
   return rows;
 }

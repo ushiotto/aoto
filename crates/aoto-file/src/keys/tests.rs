@@ -15,7 +15,9 @@ const ROWS: &str = r#"[
     {"id":"steer","label":"動かす","keys":["left","right"],"areas":["grid"],"fixed":"menu"},
     {"id":"cancel","label":"やめる","keys":["escape"],"areas":["global","dialog"],"fixed":"dialog"},
     {"id":"pick","label":"選ぶ","keys":["p"],"areas":["dialog"]},
-    {"id":"late","label":"あとの aoto が足したもの","keys":["cmd+b","b"],"areas":["roll"]}
+    {"id":"late","label":"あとの aoto が足したもの","keys":["cmd+b","b"],"areas":["roll"]},
+    {"id":"mute","label":"ミュート","keys":[],"areas":["grid"]},
+    {"id":"punch","label":"パンチ","keys":[],"areas":["global"]}
 ]"#;
 
 fn rows() -> Vec<Row> {
@@ -234,7 +236,8 @@ fn some_keys() -> impl Strategy<Value = Vec<String>> {
 
 fn some_operation() -> impl Strategy<Value = String> {
     let names = [
-        "save", "undo", "copy", "twice", "zoom", "steer", "cancel", "pick", "late", "gone",
+        "save", "undo", "copy", "twice", "zoom", "steer", "cancel", "pick", "late", "mute",
+        "punch", "gone",
     ];
     prop::sample::select(names.to_vec()).prop_map(str::to_owned)
 }
@@ -311,9 +314,27 @@ fn every_operation_of_the_window_can_be_given_a_key_take_one_lose_it_and_go_back
             other.id
         );
         set(rows, &mut now, &other.id, &wanted, true).expect("taken");
-        assert_eq!(now.get(&row.id), Some(&json!([])), "{}", row.id);
+        // はじめからキーの無い操作は、外されると既定に戻る: 何も書き残さない。
+        let left = (!row.keys.is_empty()).then(|| json!([]));
+        assert_eq!(now.get(&row.id), left.as_ref(), "{}", row.id);
         reset(rows, &mut now, &other.id, false).expect("its own keys");
         reset(rows, &mut now, &row.id, false).expect("its own keys");
         assert!(now.is_empty(), "{}: {now:?}", row.id);
     }
+}
+
+/// 既定のキーの無い操作も、ほかと同じに、付けられ、ぶつかれば断られ、なくせば何も残らない。
+#[test]
+fn an_operation_without_a_key_of_its_own_can_be_given_one() {
+    let mut now = Entries::new();
+    let refused = set(&rows(), &mut now, "mute", &texts(&["cmd+d"]), false);
+    assert!(
+        matches!(&refused, Err(KeyError::Taken { holders, .. }) if holders[0].operation == "copy"),
+        "{refused:?}"
+    );
+    set(&rows(), &mut now, "mute", &texts(&["m"]), false).expect("a free key");
+    assert_eq!(keys_of(&now, "mute"), texts(&["m"]));
+    set(&rows(), &mut now, "punch", &texts(&["m"]), false).expect_err("everywhere meets the grid");
+    set(&rows(), &mut now, "mute", &[], false).expect("no key");
+    assert!(now.is_empty(), "{now:?}");
 }

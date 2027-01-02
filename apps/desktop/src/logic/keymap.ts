@@ -7,14 +7,15 @@
 // Space (再生・停止) は、切り替えの Command 1 つを出す。画面が「鳴っているか」を見て送り分けると、答えの前にもう 1 度
 // 押したときに同じ向きを 2 度送る。キーを決める場所は、ここだけ。
 import { CHAIN_KEYS } from "./keymapChain";
+import { EVERYWHERE } from "./keymapEverywhere";
 import { CLIP_KEYS, SLOT_KEYS } from "./keymapClips";
 import { KEYLESS } from "./keyless";
 import { NOTE_KEYS } from "./keymapNotes";
+import { PLACES, type Place, type Refused } from "./keyPlaces";
 import { KEY_CHANGES, PART_KEYS, PLACE_KEYS, SCENE_KEYS, SCENES, SONG_KEYS, SONGS, TRACK_KEYS } from "./keymapParts";
 import { local } from "./localOps";
-import { cmd, file, key, shiftCmd, type Operation } from "./keyPress";
-import { REDO, UNDO } from "./trackCommands";
-import { TOGGLE } from "./transport";
+import { cmd, key, shiftCmd, type Operation } from "./keyPress";
+import { file } from "./keyRow";
 
 const PANEL = "欄を開け閉めするだけで、アプリの状態は変えない";
 const PART = "部品が持つ編集中の状態 (確認・入力の途中・ドラッグ) を動かすだけで、アプリには何も送らない";
@@ -35,30 +36,7 @@ const TABLE = [
   file("save", "保存", [cmd("s")]),
   file("save_as", "別名で保存", [shiftCmd("s")]),
   file("close", "窓を閉じる (アプリを終える)", [cmd("w"), cmd("q")]),
-  {
-    id: "undo",
-    label: "取り消す",
-    chords: [cmd("z")],
-    areas: ["global"],
-    repeat: true,
-    produces: { kind: "actions", commands: ["undo"], build: () => [UNDO] },
-  },
-  {
-    id: "redo",
-    label: "やり直す",
-    chords: [shiftCmd("z")],
-    areas: ["global"],
-    repeat: true,
-    produces: { kind: "actions", commands: ["redo"], build: () => [REDO] },
-  },
-  {
-    id: "play_stop",
-    label: "再生する・止める",
-    chords: [key(" ")],
-    areas: ["global"],
-    repeat: false,
-    produces: { kind: "actions", commands: ["transport_toggle"], build: () => [TOGGLE] },
-  },
+  ...EVERYWHERE,
   ...CLIP_KEYS,
   ...SLOT_KEYS,
   ...TRACK_KEYS,
@@ -153,4 +131,23 @@ const TABLE = [
 /** 表にある操作の名前。ボタン (src/components/OpButton.tsx) は、このどれかを名乗る。 */
 export type OperationId = (typeof TABLE)[number]["id"];
 
-export const OPERATIONS: readonly Operation[] = TABLE;
+type KeylessId = Extract<(typeof TABLE)[number], { chords: readonly [] }>["id"];
+type Decided = keyof typeof PLACES | Refused;
+
+/** 空でなければ、型が通らない。 */
+type None<Left extends never> = Left;
+/**
+ * キーの無い操作は、どれも、キーが効く場所 (src/logic/keyPlaces.ts) か、付けられない理由 (src/logic/keyRefused.ts) の、どちらかにある。
+ * 忘れた操作があれば、その名前を言って、型が通らない。
+ */
+export type Undecided = None<Exclude<KeylessId, Decided>>;
+/** もう無いか、キーのある操作を、どちらかに書いていれば、型が通らない。 */
+export type Unknown = None<Exclude<Decided, KeylessId>>;
+
+const PLACED = new Map(
+  Object.entries<Place>(PLACES).map(([id, place]) => [id, Object.assign(place, { unkeyed: true } as const)]),
+);
+
+export const OPERATIONS: readonly Operation[] = TABLE.map((row) =>
+  Object.assign<object, Operation, Place | undefined>({}, row, PLACED.get(row.id)),
+);

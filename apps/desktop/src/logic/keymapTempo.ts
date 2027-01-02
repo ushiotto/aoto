@@ -1,5 +1,5 @@
 // キーの無い操作のうち、曲の途中のテンポの変化 (src/logic/keymapSong.ts の続き)。
-import { pointer, screenOnly, TAB_THEN_ENTER } from "./keyPress";
+import { pointer, screenOnly, TAB_THEN_ENTER } from "./keyRow";
 
 /** テンポの変化の欄にある部品への行き方。 */
 const IN_PANEL = `目盛りの上のテンポの変化を開き、${TAB_THEN_ENTER}`;

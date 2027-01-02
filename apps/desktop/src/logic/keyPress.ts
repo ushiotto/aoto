@@ -7,7 +7,7 @@ import type { Action, SentCommand } from "./action";
 import type { KnobParam } from "./chain";
 import { chordOf, isComposing, sameChord, type Chord, type Press } from "./chord";
 import type { Chosen } from "./lanePicked";
-import type { Area, LocalOp } from "./localOp";
+import type { Area, LocalOp, Within } from "./localOp";
 import type { Owner } from "./owner";
 import type { FileAction } from "./fileRequests";
 import type { Lifted, Picked, Slot } from "./picked";
@@ -54,7 +54,9 @@ export type UiOp =
   | { type: "lift"; lifted: Lifted }
   | { type: "local"; op: LocalOp }
   | { type: "copy"; copy: () => void }
-  | { type: "focus"; step: 1 | -1 };
+  | { type: "focus"; step: 1 | -1 }
+  /** 画面のボタンを押す。 */
+  | { type: "press"; operation: string; within: Within };
 
 /** 操作が出すもの。どれも、画面のボタンが出すのと同じ値。 */
 export type Effect =
@@ -112,6 +114,10 @@ export interface Operation {
    * 人がキーを替えられないなら、その理由: 同じキーがメニューにある、ダイアログか欄が要る。
    */
   fixed?: "menu" | "dialog";
+  /** 既定のキーが無く、人が付けられる (src/logic/keyPlaces.ts)。 */
+  unkeyed?: true;
+  /** キーが、この操作のボタンを押すなら、探す広さ (src/logic/keyPlaces.ts)。することは、ボタンのもの。 */
+  press?: Within;
   produces: Produces;
 }
 
@@ -121,76 +127,6 @@ export const shiftCmd = (key: string): Chord => ({ key, meta: true, shift: true 
 export const key = (name: string): Chord => ({ key: name });
 export const option = (arrow: string): Chord => ({ key: arrow, alt: true });
 export const DELETE: readonly Chord[] = [key("Backspace"), key("Delete")];
-
-export const TAB_THEN_ENTER = "Tab でボタンへ移り、Enter か Space";
-
-/** 表の行。`Id` は、名前そのものの型: 部品が名乗れる操作 (`OperationId`) を、表から作るため。 */
-type Row<Id extends string> = Operation & { id: Id };
-
-export const file = <Id extends FileAction>(id: Id, label: string, chords: readonly Chord[]): Row<Id> => ({
-  id,
-  label,
-  chords,
-  areas: ["global"],
-  repeat: false,
-  typing: true,
-  ...(id === "close" ? { fixed: "menu" } : {}),
-  produces: { kind: "file", action: id },
-});
-
-/** キーの無い操作。 */
-const NO_KEY = { chords: [], areas: [], repeat: false };
-
-export const button = <Id extends string>(
-  id: Id,
-  label: string,
-  commands: readonly CommandType[],
-  action: Action,
-): Row<Id> => ({
-  id,
-  label,
-  ...NO_KEY,
-  produces: { kind: "actions", commands, build: () => [action] },
-});
-
-export const pointer = <Id extends string>(
-  id: Id,
-  label: string,
-  commands: readonly CommandType[],
-  how: string,
-): Row<Id> => ({
-  id,
-  label,
-  ...NO_KEY,
-  produces: { kind: "pointer", commands, how },
-});
-
-/** キーの無い、画面だけのボタン。`reason` は、CLI に同じ操作が無い理由。 */
-export const screenOnly = <Id extends string>(
-  id: Id,
-  label: string,
-  reason: string,
-  how = TAB_THEN_ENTER,
-): Row<Id> => ({
-  id,
-  label,
-  ...NO_KEY,
-  produces: { kind: "ui", reason, how, build: () => null },
-});
-
-export const request = <Id extends string>(
-  id: Id,
-  label: string,
-  ops: Extract<Produces, { kind: "request" }>["ops"],
-  cli: string,
-): Row<Id> => ({
-  id,
-  label,
-  ...NO_KEY,
-  produces: { kind: "request", ops, cli, how: TAB_THEN_ENTER },
-});
-
-export const POINTER_ONLY = "ポインターで位置を決める。キーボードからは CLI";
 
 /** 入力欄が、自分の編集に使う ⌘ つきのキー (欄の中の取り消し、すべて選ぶ、切り取り・コピー・貼り付け、行の端への移動)。 */
 const TEXT_EDITING = new Set(["z", "a", "c", "v", "x", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Backspace"]);
@@ -227,7 +163,8 @@ export const appliesIn = (operation: Pick<Operation, "areas">, area: Area): bool
 const isTyping = ({ field }: Focus): boolean => field === "text" || field === "select";
 
 function effectOf(operation: Operation, context: Context): Effect | null {
-  const { produces } = operation;
+  const { id, press, produces } = operation;
+  if (press !== undefined) return { kind: "ui", op: { type: "press", operation: id, within: press } };
   switch (produces.kind) {
     case "actions": {
       const actions = produces.build(context);

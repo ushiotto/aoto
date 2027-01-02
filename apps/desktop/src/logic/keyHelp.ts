@@ -3,7 +3,8 @@
 import { FILE_CLI } from "./cliFiles";
 import { sameChord } from "./chord";
 import { chordsOf, isSign } from "./keyText";
-import { type Chord, TAB_THEN_ENTER, type Area, type Operation, type Produces } from "./keyPress";
+import type { Chord, Area, Operation, Produces } from "./keyPress";
+import { TAB_THEN_ENTER } from "./keyRow";
 
 const KEY_NAMES: Readonly<Record<string, string>> = {
   " ": "Space",
@@ -88,9 +89,11 @@ const withKeys = (text: string, operations: readonly Operation[]): string =>
 
 function whereOf(operation: Operation, operations: readonly Operation[]): string {
   const { produces } = operation;
-  // 人がキーをなくしても、効く場所は残る。
-  if (operation.areas.length > 0) return operation.areas.map((area) => AREA_NAMES[area]).join("・");
-  return "how" in produces ? withKeys(produces.how, operations) : TAB_THEN_ENTER;
+  const places = operation.areas.map((area) => AREA_NAMES[area]).join("・");
+  const how = "how" in produces ? withKeys(produces.how, operations) : TAB_THEN_ENTER;
+  if (places === "") return how;
+  // はじめからキーの無い操作は、いまの行き方と、キーを付けたら効く場所。人がキーをなくした操作は、効く場所だけ。
+  return operation.unkeyed === true && operation.chords.length === 0 ? `${how}。キーを付けると: ${places}` : places;
 }
 
 /** 人が付けた記号のキーは、⇧ のない形とある形の 2 つになる (src/logic/keyText.ts の `chordsOf`)。見せるのは、前のほうだけ。 */

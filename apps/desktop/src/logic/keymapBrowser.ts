@@ -1,6 +1,7 @@
 // 音を探す欄のキー (src/logic/keymap.ts の表の一部)。一覧はフォーカスを 1 つだけ持ち、どの音を選んでいるかは、その一覧が言う。
 // Enter (選んだ音を、選んだ空のスロットに置く) は、表の「確定する」。→ と ← は、選んだ音を鳴らす・止める。Space は、ここでも曲の再生と停止。
-import { key, request, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import { key, type Operation } from "./keyPress";
+import { request, TAB_THEN_ENTER } from "./keyRow";
 import { local } from "./localOps";
 
 const PICK = "選んでいる音は、画面だけの状態 (CLI は、音をファイルの場所で直に指す)";

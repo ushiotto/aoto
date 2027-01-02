@@ -5,7 +5,7 @@ import { keyText } from "./keyText";
 
 export const keyRegister = (operations: readonly Operation[]) =>
   operations
-    .filter(({ chords }) => chords.length > 0)
+    .filter(({ areas }) => areas.length > 0)
     .map(({ id, label, chords, areas, fixed }) => ({
       id,
       label,
