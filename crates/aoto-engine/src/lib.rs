@@ -15,6 +15,7 @@
 // 外から届かないものを `pub` にしない: `pub(crate)` なら、使われなくなったときに、コンパイラが言う。
 #![deny(unreachable_pub)]
 
+pub mod boundary;
 mod broken;
 pub mod chain;
 mod course;
@@ -62,6 +63,7 @@ use aoto_core::{
     BeatPosition, BeatRange, Beats, ClipId, DeviceId, Generation, Host, NoteId, PadId, Project,
     RecordEdge, Runtime, SampleFrame, SampleRate, TakeEnd, TrackId, MAX_TRACKS,
 };
+use boundary::Listener;
 use broken::Broken;
 use chain::{Chain, Frame, Resident, Sides, Tables, TailBound};
 use course::Course;
@@ -160,6 +162,8 @@ pub struct Engine {
     marker: Marker,
     /// 頼まれているあいだの、弾いた鍵の印 ([`jot`])。
     jotter: Box<Jotter>,
+    /// 頼まれている、曲の次の境界 ([`boundary`])。
+    listener: Listener,
     /// 次に書くフレームがスピーカーから出る時刻 ([`Engine::hear_at`])。
     output: Option<u64>,
     /// `slots` を最後に合わせた計画の印。同じ印の計画が続くあいだ、合わせ直さない。
@@ -264,6 +268,7 @@ impl Engine {
             recorder: Recorder::new(),
             marker: Marker::new(rate),
             jotter: Box::new(Jotter::new(rate)),
+            listener: Listener::new(),
             output: None,
             adopted: None,
             slots: Slots::new(home),
@@ -672,6 +677,7 @@ impl Engine {
         self.recorder.forget_edges();
         self.marker.forget_marks();
         self.jotter.forget_jots();
+        self.listener.forget();
         let frames = u64::try_from(out.len() / 2).unwrap_or(u64::MAX);
         let output = self.output;
         self.output = output.map(|output| output.saturating_add(self.nanos(frames)));
@@ -734,6 +740,9 @@ impl Engine {
             }
             if self.jotter.is_active() {
                 self.jot(plan, wrapped);
+            }
+            if self.listener.is_listening() {
+                self.listen(plan, written, wrapped.is_some());
             }
             let left = u64::try_from(rest.len() / 2).unwrap_or(u64::MAX);
             let run = self
@@ -1223,23 +1232,6 @@ impl Engine {
             meter: plan.time().meter(),
             latency: plan.latency_frames(),
         }
-    }
-
-    /// 次に起動・停止・フォローアクション・録音の境が起きるまでのフレーム数。曲が止まっているか、待っているものがなければ `None`。
-    fn frames_to_launch(&self, plan: &RenderPlan) -> Option<u64> {
-        let timeline = self.transport.timeline()?;
-        let waiting = self.slots.lanes.iter();
-        let waiting = waiting.filter_map(|lane| lane.next_frame(timeline));
-        let waiting = waiting.chain(self.slots.row.next_frame(timeline));
-        let edge = self
-            .recorder
-            .next_frame(timeline, self.frame, plan.time().meter());
-        let jotting = self
-            .jotter
-            .boundaries()
-            .and_then(|own| own.next_frame(timeline, self.frame, plan.time().meter()));
-        let next = waiting.chain(edge).chain(jotting).min()?;
-        Some(next.frames_since(self.frame).unwrap_or(0).max(1))
     }
 
     /// 置き場を、計画といまの位置に合わせる。[`Whose::Retriggered`] なら、その前に、押さえている発音をすべて離す
