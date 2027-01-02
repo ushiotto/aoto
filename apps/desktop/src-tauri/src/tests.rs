@@ -1261,6 +1261,8 @@ fn the_window_and_the_app_use_the_same_event_names() {
         super::closing::CLOSE_ACKNOWLEDGED,
         super::performing::PERFORMANCE_CHANGED,
         super::performing::PERFORMANCE_WANTED,
+        super::feeds::MOVING,
+        super::feeds::MOVING_WANTED,
     ] {
         assert!(
             api.contains(&format!("\"{name}\"")),

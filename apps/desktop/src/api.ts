@@ -12,6 +12,7 @@ import type {
   JobEnd,
   Meters,
   MidiStatus,
+  MovingChange,
   OverdubChange,
   PerformanceChange,
   PlayheadChange,
@@ -141,6 +142,18 @@ export const onMeters = (handler: (meters: Meters) => void): Promise<() => void>
   listen<Meters>("meters", (e) => {
     handler(e.payload);
   });
+
+/**
+ * 線が動かしている値。窓が見えているあいだ、変わったときだけ、1 秒に 20 回まで届く (値は、CLI の `driven` の `heard` と同じ)。
+ * 先の並びは、替わったときと、{@link wantMoving} のあとにだけ載る。購読が成り立ってから、購読解除の関数を返す。
+ */
+export const onMoving = (handler: (change: MovingChange) => void): Promise<() => void> =>
+  listen<MovingChange>("moving", (e) => {
+    handler(e.payload);
+  });
+
+/** 線が動かしている先の並びを頼む。答えは、次の {@link onMoving}。 */
+export const wantMoving = (): Promise<void> => emit("moving_wanted");
 
 /** Finder から窓へ運ばれてきたファイル。`at` は、画面の点 (`clientX` / `clientY` と同じ)。 */
 export type FileDrag =

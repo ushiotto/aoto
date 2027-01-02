@@ -47,6 +47,8 @@ export interface DocumentSession
   /** 録っている演奏の、曲に並ぶことになるもの。 */
   performed: Feeds["performed"];
   overdub: Feeds["overdub"];
+  /** 線が動かしている値。 */
+  moving: ReturnType<typeof useEditor>["moving"];
   /** アプリのいまの状態を読む。 */
   read: () => Promise<View | null>;
   /**
@@ -91,7 +93,7 @@ export function useDocumentSession(): DocumentSession {
   const [state, emit] = useReducer(sessionReducer, INITIAL_SESSION);
   // 依頼は 1 つずつ順に送り、どれにも「見ていた文書と revision」を添える (src/logic/outbox.ts)。
   // つまみの値の状態は、送るところと一緒に src/logic/editor.ts が持つ。ここにあるのは、画面に出すための写し。
-  const { execute, after, outbox, editor, hand, arrived, endOf, ...parts } = useEditor(emit);
+  const { execute, after, outbox, editor, hand, arrived, endOf, moving, ...parts } = useEditor(emit);
 
   /** アプリのいまの状態を読む。届いた表示は、いま出ているものより新しいときだけ描かれる。 */
   const read = useCallback(async (): Promise<View | null> => {
@@ -191,6 +193,7 @@ export function useDocumentSession(): DocumentSession {
     roll,
     performed,
     overdub,
+    moving,
     ...picks,
     read,
     sendFile,

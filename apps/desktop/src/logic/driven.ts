@@ -1,4 +1,4 @@
-// いま、エンベロープ (クリップのものと、曲の時間の線) が動かしている値と、手で上書きした値。つまみに出すのは、しまってある値のまま: 動かしているあいだは聞こえないので、
+// いま、エンベロープ (クリップのものと、曲の時間の線) が動かしている値と、手で上書きした値。つまみは、鳴っている値 (src/logic/moving.ts) を見せ、
 // 印を付けて、なぜかを言う。手で動かすと、その値が鳴り、線に戻すまで (か、次の起動まで) 上書きの印になる。決まりは Rust の `aoto_core::driven_values` と `Playhead::sounding` (driven.test.ts が突き合わせる)。
 import type {
   ClipId,
@@ -159,6 +159,8 @@ export function markOf(drive: Drive | undefined, swing?: string, beaten?: string
   return {
     /** 手で、すべてか一部を上書きしているか。 */
     byHand: drive === "by_hand" || drive === "partly",
+    /** 値そのものを、手が上書きしているか (先の一部だけではない)。 */
+    overridden: drive === "by_hand",
     /** 足す文だけ。なければ undefined。 */
     note,
     /** 文に、わけを足したもの。 */
