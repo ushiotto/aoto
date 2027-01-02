@@ -6,7 +6,10 @@ use std::sync::mpsc::{channel, Receiver};
 use std::sync::Arc;
 
 use aoto_app::{Load, SAMPLE_BUDGET_BYTES};
-use aoto_core::{asset_file_name, AssetSource, Command, Identity, Session, SongPosition};
+use aoto_core::{
+    asset_file_name, AssetSource, ClipParam, ClipRef, Command, Identity, Session, SongPosition,
+    MAX_TRACKS,
+};
 use aoto_file::Identify;
 use aoto_ipc::{Request, SampleStatus};
 use aoto_pcm::PIECE_FRAMES;
@@ -83,13 +86,18 @@ fn song(bytes: &[u8]) -> Session {
 
 impl Rig {
     fn new(name: &str, budget: u64) -> Self {
+        Self::playing(name, budget, FRAMES, song)
+    }
+
+    /// `frames` フレームの雑音を使う曲 `song` を開いて、読み込み終えたところ。
+    fn playing(name: &str, budget: u64, frames: usize, song: fn(&[u8]) -> Session) -> Self {
         let dir = aoto_cases::Folder::new(name);
         let mut state = 5_u32;
         let noise = std::iter::repeat_with(|| {
             state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             state.to_le_bytes()[3]
         });
-        let samples: Vec<u8> = noise.take(FRAMES * 2).collect();
+        let samples: Vec<u8> = noise.take(frames * 2).collect();
         let bytes = aoto_cases::wav(aoto_cases::Shape::MONO, &samples);
         let mock = Mock::with(vec![device("mock:out")]);
         let clock = Arc::new(AtomicU64::new(0));
@@ -400,4 +408,98 @@ fn the_reader_looks_often_only_while_something_plays() {
     often.run(&Request::dispatch(Command::TransportStop));
     often.tick();
     assert_eq!(pause(&often).as_millis(), 50, "止めた");
+}
+
+/// 違うところから始まる、スロットのクリップの上限 (`aoto-app/src/samples.rs`)。
+const PLACES: usize = 48;
+/// +24 半音で 2 拍 (1 秒) に読む長さ: 4 倍の速さなので、4 秒。
+const TURN_FRAMES: usize = 4 * 48_000;
+
+/// どのトラックでも、2 拍のクリップが +24 半音で鳴り、2 拍ごとに頭へ戻る。読むところは、`PLACES` か所で重ならない。
+fn many(bytes: &[u8]) -> Session {
+    let mut commands = vec![
+        Command::SceneAdd {
+            name: "A".to_owned(),
+        },
+        Command::AssetAdd {
+            source: Box::new(AssetSource {
+                name: "long.wav".to_owned(),
+                content: Identity::of(bytes),
+                channels: 1,
+                sample_rate: 48_000,
+                frames: (PLACES * TURN_FRAMES) as u64,
+            }),
+        },
+    ];
+    for track in 1..=MAX_TRACKS {
+        let place = (track - 1) % PLACES;
+        let (track, scene) = (track.into(), ClipRef::from(1));
+        commands.extend([
+            Command::AudioTrackAdd {
+                name: "L".to_owned(),
+            },
+            Command::ClipSetAudio {
+                track,
+                scene: 1.into(),
+                asset: 1.into(),
+                name: None,
+            },
+            Command::ClipSetLength {
+                track,
+                scene,
+                beats: 2.0,
+            },
+            Command::ClipSetStart {
+                track,
+                scene,
+                frame: (place * TURN_FRAMES) as u64,
+            },
+            Command::ClipSetSound {
+                track,
+                scene,
+                param: ClipParam::Transpose,
+                value: 24.0,
+            },
+        ]);
+    }
+    let mut session = Session::default();
+    for command in commands {
+        session.dispatch(&command).expect("command");
+    }
+    session
+}
+
+/// 上限の 64 本が +24 半音で鳴り、2 拍ごとに頭へ戻っても、1 フレームも欠けない (#143)。読む手は、50 ms に 16 個まで: 塊 1 つに
+/// 3 ms かかるドライブでも足りる。
+#[test]
+fn every_track_two_octaves_up_back_to_its_head_each_second_misses_nothing() {
+    let rig = Rig::playing("long-many", 0, PLACES * TURN_FRAMES, many);
+    let sounds = rig.state.audio().long_sounds();
+    let tick = || {
+        rig.clock.fetch_add(50, Ordering::SeqCst);
+        rig.state.tick_audio();
+        for _ in 0..16 {
+            if !sounds.step().expect("goes on").is_zero() {
+                break;
+            }
+        }
+    };
+    // 鳴らす前に、頭が貸してある。
+    for _ in 0..8 {
+        tick();
+        rig.mock.pump(BLOCK).expect("a stream");
+    }
+    let launch = Request::dispatch(Command::SceneLaunch { scene: 1.into() });
+    assert_eq!(rig.run(&launch), SampleStatus::Streamed);
+    // 4 拍と少し: 頭へ 2 度戻る。
+    let mut loud = 0;
+    for block in 0..215 {
+        if block % 5 == 0 {
+            tick();
+        }
+        let out = rig.mock.pump(BLOCK).expect("a stream");
+        loud += usize::from(out.iter().any(|own| own.abs() > 0.1));
+    }
+    assert_eq!(late(&rig), 0);
+    assert!(loud > 210, "{loud}");
 }
