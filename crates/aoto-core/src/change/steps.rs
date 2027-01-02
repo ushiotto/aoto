@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 pub(crate) struct Reshaped(BTreeSet<Option<TrackId>>);
 
 impl Reshaped {
-    /// `project` に当て終えた `change` で、変わった持ち主。トラックごと現れるときは、そこで見てある ([`insert_track`])。
+    /// `project` に当て終えた `change` で、変わった持ち主。トラックごと現れるときは、そこで見てある (`insert_track`)。
     pub(crate) fn note(&mut self, change: &Change, project: &Project) {
         let host = match change {
             Change::DeviceAdded { track, .. }

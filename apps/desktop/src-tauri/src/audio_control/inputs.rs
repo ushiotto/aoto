@@ -19,6 +19,11 @@ use crate::scroll::{jot_room, room, Reader, Scroll};
 use super::resolve::refusal;
 use super::Controller;
 
+#[cfg(doc)]
+use crate::audio_input::Inputs;
+#[cfg(doc)]
+use aoto_app::Sound;
+
 impl Controller {
     /// 入力の音を聞いているか。
     pub(super) fn monitoring(&self) -> Monitoring {

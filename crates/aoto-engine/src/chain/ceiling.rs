@@ -16,6 +16,9 @@ use aoto_core::SampleRate;
 
 use super::{Chain, DeviceSlot, Frame, Layer, Smoothed, SWITCH};
 
+#[cfg(doc)]
+use crate::chain::unit::Unit;
+
 /// リミッターが、前の並びから来る音をどう収めるか。並べ替えのつなぎのあいだだけ使う。
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Grip {

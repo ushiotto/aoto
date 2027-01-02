@@ -16,6 +16,11 @@ use aoto_file::{Disk, Files, LibraryHome, SoundHome};
 use std::path::Path;
 use std::sync::Arc;
 
+#[cfg(doc)]
+use crate::{SAMPLE_BUDGET_BYTES, SYNC_EVERY};
+#[cfg(doc)]
+use aoto_ipc::{Protection, View};
+
 impl App {
     /// `session` を、まだ保存していない文書として開いた状態から始める。
     ///

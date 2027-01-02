@@ -13,6 +13,7 @@
 #   ci        CI の定義 (.github/workflows/ci.yml) と、その判定のスクリプト (scripts/ci-*)。衝突の印が残っていないか
 #   fmt       cargo fmt --check
 #   clippy    clippy (アプリ本体以外。Cargo.toml の [workspace.lints] と clippy.toml が中身)
+#   doc       コメントのリンク ([`名前`]) が、いまある名前を指しているか (アプリ本体以外。Cargo.toml の [workspace.lints.rustdoc])
 #   test      Rust のテスト全部 (アプリ本体以外。性質テスト・層の検査・音の指紋・文書のテストを含む)。
 #             cargo-nextest があれば使い (速い)、なければ cargo test。動くテストは同じ
 #   types     Rust から生成した TypeScript の型が、コミット済みのものと一致するか
@@ -25,9 +26,10 @@
 #   desktop   アプリ本体 (aoto-desktop) の clippy とテスト。macOS でだけ動く
 #   desktop-types  アプリ本体が、テストまで clippy を通るか (リンクも実行もしない)。origin/main から、アプリ本体の使う
 #             クレートを変えたブランチだけ。.githooks/pre-push が呼ぶ。中身は desktop に含まれる
+#   desktop-links  アプリ本体のコメントのリンク。CI ではマージのあとだけ (.github/workflows/desktop-arm64.yml): PR を 1 分待たせない
 #   bench     性能の計測が動くこと (scripts/bench.sh --smoke。時間は検査しない)
 # まとめ:
-#   rust      fmt clippy test types
+#   rust      fmt clippy doc test types
 #   all       ci rust deny frontend visual desktop bench (既定)
 set -eu
 cd "$(dirname "$0")/.."
@@ -89,6 +91,15 @@ run_fast() {
   [ "$watched" = 0 ] || exit "$watched"
 }
 
+# コメントのリンクを確かめる。リンクだけに要る名前は、`#[cfg(doc)] use …;` で入れる。
+links() {
+  cargo doc "$@" --no-deps --document-private-items --locked --keep-going || {
+    echo "error: コメントの [\`名前\`] が、どこも指していません。名前が変わったのなら、文も、まだ本当かを読み直してください。" >&2
+    echo "       名前がそのファイルで見えないだけなら、\`#[cfg(doc)] use …;\` を足してください。" >&2
+    exit 1
+  }
+}
+
 # テストの 1 組。1 組めは確保を見張るテストと文書のテスト (最適化なし)、残りの組は、ほかの全部を分ける (最適化つき)。
 # 途中で落ちても最後まで動かし、落ちたものをすべて見せる。
 run_shard() {
@@ -147,6 +158,11 @@ run() {
       step "clippy"
       # shellcheck disable=SC2086
       cargo clippy $PORTABLE --all-targets --locked -- -D warnings
+      ;;
+    doc)
+      step "doc"
+      # shellcheck disable=SC2086
+      links $PORTABLE
       ;;
     test)
       step "test"
@@ -229,6 +245,12 @@ run() {
       # Linux の test のジョブでは試せない。名前で絞る: durable を全部動かすと、分の単位になる。
       cargo test -p aoto-app -p aoto-file --test sounds --test durable --locked --no-fail-fast -- spell finder
       ;;
+    desktop-links)
+      step "desktop-links"
+      # Tauri は、フロントエンドの成果物の置き場がないとコンパイルできない。中身は要らない。
+      mkdir -p apps/desktop/dist
+      links -p aoto-desktop
+      ;;
     desktop-types)
       # 依頼の型に項目を足すと、アプリ本体のテストだけがコンパイルできなくなることがある。clippy と test は、アプリ本体を見ない。
       [ "$(uname)" = "Darwin" ] || return 0
@@ -246,13 +268,13 @@ run() {
       ./scripts/bench.sh --smoke
       ;;
     rust)
-      for name in fmt clippy test types; do run "$name"; done
+      for name in fmt clippy doc test types; do run "$name"; done
       ;;
     all)
       for name in ci rust deny frontend visual desktop bench; do run "$name"; done
       ;;
     *)
-      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy test test:<番号>/<数> fast types deny frontend lint visual map pictures desktop desktop-types bench rust all)" >&2
+      echo "error: 知らない検査です: $1 (使えるもの: ci fmt clippy doc test test:<番号>/<数> fast types deny frontend lint visual map pictures desktop desktop-links desktop-types bench rust all)" >&2
       exit 2
       ;;
   esac

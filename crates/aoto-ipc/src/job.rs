@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{DocumentId, Refusal, Request, Windowed};
 
+#[cfg(doc)]
+use crate::View;
+
 /// 仕事 1 つの名前。書き方は [`DocumentId`] と同じ (`<起動 1 回ごとの乱数 16 桁の 16 進>.<番号>`)。
 /// アプリを起動し直しても、前の起動のどの仕事とも重ならない。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -7,6 +7,9 @@ use aoto_ipc::{Expected, PresetSeen, Request};
 use clap::Subcommand;
 use std::path::PathBuf;
 
+#[cfg(doc)]
+use crate::args::take::TakeAction;
+
 /// プリセット (利用者のライブラリ)。別の型なのは、[`TakeAction`] と同じ理由。
 #[derive(Debug, PartialEq, Subcommand)]
 pub(crate) enum PresetAction {

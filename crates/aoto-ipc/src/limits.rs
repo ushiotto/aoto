@@ -4,6 +4,9 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
+#[cfg(doc)]
+use crate::{Envelope, Failure};
+
 /// サーバーが 1 つの接続・1 つのリクエストに使う資源の上限。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {

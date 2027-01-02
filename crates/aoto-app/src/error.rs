@@ -20,6 +20,9 @@ use aoto_ipc::{AudioRefusal, DiskRefusal, DocumentId, FileIdentity, JobId, JobKi
 use std::path::PathBuf;
 use std::sync::Arc;
 
+#[cfg(doc)]
+use crate::execute_on_file;
+
 /// 依頼が通らなかった理由。
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

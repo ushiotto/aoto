@@ -78,6 +78,9 @@ use crate::several::Landings;
 use crate::table_cuts::{TableCutting, TableReady};
 use crate::{recording, sounds, AssetWork, Error};
 
+#[cfg(doc)]
+use crate::App;
+
 /// ファイルシステム。`App` と、仕事を進めるスレッドが分け合う。
 pub(crate) type Disk = Arc<dyn Files + Send + Sync>;
 

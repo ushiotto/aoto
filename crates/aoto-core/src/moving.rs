@@ -21,6 +21,9 @@ use crate::target::{Automated, LineTarget};
 use crate::time::Beats;
 use crate::Envelope;
 
+#[cfg(doc)]
+use crate::opened::opened_to;
+
 /// だれの線が動かすかを決める、再生の状態。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Movers {

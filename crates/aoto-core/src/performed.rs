@@ -18,6 +18,9 @@ use crate::time::Beats;
 use crate::value_error::ValueError;
 use crate::{ClipId, TrackId};
 
+#[cfg(doc)]
+use crate::Session;
+
 /// トラック 1 本に並べるもの。始まりの順で、重ならない。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

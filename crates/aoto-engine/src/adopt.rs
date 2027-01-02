@@ -16,6 +16,9 @@ use crate::strip::Quiet;
 use crate::transport::{Jump, Lead, Turn};
 use crate::Engine;
 
+#[cfg(doc)]
+use crate::plan::ClipPlan;
+
 impl Engine {
     /// `plan` が持ってきたエフェクトの置き場を、自分のものにする。続けて鳴るデバイスの状態は引き継ぎ、それまでの置き場は
     /// 計画に預ける (制御側が、計画と一緒に解放する)。確保も解放もしない。
