@@ -1,15 +1,13 @@
 //! 準備の終わった仕事を、確定する。
 
 use crate::app::assets::{asset_file, left_asset, left_behind, references, report};
-use crate::jobs::{
-    AssetsOf, Commit, Disk, Finished, Line, Prepared, Running, Stopped, COMMIT_WAIT,
-};
+use crate::jobs::{AssetsOf, Commit, Finished, Line, Prepared, Running, Stopped, COMMIT_WAIT};
 use crate::keeping::Leaving;
-use crate::placing::{left_of, Copied, Made, Named, Settled};
+use crate::placing::{Copied, Laid, Named, Settled};
 use crate::table_cuts::TableReady;
 use crate::{jobs, App, AssetWork, Error, Withheld};
 use aoto_core::{whole_beats, Command, SceneRef, TrackRef};
-use aoto_file::assets::{Located, Placed};
+use aoto_file::assets::Located;
 use aoto_file::{AssetError, FileError, LeftFile};
 use aoto_ipc::{AssetReport, View};
 use std::sync::Arc;
@@ -26,7 +24,7 @@ impl App {
         let Running {
             commit,
             stopped,
-            mut named,
+            named,
             ..
         } = running;
         // ライブラリと音のフォルダの仕事と、MIDI ファイルを書く仕事は、準備の中で済む。やめると言うのが間に合わなかったなら、済んだと答える。
@@ -35,17 +33,28 @@ impl App {
             Commit::Library | Commit::Sounds | Commit::MidiExport
         ) && (finished.outcome.as_ref()).map_or_else(Error::is_not_durable, |_| true);
         if let Some(why) = stopped.filter(|_| !done) {
-            self.let_go(finished.outcome, named);
+            self.let_go(finished, named);
             return Err(Error::Cancelled { why });
         }
-        let Made { what, mut sounds } = finished.outcome?;
+        let Finished {
+            outcome,
+            mut sounds,
+            ..
+        } = finished;
+        let what = match outcome {
+            Ok(what) => what,
+            Err(error) => {
+                self.take_back(sounds, named);
+                return Err(error);
+            }
+        };
         // 仕事の押さえを手放す前に、いまの文書のものとして押さえる。
         // 動かす音のない仕事では、ディスクに触らない: 答えないドライブを待つことになる。
         if what.moves_sounds() {
             self.hold_assets_anew();
         }
-        let left = left_of(sounds.as_mut());
-        let here = sounds.as_ref().map(|(of, _)| of);
+        let left = sounds.as_mut().map(Laid::take_left).unwrap_or_default();
+        let here = sounds.as_ref().map(Laid::of);
         let done = match here.filter(|of| **of != self.place_for(&commit)) {
             // 参照を足す文書のフォルダではない。
             Some(_) => Err(Error::Cancelled {
@@ -53,15 +62,13 @@ impl App {
             }),
             None => self.settle(commit, what, left),
         };
-        let sounds = sounds.map(|sounds| {
-            if done.is_ok() {
-                return Settled::kept(sounds, self.keeping.as_ref(), &self.files);
-            }
-            named.note(self.document.session().project());
-            Settled::dropped(sounds, &named, &self.going)
-        });
-        let sounds = sounds.map(Box::new).map(Leaving::Sounds);
-        self.leaving.extend(sounds);
+        if done.is_err() {
+            self.take_back(sounds, named);
+            return done;
+        }
+        let kept = |own| Settled::kept(own, self.keeping.as_ref(), &self.files);
+        let kept = sounds.map(kept).map(Box::new);
+        self.leaving.extend(kept.map(Leaving::Sounds));
         done
     }
 
@@ -237,15 +244,18 @@ impl App {
         Ok(work)
     }
 
-    /// 確定しない仕事の準備したもの `outcome` を、錠を放してから手放す。置いた音のうち、`named` といまの文書が指すものは残す。
-    fn let_go(&mut self, outcome: Result<Made<Placed<Disk>>, Error>, mut named: Named) {
-        let Ok(Made { what, sounds }) = outcome else {
-            return;
-        };
+    /// 確定しない仕事の準備したものを、錠を放してから手放す。
+    fn let_go(&mut self, finished: Finished, named: Named) {
+        let prepared = finished.outcome.ok().map(Box::new);
+        self.leaving.extend(prepared.map(Leaving::Prepared));
+        self.take_back(finished.sounds, named);
+    }
+
+    /// 参照を足さなかった音 `sounds` を、錠を放してから取り下げる。`named` といまの文書が指しはじめたものは残す。
+    fn take_back(&mut self, sounds: Option<Laid>, mut named: Named) {
         named.note(self.document.session().project());
-        let sounds = sounds.map(|own| Box::new(Settled::dropped(own, &named, &self.going)));
-        self.leaving.push(Leaving::Prepared(Box::new(what)));
-        self.leaving.extend(sounds.map(Leaving::Sounds));
+        let back = sounds.map(|own| Settled::dropped(own, &named, &self.going));
+        self.leaving.extend(back.map(Box::new).map(Leaving::Sounds));
     }
 
     /// 準備の終わった仕事を、始めた依頼の続きとして確定する (ファイルモード)。答えも断りも、仕事に分けずに実行したときのもの。
@@ -267,20 +277,16 @@ impl App {
             .take_if(|running| running.id == finished.id);
         // 知らない仕事の準備は、手放す (書きかけが消える)。場所を譲った仕事には、もう答えがある。
         let Some(running) = running else {
-            self.let_go(finished.outcome, Named::default());
             let known = self.jobs.result(finished.id).and_then(Result::err);
+            self.let_go(finished, Named::default());
             return Err(known.unwrap_or(Error::NoSuchJob));
         };
         let (request, name) = (running.request.clone(), running.name());
         let finished = match (&running.commit, finished.outcome) {
             // 音を写し終えた保存は、書くところも錠の外。
-            (
-                Commit::Save { path },
-                Ok(Made {
-                    what: Prepared::SaveAs(target, ready),
-                    ..
-                }),
-            ) if running.stopped.is_none() && self.saves.has_thread() => {
+            (Commit::Save { path }, Ok(Prepared::SaveAs(target, ready)))
+                if running.stopped.is_none() && self.saves.has_thread() =>
+            {
                 let path = path.clone();
                 return self
                     .hand_over(running, &path, (target, ready))

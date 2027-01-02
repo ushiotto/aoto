@@ -5,7 +5,7 @@
 
 use aoto_core::AssetSource;
 use aoto_engine::synth::pitch_to_hz;
-use aoto_file::assets::{prepare_made, Held, Ready, Task};
+use aoto_file::assets::{prepare_made, Held, Task};
 use aoto_file::sounds::Token;
 use aoto_file::{read_sound, LooseSound, Progress, Unloaded};
 use aoto_ipc::{SoundSeen, TableCutOrder, TableCutReport, TableCycle, TableWave};
@@ -70,7 +70,7 @@ pub(crate) struct TableReady {
 }
 
 impl TableCutting {
-    pub(crate) fn run(self, task: Task<'_, Disk>) -> Result<Made<Ready<Disk>>, Error> {
+    pub(crate) fn run(self, task: Task<'_, Disk>) -> Result<Made, Error> {
         let Self { from, into, order } = self;
         let LooseSound { name, sound, seen } = from.read(&task.files, task.progress)?;
         let (cycles, mut report) = cut(&sound, name, &order, task.progress)?;

@@ -8,7 +8,7 @@
 //! ```
 //!
 //! 置いてから参照を足すまでに、ほかの編集が同じ中身を指すことがある。だから、確定しないときも、仕事のあいだに文書が指しはじめた中身
-//! ([`Named`]) は取り下げない。取り下げるものは、済むまで、指せない ([`Going`])。
+//! ([`Named`]) は取り下げない。取り下げるものは、済むまで、指せない ([`Going`])。置く途中で失敗したときも、決めるのは錠の中。
 //!
 //! 置いたあとでフォルダごと動かされても、参照は足す: 足りない音として、答えに出る ([`aoto_ipc::AssetStatus`])。保存した曲でも、同じ。
 
@@ -25,14 +25,14 @@ use crate::jobs::{AssetsOf, Disk, Finished, Prepared};
 use crate::keeping::{Keeping, Shared};
 use crate::Error;
 
-/// 準備したものと、写し終えた音 `S`。
-pub(crate) struct Made<S> {
+/// 準備したものと、写し終えた音。
+pub(crate) struct Made {
     pub(crate) what: Prepared,
     /// 曲のフォルダに置くもの。置く先は、頼まれたときに決めた。
-    pub(crate) sounds: Option<(AssetsOf, S)>,
+    pub(crate) sounds: Option<(AssetsOf, Ready<Disk>)>,
 }
 
-impl<S> From<Prepared> for Made<S> {
+impl From<Prepared> for Made {
     fn from(what: Prepared) -> Self {
         Self { what, sounds: None }
     }
@@ -43,32 +43,76 @@ impl<S> From<Prepared> for Made<S> {
 pub struct Copied {
     pub(crate) id: JobId,
     pub(crate) files: Disk,
-    pub(crate) outcome: Result<Made<Ready<Disk>>, Error>,
+    pub(crate) outcome: Result<Made, Error>,
 }
 
 impl Copied {
     /// 音を置く。中身は読み書きしないが、答えないドライブでは返らないので、アプリの錠の外で。
     pub fn placed(self) -> Finished {
         let Self { id, files, outcome } = self;
-        let place = |made| Self::place(&files, made);
-        let placed = catch_unwind(AssertUnwindSafe(|| outcome.and_then(place)));
+        let Made { what, sounds } = match outcome {
+            Ok(made) => made,
+            Err(error) => {
+                return Finished {
+                    id,
+                    outcome: Err(error),
+                    sounds: None,
+                }
+            }
+        };
+        let place = |own| catch_unwind(AssertUnwindSafe(|| place(&files, own)));
+        let (sounds, done) = match sounds.map(place) {
+            Some(Ok((sounds, done))) => (sounds, done),
+            Some(Err(_)) => (None, Err(Error::JobBroke)),
+            None => (None, Ok(())),
+        };
         Finished {
             id,
-            outcome: placed.unwrap_or(Err(Error::JobBroke)),
+            outcome: done.map(|()| what),
+            sounds,
         }
     }
+}
 
-    fn place(files: &Disk, made: Made<Ready<Disk>>) -> Result<Made<Placed<Disk>>, Error> {
-        let Made { what, sounds } = made;
-        let sounds = match sounds {
-            // 写しているあいだに、曲のフォルダごと動かされたかもしれない。開き直して比べる。
-            Some((of, ready)) => {
-                let folder = of.find(files)?;
-                Some((of, ready.place(&folder)?))
-            }
-            None => None,
-        };
-        Ok(Made { what, sounds })
+/// 音を置く。途中で失敗しても、そこまでに置いたものを返す。
+fn place(files: &Disk, (of, ready): (AssetsOf, Ready<Disk>)) -> (Option<Laid>, Result<(), Error>) {
+    // 写しているあいだに、曲のフォルダごと動かされたかもしれない。開き直して比べる。
+    let folder = match of.find(files) {
+        Ok(folder) => folder,
+        Err(error) => return (None, Err(error.into())),
+    };
+    let (placed, done) = ready.lay(&folder);
+    let laid = Laid {
+        of,
+        placed: Some(placed),
+    };
+    (Some(laid), done.map_err(Error::from))
+}
+
+/// 置いた音。残すか取り下げるかは、まだ決まっていない: 決めるのは、文書が何を指しているかの分かる、錠の中だけ ([`Settled`])。
+///
+/// 決めずに手放したら、残す (アプリがもうない、など)。どこからも使われていなければ、`asset-unused` に出る。
+pub(crate) struct Laid {
+    of: AssetsOf,
+    placed: Option<Placed<Disk>>,
+}
+
+impl Laid {
+    pub(crate) const fn of(&self) -> &AssetsOf {
+        &self.of
+    }
+
+    /// 写せなかったもの。
+    pub(crate) fn take_left(&mut self) -> Vec<LeftFile> {
+        (self.placed.as_mut()).map_or_else(Vec::new, Placed::take_left)
+    }
+}
+
+impl Drop for Laid {
+    fn drop(&mut self) {
+        if let Some(placed) = &mut self.placed {
+            placed.keep();
+        }
     }
 }
 
@@ -78,19 +122,18 @@ pub(crate) struct Settled {
     /// 参照を足した文書のフォルダ。仕事の押さえを外す前に、文書のものとして押さえる。
     holds: Option<(Shared, Disk)>,
     away: Option<Away>,
-    placed: Placed<Disk>,
+    placed: Option<Placed<Disk>>,
 }
 
 impl Settled {
     /// 参照を足した。残す。
-    pub(crate) fn kept(
-        (of, mut placed): (AssetsOf, Placed<Disk>),
-        keeping: Option<&Keeping>,
-        files: &Disk,
-    ) -> Self {
-        placed.keep();
+    pub(crate) fn kept(mut laid: Laid, keeping: Option<&Keeping>, files: &Disk) -> Self {
+        let mut placed = laid.placed.take();
+        if let Some(placed) = &mut placed {
+            placed.keep();
+        }
         // 復旧した文書の押さえは、これから作る: そこで押さえる。
-        let now = keeping.filter(|keeping| *keeping.of() == of);
+        let now = keeping.filter(|keeping| *keeping.of() == laid.of);
         Self {
             holds: now.map(|keeping| (keeping.shared(), Arc::clone(files))),
             away: None,
@@ -99,15 +142,13 @@ impl Settled {
     }
 
     /// 参照を足さなかった。`named` のものは残し、ほかは、取り下げる。取り下げ終えるまで、`going` に書いておく。
-    pub(crate) fn dropped(
-        (of, mut placed): (AssetsOf, Placed<Disk>),
-        named: &Named,
-        going: &Going,
-    ) -> Self {
-        let back = placed.spare(&named.since);
+    pub(crate) fn dropped(mut laid: Laid, named: &Named, going: &Going) -> Self {
+        let mut placed = laid.placed.take();
+        let back = placed.as_mut().map(|own| own.spare(&named.since));
+        let back = back.unwrap_or_default();
         Self {
             holds: None,
-            away: (!back.is_empty()).then(|| going.begin(of.shown(), back)),
+            away: (!back.is_empty()).then(|| going.begin(laid.of.shown(), back)),
             placed,
         }
     }
@@ -119,7 +160,9 @@ impl Drop for Settled {
             shared.look(&**files);
         }
         // 排他を外すのは、また指せるようになってから: 排他を待っていた次の取り込みが、片付いた音を指せない、とは断られないように。
-        self.placed.take_back();
+        if let Some(placed) = &mut self.placed {
+            placed.take_back();
+        }
         self.away = None;
     }
 }
@@ -152,9 +195,4 @@ impl Named {
 fn all(project: &Project) -> impl Iterator<Item = (AssetId, Identity)> + '_ {
     let assets = project.assets.iter();
     assets.map(|own| (own.id, own.source.content))
-}
-
-/// 写せなかったもの。
-pub(crate) fn left_of(sounds: Option<&mut (AssetsOf, Placed<Disk>)>) -> Vec<LeftFile> {
-    sounds.map_or_else(Vec::new, |(_, placed)| placed.take_left())
 }

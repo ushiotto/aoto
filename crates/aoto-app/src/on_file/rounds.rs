@@ -21,7 +21,6 @@ use std::sync::mpsc::channel;
 use std::time::Duration;
 
 use aoto_core::Session;
-use aoto_file::assets::Ready;
 use aoto_file::sounds::Token;
 use aoto_file::{Edited, Identity};
 use aoto_ipc::{Request, View};
@@ -109,7 +108,7 @@ fn begun(
 /// 先を越された回が、写し終えていたもの。フォルダの排他も持ったままなので、次の回まで、ほかの取り込みには越されない。
 struct Left {
     source: Source,
-    made: Made<Ready<Disk>>,
+    made: Made,
 }
 
 impl Left {
@@ -119,7 +118,7 @@ impl Left {
     }
 
     /// 次の回が写すのも同じものなら、それ。違えば手放す (書きかけは消える)。
-    fn usable(left: Option<Self>, wanted: Option<&Source>) -> Option<Made<Ready<Disk>>> {
+    fn usable(left: Option<Self>, wanted: Option<&Source>) -> Option<Made> {
         let left = left.filter(|left| wanted == Some(&left.source))?;
         Some(left.made)
     }

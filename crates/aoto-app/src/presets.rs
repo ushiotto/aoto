@@ -22,7 +22,7 @@ use aoto_core::{
     PadPlan, ParamHome, ParamId, ParamValue, Project, Rack, RackChainId, RackId, RackPlan, RackRef,
     Track, TrackId, TrackRef, TrackRole, WaveTable,
 };
-use aoto_file::assets::{Ready, Task};
+use aoto_file::assets::Task;
 use aoto_file::library::{
     Entry, Library, LibraryError, LibraryHome, PresetName, Seen, Sighting, SoundUse as Use,
 };
@@ -169,7 +169,7 @@ pub(crate) fn fetch(
     name: &str,
     folder: AssetsOf,
     task: Task<'_, Disk>,
-) -> Result<Made<Ready<Disk>>, Error> {
+) -> Result<Made, Error> {
     let library = home.library()?;
     let preset = library.read(name)?;
     let wanted = preset.sounds();

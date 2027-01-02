@@ -4,14 +4,16 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use aoto_app::{Error, Work};
 use aoto_core::{AssetSource, Command, CommandError, MAX_ASSETS};
-use aoto_file::{Disk, Identify, Identity};
+use aoto_file::{Dir, Disk, Files as _, Identify, Identity};
 use aoto_ipc::{AssetStatus, JobId, Request};
-use aoto_props::Locked;
+use aoto_props::{Locked, Over};
 
-use crate::jobs::Scene;
+use crate::jobs::{Kind, Scene};
 use crate::studio::*;
 use crate::touches::{ask, drafts, set, Setting, SETTINGS};
 
@@ -217,4 +219,55 @@ fn a_refused_edit_does_not_take_a_sound_from_under_its_reference() {
     assert!(error.contains("at most"), "{error}");
     assert_eq!(app.document().session(), &before);
     assert!(path.exists());
+}
+
+/// 名前を付けたあとの、フォルダの書き出しだけが失敗するディスク。
+#[derive(Clone, Default)]
+struct FailsToSync(Arc<AtomicBool>);
+
+aoto_props::files!(FailsToSync);
+impl Over for FailsToSync {
+    fn sync_dir(&self, dir: &Dir) -> std::io::Result<()> {
+        if self.0.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("not flushed"));
+        }
+        Disk.sync_dir(dir)
+    }
+}
+
+/// 置く途中で失敗した音も、取り下げるかを決めるのは錠の中: そのあいだに指されていたら残し、いなければ消す。
+#[test]
+fn a_sound_whose_placing_failed_half_way_is_judged_under_the_lock_too() {
+    for named in [false, true] {
+        let files = FailsToSync::default();
+        let mut scene = Scene::on(Kind::Import, 5_000, files.clone());
+        let song = scene.workspace.at("songs/one.aoto");
+        let before = sounds(&song);
+        let (_, work) = scene.begin();
+        let copied = work.prepare();
+        files.0.store(true, Ordering::SeqCst);
+        let finished = copied.placed();
+        files.0.store(false, Ordering::SeqCst);
+        let placed: Vec<PathBuf> = sounds(&song).difference(&before).cloned().collect();
+        assert_eq!(placed.len(), 1);
+        if named {
+            run(&mut scene.app, &dispatch(naming(&placed[0])));
+        }
+        let error = scene.app.execute(finished).expect_err("not flushed");
+        assert!(error.to_string().contains("not flushed"), "{error}");
+        assert_eq!(placed[0].exists(), named);
+        assert_eq!(drafts(&scene.workspace), [] as [PathBuf; 0]);
+    }
+}
+
+/// アプリに渡らずに手放された仕事の音は、残す: 指されているかを、もう誰も言えない。使われていなければ、片付けが見つける。
+#[test]
+fn a_finished_job_that_never_reaches_the_app_leaves_its_sound() {
+    let mut scene = Scene::on(Kind::Import, 5_000, Disk);
+    let song = scene.workspace.at("songs/one.aoto");
+    let before = sounds(&song).len();
+    let (_, work) = scene.begin();
+    drop(work.run());
+    assert_eq!(sounds(&song).len(), before + 1);
+    assert_eq!(drafts(&scene.workspace), [] as [PathBuf; 0]);
 }

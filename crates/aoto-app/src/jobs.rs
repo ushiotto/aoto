@@ -51,7 +51,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aoto_core::{AssetId, AssetSource, Beats, Revision, SceneId, TakeTurn, TimeSignature, TrackId};
-use aoto_file::assets::{self, Located, Placed, Ready, Restorable, Survey, Task};
+use aoto_file::assets::{self, Located, Ready, Restorable, Survey, Task};
 use aoto_file::recovery::Recovered;
 use aoto_file::sounds::Token;
 use aoto_file::takes::{Hold, Listing, Takes};
@@ -70,7 +70,7 @@ use crate::imports::Landing;
 use crate::keeping::Shared;
 use crate::midi_export::MidiWriting;
 use crate::midi_files::{MidiClip, MidiWant};
-use crate::placing::{Copied, Made, Named};
+use crate::placing::{Copied, Laid, Made, Named};
 use crate::presets::{fetch, Act, PresetReady, Spot};
 use crate::several::Landings;
 use crate::table_cuts::{TableCutting, TableReady};
@@ -293,11 +293,13 @@ pub(crate) struct TakeReady {
 
 /// 準備の終わった仕事。[`crate::App::execute`] に渡すと、確定する (か、やめた・失敗したことが記録される)。
 ///
-/// 渡さずに手放すと、書きかけは消えるが、`App` は仕事が進んでいると思ったままになる。
+/// 渡さずに手放すと、`App` は仕事が進んでいると思ったままになる。置いた音は、残る: もう指されているかもしれない。
 #[must_use = "App::execute に渡すまで、仕事は終わらない"]
 pub struct Finished {
     pub(crate) id: JobId,
-    pub(crate) outcome: Result<Made<Placed<Disk>>, Error>,
+    pub(crate) outcome: Result<Prepared, Error>,
+    /// 準備が置いた音。準備が失敗していても、途中まで置いたもの。
+    pub(crate) sounds: Option<Laid>,
 }
 
 impl Finished {
@@ -316,7 +318,7 @@ impl Work {
     }
 
     /// 準備を、前に済ませた `made` で済ませる。
-    pub(crate) fn with(self, made: Made<Ready<Disk>>) -> Copied {
+    pub(crate) fn with(self, made: Made) -> Copied {
         Copied {
             id: self.id,
             files: self.files,
@@ -352,11 +354,7 @@ impl Work {
 
 impl Plan {
     /// `job` は、`task` のものと同じ。
-    fn prepare(
-        self,
-        task: Task<'_, Disk>,
-        job: &Arc<Progress>,
-    ) -> Result<Made<Ready<Disk>>, Error> {
+    fn prepare(self, task: Task<'_, Disk>, job: &Arc<Progress>) -> Result<Made, Error> {
         let with = |what, of, ready| Made {
             what,
             sounds: Some((of, ready)),

@@ -60,6 +60,12 @@ impl<F: Files> Ready<F> {
     ///
     /// [`Ready::commit`] と同じ。
     pub fn place(self, folder: &AssetFolder) -> Result<Placed<F>, FileError> {
+        let (placed, done) = self.lay(folder);
+        done.map(|()| placed)
+    }
+
+    /// [`Ready::place`] と同じ。ただし、途中で失敗しても、そこまでに名前を付けたものを返す: 取り下げてよいかを、呼び手が決める。
+    pub fn lay(self, folder: &AssetFolder) -> (Placed<F>, Result<(), FileError>) {
         let Self {
             writing,
             pieces,
@@ -73,24 +79,8 @@ impl<F: Files> Ready<F> {
             left,
             _held: held,
         };
-        let Some(writing) = &mut placed.writing else {
-            return Ok(placed);
-        };
-        belongs(&writing.files, folder, writing.dir())?;
-        let acts = pieces.iter().map(|piece| writing.recheck(piece));
-        let acts = acts.collect::<Result<Vec<Act>, FileError>>()?;
-        for (piece, act) in pieces.iter().zip(acts) {
-            // 失敗したら、ここまでに付けた名前は、`placed` を手放すときに取り下げる。
-            writing.place(piece, act)?;
-            if let Some(sealed) = piece.sealed.clone().filter(|_| act != Act::Use) {
-                placed.put.push((piece.content, sealed));
-            }
-        }
-        if pieces.iter().any(|piece| piece.sealed.is_some()) {
-            let synced = writing.files.sync_dir(writing.place.dir());
-            synced.map_err(FileError::io(writing.place.dir().path()))?;
-        }
-        Ok(placed)
+        let done = placed.fill(&pieces, folder);
+        (placed, done)
     }
 }
 
@@ -109,6 +99,28 @@ pub struct Placed<F: Files> {
 }
 
 impl<F: Files> Placed<F> {
+    /// 書きかけ `pieces` に、中身の名前を付ける。
+    fn fill(&mut self, pieces: &[Piece], folder: &AssetFolder) -> Result<(), FileError> {
+        let Some(writing) = &mut self.writing else {
+            return Ok(());
+        };
+        belongs(&writing.files, folder, writing.dir())?;
+        let acts = pieces.iter().map(|piece| writing.recheck(piece));
+        let acts = acts.collect::<Result<Vec<Act>, FileError>>()?;
+        for (piece, act) in pieces.iter().zip(acts) {
+            // 失敗したら、ここまでに付けた名前は、これを手放すときに取り下げる。
+            writing.place(piece, act)?;
+            if let Some(sealed) = piece.sealed.clone().filter(|_| act != Act::Use) {
+                self.put.push((piece.content, sealed));
+            }
+        }
+        if pieces.iter().any(|piece| piece.sealed.is_some()) {
+            let synced = writing.files.sync_dir(writing.place.dir());
+            synced.map_err(FileError::io(writing.place.dir().path()))?;
+        }
+        Ok(())
+    }
+
     /// 取り下げずに残すものを決める: `named` は、もう誰かが指しているので、手放しても消さない。返すのは、手放すと消すもの。
     pub fn spare(&mut self, named: &BTreeSet<Identity>) -> BTreeSet<Identity> {
         self.put.retain(|(content, _)| !named.contains(content));
