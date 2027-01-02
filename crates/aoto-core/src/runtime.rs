@@ -44,6 +44,8 @@
 //! aoto_core::Runtime::default().reconcile(&project, &project);
 //! ```
 
+mod course;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
@@ -55,6 +57,7 @@ use crate::overrides::{self, Hand, Override, ResumeScope, Sounding};
 use crate::project::{Clip, Project, Track};
 use crate::time::Beats;
 use crate::transport::TransportState;
+use course::Course;
 
 /// エンジンがまだ受け取っていない起動・停止の、トラックごとの上限。
 pub const MAX_PENDING_LAUNCHES: usize = 32;
@@ -270,16 +273,6 @@ pub struct TrackSource {
     pub next: Option<SourceKind>,
     /// それが起きる拍 (曲の上)。エンジンがまだ決めていなければ `null`。
     pub target: Option<f64>,
-}
-
-/// トラック 1 つの、エンジンの報告に、まだ当たっていない依頼を重ねたもの ([`Runtime::course`])。
-pub(crate) struct Course<'a> {
-    /// 鳴っている起動の、クリップと報告。
-    pub(crate) active: Option<(ClipId, ActiveReport)>,
-    /// 起動が鳴っていないとき、曲を鳴らしているか (でなければ、止めてある)。
-    pub(crate) in_song: bool,
-    /// 待っている依頼と、起きる拍。
-    queued: Option<(&'a LaunchRequest, Option<Beats>)>,
 }
 
 /// 「これを鳴らす」という指定。セッションを変えずに、鳴らしたときの状態を作る ([`Runtime::launching`])。
@@ -1313,61 +1306,6 @@ impl Runtime {
             // 受け取るものがなければ、待っている依頼は、同じトラックのあとの依頼に置き換えられる。
             !idle || entry.quantize == LaunchQuantize::None || is_last(entry)
         });
-    }
-
-    /// `track` の、いまの出所と、待っているもの。エンジンの報告に、まだ当たっていない依頼を順に重ねる。
-    pub(crate) fn course(
-        &self,
-        project: &Project,
-        report: &LaunchReport,
-        track: TrackId,
-    ) -> Course<'_> {
-        let requests = self.requests_of(track);
-        let lane = report.lanes.iter().find(|lane| lane.track == track);
-        let find = |launch: u64| {
-            let entry = requests.iter().find(|entry| entry.launch == launch)?;
-            (entry.action != LaunchAction::Cancelled).then_some(entry)
-        };
-        // 移った先が鳴っているなら、依頼のクリップが消えていても続く。移った先が消えたなら、エンジンが受け取れば止まる。
-        let sounding = |active: ActiveReport| match active.moved {
-            None => clip_of(find(active.launch)?),
-            Some(clip) => self.sounds_at(project, report, track, clip).then_some(clip),
-        };
-        let active = lane.and_then(|lane| lane.active);
-        let mut course = Course {
-            active: active.and_then(|active| Some((sounding(active)?, active))),
-            in_song: report.song_on(track).is_some(),
-            queued: lane
-                .and_then(|lane| lane.queued)
-                .and_then(|(launch, target)| Some((find(launch)?, Some(target)))),
-        };
-        for entry in requests
-            .iter()
-            .filter(|entry| entry.launch > report.applied)
-        {
-            match entry.action {
-                // 待たない依頼も、エンジンが受け取るまでは鳴っていない。
-                LaunchAction::Start { .. } | LaunchAction::Stop | LaunchAction::Return => {
-                    course.queued = Some((entry, None));
-                }
-                LaunchAction::Withdraw { launch } => {
-                    if course.queued.is_some_and(|own| own.0.launch == launch) {
-                        course.queued = None;
-                    } else if course.active.is_some_and(|own| own.1.launch == launch) {
-                        course.queued = Some((entry, None));
-                    }
-                }
-                LaunchAction::Cancelled => course.queued = None,
-                LaunchAction::Cut => {
-                    course = Course {
-                        active: None,
-                        in_song: true,
-                        queued: None,
-                    };
-                }
-            }
-        }
-        course
     }
 
     /// トラックの音の出所。曲を鳴らしていて、何も待っていないトラックは入らない。
