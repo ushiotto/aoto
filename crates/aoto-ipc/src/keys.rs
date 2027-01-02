@@ -70,8 +70,6 @@ pub struct KeySkipped {
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "snake_case")]
 pub enum KeyFixed {
-    /// 押した矢印の向きで、することが変わる。
-    Direction,
     /// macOS のメニューに、同じキーがある。
     Menu,
     /// ダイアログか、文字を打つ欄が要る。

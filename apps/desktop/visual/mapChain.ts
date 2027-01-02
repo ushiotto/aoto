@@ -4,7 +4,7 @@ import { open, sendsOf, takeReceived } from "./app";
 import { CONTROLS, describeControl } from "./controls";
 import type { Row } from "./featureMap";
 import { drag, pastNext, removeGestures, renameChain, typeIn } from "./mapActs";
-import { keyRows, type Gesture } from "./mapKeys";
+import { CROSS, keyRows, type Gesture } from "./mapKeys";
 import { SLICE, type Survey } from "./mapParts";
 import { presetSurveys } from "./mapPresets";
 import type { DIALOG_SCRIPTS } from "./scripts/dialogs";
@@ -69,9 +69,6 @@ async function gesturesOf(element: Locator, role: string): Promise<Gesture[]> {
 }
 
 export const PANEL = "section.chain";
-/** ラックの境を越えるキー。ラックのある台本で調べる (visual/mapRacks.ts)。 */
-export const CROSS = "⇧⌘↑ / ⇧⌘↓";
-
 /** 欄を開き、`index` 番めのデバイスのつまみを出す。 */
 async function openDevice(page: Page, state: Script, index: number) {
   await open(page, state, { lenient: true });
@@ -200,7 +197,7 @@ const keySurvey = (state: Script): Survey => ({
   items: async (page) => {
     await openDevice(page, state, 1);
     return keyRows("chain")
-      .filter(({ name }) => name !== CROSS)
+      .filter(({ name }) => !CROSS.has(name))
       .map(({ act, ...row }) => async () => {
         await takeReceived(page);
         await act(page);

@@ -16,13 +16,13 @@ export const LANES = [
     "envelope_draw",
     "エンベロープの点を足す・動かす (⇧ で細かく)",
     ["envelope_set_point", "envelope_move_point", "envelope_set"],
-    "エンベロープの欄へ Tab で移り、{envelope_previous} / {envelope_next} で点を選んで、矢印で動かす",
+    "エンベロープの欄へ Tab で移り、{envelope_previous} / {envelope_next} で点を選んで、{envelope_step_left} {envelope_step_right} {envelope_step_up} {envelope_step_down} で動かす",
   ),
   pointer(
     "envelope_bend_draw",
     "点のあいだの線を曲げる (⌥ を押しながら、線のあるところを上・下へ引く。2 度押すと、まっすぐに戻す)",
     ["envelope_set_point", "envelope_set"],
-    "エンベロープの欄で点を選び、⌥↑ / ⌥↓ (⇧ で細かく)",
+    "エンベロープの欄で点を選び、{envelope_bend_up} / {envelope_bend_down} (細かくは {envelope_bend_fine_up} / {envelope_bend_fine_down})",
   ),
   pointer(
     "envelope_bend_value",

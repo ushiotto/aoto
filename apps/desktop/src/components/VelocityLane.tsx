@@ -16,7 +16,7 @@ interface Props {
 /** 強さ (velocity) の欄。ノートごとに棒が 1 本立ち、上下にドラッグするか、フォーカスして ↑↓ で強さを変える。和音の棒は、横に並ぶ。 */
 export function VelocityLane({ clip, noteDrag, choice }: Props) {
   const { shortcutOf } = useKeyNames();
-  const keys = `${shortcutOf("note_louder")} で変える (${shortcutOf("note_louder_ten")} で 10 ずつ)`;
+  const keys = `${shortcutOf("note_louder_up", "note_louder_down")} で変える (${shortcutOf("note_louder_ten_up", "note_louder_ten_down")} で 10 ずつ)`;
   const { drag, shown, begin, handlers } = noteDrag;
   const moving = movingIn(drag);
   const lefts = velocityLefts(shown, clip.length_beats);

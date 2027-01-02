@@ -11,8 +11,6 @@ use super::key::Key;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, thiserror::Error)]
 #[serde(rename_all = "snake_case")]
 pub enum Fixed {
-    #[error("its arrow keys also say which way to go")]
-    Direction,
     #[error("the menu of macOS has the same keys")]
     Menu,
     #[error("dialogs and text fields need it")]

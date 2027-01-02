@@ -12,7 +12,7 @@ interface Props {
 /** 波形の上の、ワープのマーカーの帯。押すと足し、マーカーを押すと選んで、掴む。フォーカスは帯に 1 つだけ置く。 */
 export function MarkerStrip({ row, hand }: Props) {
   const { shortcutOf } = useKeyNames();
-  const keys = `${shortcutOf("warp_marker_previous")} / ${shortcutOf("warp_marker_next")} で選び、${shortcutOf("warp_marker_step")} で動かし (${shortcutOf("warp_marker_hop")} で打音の頭へ)、Enter で拍を打ち込み、${shortcutOf("warp_marker_remove")} で消す`;
+  const keys = `${shortcutOf("warp_marker_previous")} / ${shortcutOf("warp_marker_next")} で選び、${shortcutOf("warp_marker_step_left", "warp_marker_step_right")} で動かし (${shortcutOf("warp_marker_hop_left", "warp_marker_hop_right")} で打音の頭へ)、Enter で拍を打ち込み、${shortcutOf("warp_marker_remove")} で消す`;
   const id = useId();
   const path = useMemo(() => flagsPath(row), [row]);
   const { seen, hits } = row;

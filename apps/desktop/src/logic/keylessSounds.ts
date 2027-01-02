@@ -8,7 +8,7 @@ const IN_SAMPLER = `デバイスチェーンでサンプラーの「音を選ぶ
 const IN_TABLE = `デバイスチェーンでウェーブテーブルの表を own にして「表を選ぶ…」を開き、${TAB_THEN_ENTER}`;
 
 /** 空のスロットの欄にあるボタンへの行き方。 */
-const IN_SLOT = `オーディオトラックの空のスロットを矢印で選び、下の欄で、${TAB_THEN_ENTER}`;
+const IN_SLOT = `オーディオトラックの空のスロットを {slot_select_left} {slot_select_right} {slot_select_up} {slot_select_down} で選び、下の欄で、${TAB_THEN_ENTER}`;
 /** オーディオクリップの欄にあるボタンへの行き方。 */
 const IN_CLIP = `オーディオクリップを選び、下の欄で、${TAB_THEN_ENTER}`;
 
@@ -23,7 +23,7 @@ export const SOUNDS = [
     "clip_shape",
     "オーディオクリップの区間・始まり・ループ・フェード・音量・高さを変える",
     ["clip_set_region", "clip_set_start", "clip_set_loop", "clip_set_sound"],
-    "オーディオクリップを選び、下の欄のハンドルやつまみへ Tab で移り、矢印 (⇧ で細かく)",
+    "オーディオクリップを選び、下の欄のハンドルやつまみへ Tab で移り、{param_step_left} と {param_step_right} (細かくは {param_step_fine_left} と {param_step_fine_right})",
   ),
   request(
     "asset_import",

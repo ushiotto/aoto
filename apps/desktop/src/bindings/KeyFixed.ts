@@ -3,4 +3,4 @@
 /**
  * 操作のキーを替えられない理由。
  */
-export type KeyFixed = "direction" | "menu" | "dialog";
+export type KeyFixed = "menu" | "dialog";

@@ -1,10 +1,15 @@
 // トラックの見出しのキー (src/logic/keymap.ts の表の一部)。見出しのどのボタンにフォーカスがあっても、そのトラックに効く: 中身を
 // 決めるのは見出しの部品 (src/components/TrackHead.tsx)。同じキーは、マス目では、選んだクリップに効く (効く場所が違う)。
-import { cmd, DELETE, key, TAB_THEN_ENTER, type Operation } from "./keyPress";
+import { cmd, DELETE, key, TAB_THEN_ENTER, type Operation, type Produces } from "./keyPress";
+import { turns } from "./keyTurns";
+import type { LocalOp } from "./localOp";
 import { local } from "./localOps";
 
 const PICK = "フォーカスを移すだけ (CLI は、トラックを番号か ID で直に指す)";
 const head = "トラックの名前へ Tab で移り、キーを押す";
+
+const WHOLE = "グループは、中身ごと (ポインターなら、名前をドラッグ)";
+const move = (op: LocalOp): Produces => ({ kind: "pointer", commands: ["track_move"], how: head, build: local(op) });
 
 export const TRACK_KEYS = [
   {
@@ -23,19 +28,10 @@ export const TRACK_KEYS = [
     repeat: true,
     produces: { kind: "ui", reason: PICK, build: local("previous") },
   },
-  {
-    id: "track_move",
-    label: "トラックを 1 つ左・右へ動かす。グループは、中身ごと (ポインターなら、名前をドラッグ)",
-    chords: [cmd("ArrowLeft"), cmd("ArrowRight")],
-    areas: ["track"],
-    repeat: true,
-    produces: {
-      kind: "pointer",
-      commands: ["track_move"],
-      how: head,
-      build: (context) => local(context.key === "ArrowLeft" ? "move_back" : "move_next")(context),
-    },
-  },
+  ...turns("track_move", { areas: ["track"], held: { meta: true } }, [
+    { way: "left", label: `トラックを 1 つ左へ動かす。${WHOLE}`, produces: move("move_back") },
+    { way: "right", label: `トラックを 1 つ右へ動かす。${WHOLE}`, produces: move("move_next") },
+  ]),
   {
     id: "track_duplicate",
     label: "トラックを、中身ごとすぐ右に複製する (曲を鳴らしていれば、写しも鳴る)",
