@@ -198,7 +198,9 @@ pub(crate) enum FileAction {
     /// 使うなら、"offers" のどれか 1 つを、batch で 1 つの編集にする: clip-set-warp-tempo <TRACK> <SCENE> <bpm> と、"`first_frame`" があれば
     /// clip-set-start <TRACK> <SCENE> <`first_frame`>、"`length_beats`" があれば clip-set-length <TRACK> <SCENE> <`length_beats`>。
     /// 人が変えた長さとループを動かす使い方は、出ない。マーカーが 3 つ以上あるクリップには、どれも出ない。
-    /// 読み込めていない音 (show の "samples" が ready でない) なら断る
+    /// 上限に入らず、少しずつ読む音 (show の "samples" が streamed) なら、ファイルを読む仕事になり、終わるまで待つ (やめるのは job-cancel)。
+    /// そのときは "streamed" が付き、"offers" は出ない: ワープには、音のまるごとがメモリに要る。聞くのは区間の頭から 4 時間までで、途中までなら
+    /// "`heard_until`" に、聞いたところの終わりのフレームが出る。どちらでもない音なら断る
     ClipTempo {
         /// トラックの番号 (1 始まり) か id:<n>
         track: TrackRef,

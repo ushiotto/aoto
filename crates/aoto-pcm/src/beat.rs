@@ -13,9 +13,11 @@ mod curve;
 mod grid;
 mod period;
 
+use std::ops::Range;
+
 use aoto_core::SampleRate;
 
-use crate::HitFinder;
+use crate::{HitFinder, Piece, PAD_FRAMES};
 use curve::{Bands, Curve, PER_SECOND};
 
 /// 推定するテンポの範囲 (BPM)。外のテンポの音は、半分か倍として読む。
@@ -88,6 +90,22 @@ impl BeatFinder {
         self.hits.push(samples);
         let bands = &mut self.bands;
         crate::in_batches(samples, &mut 0, |samples| bands.push(samples));
+    }
+
+    /// 塊 `piece` の、フレーム `part` (塊の頭から) を、次の音として足す。[`crate::Pcm::beat`] が、まるごと置いた音から足すものと同じ。
+    pub fn push_piece(&mut self, piece: &Piece, part: &Range<usize>) {
+        let (left, right) = piece.padded();
+        let within = PAD_FRAMES + part.start..PAD_FRAMES + part.end;
+        let cut = |column: &[f32]| column.get(within.clone()).unwrap_or_default().to_vec();
+        let (left, right) = (cut(left), right.map(cut));
+        let samples: Vec<f64> = match right {
+            None => left.into_iter().map(f64::from).collect(),
+            Some(right) => {
+                let frames = left.into_iter().zip(right);
+                frames.flat_map(|(l, r)| [l, r]).map(f64::from).collect()
+            }
+        };
+        self.push(&samples);
     }
 
     /// 推定する。

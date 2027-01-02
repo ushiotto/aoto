@@ -397,6 +397,7 @@ impl App {
             takes: work.takes.clone(),
             presets: work.presets.clone(),
             sounds: work.sounds.clone(),
+            clip_tempo: work.clip_tempo.clone(),
             keys: work.keys.clone(),
             exported: work.exported.clone(),
             bounced: work.bounced.clone(),

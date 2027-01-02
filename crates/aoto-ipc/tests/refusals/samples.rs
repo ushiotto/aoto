@@ -865,6 +865,10 @@ pub fn of_the_app() -> Vec<AppReason> {
         name: "kick.wav".to_owned(),
         why,
     }));
+    all.extend(states.map(|why| AppReason::SoundNotHeard {
+        name: "kick.wav".to_owned(),
+        why,
+    }));
     let audio = [
         AudioRefusalReason::NeedsApp,
         AudioRefusalReason::EmptyChange,

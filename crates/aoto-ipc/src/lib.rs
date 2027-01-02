@@ -162,6 +162,7 @@ pub use summary::{
 pub use table_cut::{TableCutOrder, TableCutReport, TableCycle, TableSource, TableWave};
 pub use tempo::{
     ClipTempo, NoTempo, SoundTempo, TempoEstimate, TempoMatch, TempoOffer, TempoSource,
+    MOST_HEARD_SECONDS,
 };
 pub use touch::{
     HandGrip, HandMove, InvalidHandGrip, MacroWritten, WriteRefusal, WriteRefusalReason, Writing,

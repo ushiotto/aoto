@@ -1,7 +1,12 @@
 //! クリップの音のテンポを尋ねる。答えるだけで、何も変えない。
 
+use aoto_app::{Read, STUCK_AFTER};
 use aoto_core::AudioClip;
-use aoto_ipc::{ClipTempo, NoTempo, TempoEstimate, TempoMatch, TempoOffer, TempoSource};
+use aoto_ipc::{
+    AppReason, ClipTempo, FailureKind, JobId, JobKind, NoTempo, TempoEstimate, TempoMatch,
+    TempoOffer, TempoSource,
+};
+use std::time::Duration;
 
 use super::*;
 
@@ -29,7 +34,11 @@ fn clicks() -> Vec<u8> {
 
 /// 4 つめのアセットが上の音の、シーンが 2 つあるオーディオトラック (1) と、ノートのトラック (2)。
 fn desk(name: &str, file: &str) -> Desk {
-    let mut desk = Desk::with_song(name, 0);
+    desk_within(name, file, SAMPLE_BUDGET_BYTES)
+}
+
+fn desk_within(name: &str, file: &str, budget: u64) -> Desk {
+    let mut desk = Desk::with_song_within(name, 0, budget);
     std::fs::write(desk.workspace.at(file), clicks()).expect("write");
     desk.run(&import(desk.workspace.at(file)));
     for command in loops() {
@@ -400,4 +409,164 @@ fn markers_set_by_hand_are_left_alone() {
     let found = told(&mut desk);
     assert!(matches!(found.estimate, TempoEstimate::Known { .. }));
     assert_eq!(found.offers, [] as [TempoOffer; 0]);
+}
+
+/// 長い音 (塊 19 個ぶん) が入らない上限。
+fn small() -> u64 {
+    aoto_pcm::resident_bytes(LEAD + BEAT * 32, 1) - 1
+}
+
+/// 上の音を、少しずつ読むアプリと、音を読む仕事の口。
+fn long_desk(name: &str) -> (Desk, Receiver<Read>) {
+    let mut desk = desk_within(name, "Loop 75bpm.wav", small());
+    let (reader, reads) = channel();
+    desk.app = desk.app.with_reader(reader);
+    desk.edit(place(1, 1, 4));
+    let view = desk.settle();
+    assert!(view
+        .samples
+        .iter()
+        .any(|own| own.state == SampleStatus::Streamed));
+    (desk, reads)
+}
+
+fn begin(desk: &mut Desk) -> JobId {
+    let view = desk.run(&ask(1, 1));
+    assert!(view.clip_tempo.is_none());
+    let read = view.read.expect("a read");
+    assert_eq!((Some(read.id), read.kind), (view.started, JobKind::Tempo));
+    read.id
+}
+
+fn ending(desk: &mut Desk, job: JobId) -> Result<View, aoto_ipc::Refusal> {
+    let answer = desk.app.execute(&Request::JobStatus { job });
+    answer.map_err(|error| aoto_app::refusal(&error))
+}
+
+/// 少しずつ読む音の推定は、まるごと置いた音のものと、どの区間でも同じ。違うのは、ワープの使い方を出さず、そう言うことだけ。
+#[test]
+fn a_streamed_clip_is_told_the_same_tempo_without_the_offers() {
+    let mut whole = desk("clip-tempo-whole", "Loop 75bpm.wav");
+    whole.edit(place(1, 1, 4));
+    whole.settle();
+    let mut long = desk_within("clip-tempo-long", "Loop 75bpm.wav", small());
+    long.edit(place(1, 1, 4));
+    long.settle();
+    let end = LEAD + BEAT * 32;
+    let known = std::cell::Cell::new(0);
+    let desks = std::cell::RefCell::new((whole, long));
+    let mut runner = proptest::test_runner::TestRunner::new(ProptestConfig::with_cases(24));
+    let parts = (0..end - 1_000, 1_000..end);
+    runner
+        .run(&parts, |(from, length)| {
+            let (whole, long) = &mut *desks.borrow_mut();
+            let region = Command::ClipSetRegion {
+                track: 1.into(),
+                scene: 1.into(),
+                start: from,
+                end: end.min(from + length),
+            };
+            let told = [whole, long].map(|desk| {
+                desk.edit(region.clone());
+                desk.settle();
+                told(desk)
+            });
+            let [whole, long] = told;
+            prop_assert!(!whole.streamed && long.streamed);
+            prop_assert_eq!(&long.offers, &[]);
+            if matches!(whole.estimate, TempoEstimate::Known { .. }) {
+                prop_assert!(!whole.offers.is_empty());
+                known.set(known.get() + 1);
+            }
+            let same = ClipTempo {
+                offers: Vec::new(),
+                streamed: true,
+                ..whole
+            };
+            prop_assert_eq!(long, same);
+            Ok(())
+        })
+        .expect("the same");
+    assert!(known.get() > 3, "テンポの分かる区間が少ない");
+}
+
+/// 仕事になり、文書は変えず、終わった答えは、あとから尋ねても同じ。
+#[test]
+fn a_streamed_clip_is_heard_by_a_job() {
+    let (mut desk, reads) = long_desk("clip-tempo-job");
+    let before = desk.app.document().clone();
+    let job = begin(&mut desk);
+    assert!(ending(&mut desk, job).expect("going").clip_tempo.is_none());
+    let done = desk.app.execute(reads.try_recv().expect("a read").run());
+    let done = done.expect("heard");
+    let found = done.clip_tempo.expect("an answer");
+    assert!(matches!(found.estimate, TempoEstimate::Known { .. }));
+    assert_eq!(found.heard_until, None);
+    assert_eq!(done.read, None);
+    assert_eq!(*desk.app.document(), before);
+    let again = ending(&mut desk, job).expect("done");
+    assert_eq!(again.clip_tempo, Some(found));
+    assert!(desk.app.view().clip_tempo.is_none());
+}
+
+/// やめる、新しい頼みが代わる、ディスクが答えない: どれも、スレッドを待たずに答える。
+#[test]
+fn the_hearing_of_a_streamed_clip_can_be_stopped() {
+    let (mut desk, reads) = long_desk("clip-tempo-stop");
+    let first = begin(&mut desk);
+    let hung = reads.try_recv().expect("a read");
+    let second = begin(&mut desk);
+    let replaced = ending(&mut desk, first).expect_err("replaced");
+    assert_eq!(replaced.kind, FailureKind::Replaced);
+    desk.run(&Request::JobCancel { job: Some(second) });
+    let cancelled = ending(&mut desk, second).expect_err("cancelled");
+    assert_eq!(cancelled.kind, FailureKind::Cancelled);
+    assert!(desk.app.execute(hung.run()).is_err());
+    assert!(reads.try_recv().is_err(), "やめた頼みが、読まれる");
+
+    let third = begin(&mut desk);
+    let hung = reads.try_recv().expect("a read");
+    let mut now = Duration::ZERO;
+    while now <= STUCK_AFTER {
+        now += Duration::from_millis(50);
+        desk.app.tend_lanes(now);
+    }
+    let stuck = ending(&mut desk, third).expect_err("no answer");
+    assert_eq!(stuck.kind, FailureKind::NotAnswering);
+    assert!(matches!(
+        desk.app.execute(&ask(1, 1)),
+        Err(aoto_app::Error::NotAnswering)
+    ));
+    assert!(desk.app.execute(hung.run()).is_err());
+    begin(&mut desk);
+}
+
+/// 変わったファイルも、なくなったファイルも、聞かずに、音の名前とわけを言う。
+#[test]
+fn a_streamed_sound_that_is_gone_or_changed_is_not_heard() {
+    let (mut desk, reads) = long_desk("clip-tempo-harm");
+    let stored = desk.stored("Loop 75bpm.wav");
+    let mut bytes = std::fs::read(&stored).expect("read");
+    let at = bytes.len() / 2;
+    bytes[at] ^= 1;
+    for (gone, expected) in [
+        (false, SampleStatus::Damaged),
+        (true, SampleStatus::Missing),
+    ] {
+        let job = begin(&mut desk);
+        if gone {
+            std::fs::remove_file(&stored).expect("remove");
+        } else {
+            std::fs::write(&stored, &bytes).expect("write");
+        }
+        let read = reads.try_recv().expect("a read");
+        assert!(desk.app.execute(read.run()).is_err());
+        let refused = ending(&mut desk, job).expect_err("not heard");
+        let why = refused.app.map(|why| *why);
+        let named = AppReason::SoundNotHeard {
+            name: "Loop 75bpm.wav".to_owned(),
+            why: expected,
+        };
+        assert_eq!(why, Some(named));
+    }
 }

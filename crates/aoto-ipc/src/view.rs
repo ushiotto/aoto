@@ -300,7 +300,8 @@ impl View {
         self.asset_help = asset_help;
         self.sample_outline = sample_outline;
         self.table_outline = table_outline;
-        self.clip_tempo = clip_tempo;
+        // 仕事の答え (少しずつ読む音) は、もう入っている。
+        self.clip_tempo = clip_tempo.or_else(|| self.clip_tempo.take());
     }
 }
 

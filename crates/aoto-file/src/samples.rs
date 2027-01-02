@@ -12,11 +12,16 @@
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::{BufReader, Read};
+use std::ops::Range;
 use std::path::Path;
+use std::sync::Arc;
 
 use aoto_audiofile::WavReader;
 use aoto_core::{asset_file_name, AssetSource, SampleRate};
-use aoto_pcm::{resident_bytes, Loader, Pcm, Piece, Seal, Survey, Surveyor};
+use aoto_pcm::{
+    resident_bytes, Beat, BeatFinder, Loader, NoBeat, Pcm, Piece, Seal, Survey, Surveyor,
+    PIECE_FRAMES,
+};
 use sha2::{Digest, Sha256};
 
 use crate::assets::{AssetError, AssetFolder, Original};
@@ -115,6 +120,44 @@ impl AssetFolder {
             let same = survey.knows(&piece, seal(&piece));
             same.then_some(piece).ok_or(Unloaded::Damaged)
         })
+    }
+
+    /// `survey` を作った音 `source` の、フレーム `part` を聞いて、テンポと 1 拍めを推定する。1 拍めは、`part` の頭から数える。答えは、
+    /// まるごと置いた音のもの ([`Pcm::beat`]) と同じで、持つのは塊 1 つと、[`BeatFinder`] だけ。長くかかる。
+    ///
+    /// 進み具合は、聞くフレームのうち聞き終えたぶん (ファイルの大きさに直して)。
+    ///
+    /// # Errors
+    ///
+    /// 塊を 1 つでも読めないとき ([`AssetFolder::piece`])、やめると言われたとき。
+    pub fn beat(
+        &self,
+        files: &(impl Files + ?Sized),
+        source: &AssetSource,
+        (survey, part): (&Survey, &Range<usize>),
+        progress: &Arc<Progress>,
+    ) -> Result<Result<Beat, NoBeat>, Unloaded> {
+        let finder = BeatFinder::new(source.channels, survey.rate());
+        let mut finder = finder.ok_or(Unloaded::Damaged)?;
+        let end = part.end.min(survey.frames());
+        let bytes = |frames: usize| {
+            let whole = u128::from(source.frames).max(1);
+            let share = u128::from(source.content.bytes()) * frames as u128 / whole;
+            u64::try_from(share).unwrap_or(u64::MAX)
+        };
+        progress.expect(bytes(end.saturating_sub(part.start)));
+        let mut at = part.start;
+        while at < end {
+            let index = at / PIECE_FRAMES;
+            let head = index * PIECE_FRAMES;
+            let to = end.min(head + PIECE_FRAMES);
+            let own = Progress::within(progress);
+            let piece = self.piece(files, source, (survey, index), &own)?;
+            finder.push_piece(&piece, &(at - head..to - head));
+            progress.advance(bytes(to - part.start) - bytes(at - part.start));
+            at = to;
+        }
+        Ok(finder.finish())
     }
 
     /// アセット `source` を頭から 1 度だけ読み、`make` で作ったものに `push` で渡す。返すのは、読んだバイト列の指紋が、参照の
