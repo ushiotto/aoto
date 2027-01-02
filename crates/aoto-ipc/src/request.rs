@@ -730,6 +730,7 @@ requests! {
     /// `seen` は `sound_search` の答えのもの: 書けば、いまもそのファイルのときだけ鳴らす。鳴るのは、いつも最後の頼みだけ。
     /// 大きさ ([`PreviewSettings::level_db`]) を掛けても 0 dBFS を超えるところがあれば、その手前で止める
     /// ([`PreviewState::TooLoud`])。`over` なら、止めずに、そのままの大きさで鳴らす。
+    /// 曲に合わせる設定 ([`PreviewSettings::follow_tempo`]) で、曲が動いていれば、曲の次の境界を待つ ([`PreviewState::Waiting`])。
     ///
     /// 出力が動いていないとき ([`AudioRefusalReason::NotPlaying`])、録音しているとき ([`AudioRefusalReason::Recording`])、
     /// 前の音のディスクがまだ答えないとき ([`AudioRefusalReason::SoundNotAnswering`]) は断る。
