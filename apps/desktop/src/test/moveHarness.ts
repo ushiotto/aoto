@@ -1,5 +1,5 @@
 // クリップを運ぶ画面のテストの土台: 移す・写す・複製するを、本物と同じ前提と断り方で中身に当てるアプリ役と、スロットの上のポインター。
-import { clipsOf } from "../logic/clips";
+import { knownClips } from "../logic/clips";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import * as api from "../api";
@@ -31,7 +31,7 @@ const idOf = (ref: ClipRef): number => {
 const put = (current: Project, id: number, row: number, made: Clip | null): Project => ({
   ...current,
   tracks: current.tracks.map((one) =>
-    one.id === id ? { ...one, clips: slots(clipsOf(one).with(row, made && summaryOf(made))) } : one,
+    one.id === id ? { ...one, clips: slots(knownClips(one).with(row, made && summaryOf(made))) } : one,
   ),
 });
 
@@ -40,7 +40,7 @@ function carried(current: Project, command: Command): Project | null {
   if (command.type !== "clip_move" && command.type !== "clip_copy" && command.type !== "clip_duplicate") return current;
   const from = current.tracks.find((one) => one.id === idOf(command.track));
   if (!from) return null;
-  const clips = clipsOf(from);
+  const clips = knownClips(from);
   const row = clips.findIndex((one) => one?.id === idOf(command.scene));
   const source = wholeOf(clips[row]);
   if (!source) return null;
@@ -49,7 +49,8 @@ function carried(current: Project, command: Command): Project | null {
       ? { track: from.id, row: clips.findIndex((one, index) => index > row && one === null) }
       : { track: idOf(command.to_track), row: current.scenes.findIndex(({ id }) => id === idOf(command.to_scene)) };
   const target = current.tracks.find((one) => one.id === to.track);
-  if (!target || clipsOf(target)[to.row] !== null || (target.role === "audio") !== (from.role === "audio")) return null;
+  if (!target || knownClips(target)[to.row] !== null || (target.role === "audio") !== (from.role === "audio"))
+    return null;
   if (command.type === "clip_move") return put(put(current, from.id, row, null), to.track, to.row, source);
   return put(current, to.track, to.row, { ...source, id: 200 });
 }

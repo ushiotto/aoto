@@ -1,4 +1,4 @@
-import { clipsOf } from "./clips";
+import { knownClips } from "./clips";
 import { expect, test } from "vitest";
 import { clip, project, track, view } from "../test/fixtures";
 import { dropScene, hoverScene, inOrder, orderOf, type SceneDrag } from "./sceneDrag";
@@ -36,6 +36,6 @@ test("the clips of every track go with their scene, and a return without slots s
   const shown = view({ project: project({ scenes, tracks: [track({ clips }), track({ id: 11, clips: [] })] }) });
   const turned = inOrder(shown, [3, 1, 2]).project;
   expect(orderOf(turned)).toEqual([3, 1, 2]);
-  expect(turned.tracks.map((own) => clipsOf(own).map((one) => one?.id))).toEqual([[52, 50, undefined], []]);
+  expect(turned.tracks.map((own) => knownClips(own).map((one) => one?.id))).toEqual([[52, 50, undefined], []]);
   expect(inOrder(shown, [1, 2, 3])).toBe(shown);
 });

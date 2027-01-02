@@ -9,12 +9,14 @@ import type {
   PlacedClipSummary,
   PlacementSummary,
   Project,
+  SceneId,
   TimeSignature,
   Track,
 } from "../types";
 import type { Intent } from "./action";
 import { assetOf, formatText } from "./sampler";
 import { meterOf, signatureAt } from "./timed";
+import { lacksLists } from "./toldLists";
 
 /** ノートのクリップ。 */
 export type NoteClip = Extract<Clip, { notes: Note[] }>;
@@ -38,10 +40,21 @@ export const takesNotes = ({ role }: Pick<Track, "role">): boolean => role === "
 /** 入力の音を聞けるトラックか (音声を録るトラック)。 */
 export const hearsInput = ({ role }: Pick<Track, "role">): boolean => role === "audio";
 
-/** トラックのスロットのクリップを、シーンの順に。まだ分からなければ、空の並び: どのクリップも見つからない。空のスロットと分けるなら {@link knowsSlots}。 */
-export const clipsOf = ({ clips }: Pick<Track, "clips">): readonly (ClipSummary | null)[] => clips.list ?? [];
-/** スロットの中身が分かっているか。分からないあいだは、起動も、上書きも、消すこともさせない。 */
-export const knowsSlots = ({ clips }: Pick<Track, "clips">): boolean => clips.list !== null;
+type InSlots = readonly (ClipSummary | null)[];
+/**
+ * トラックのスロットのクリップを、シーンの順に。まだ分からなければ null: 「空」とも「もう無い」とも言えないので、起動も、上書きも、消すことも
+ * させず、そうだと言わない。見つからなくても困らないところだけ、{@link knownClips} を使う。
+ */
+export const clipsOf = ({ clips }: Pick<Track, "clips">): InSlots | null => clips.list;
+/** 分かっているクリップだけ。見つからなくても「無い」とは言えないので、無いときに何かを言うか、するなら、{@link clipsOf} を使う。 */
+export const knownClips = (track: Pick<Track, "clips">): InSlots => clipsOf(track) ?? [];
+
+/** シーン `id` の行にあるクリップ (トラックの順)。分からないトラックが 1 つでもあれば null。 */
+export function clipsInRow({ scenes, tracks }: Project, id: SceneId): ClipSummary[] | null {
+  const at = scenes.findIndex((scene) => scene.id === id);
+  const rows = tracks.map((track) => clipsOf(track));
+  return rows.includes(null) ? null : rows.flatMap((clips) => clips?.[at] ?? []);
+}
 
 /** トラックの曲に置いてある、クリップ `id` の配置。無いか、曲の並びがまだ届いていなければ undefined。 */
 export const placementIn = ({ song }: Track, id: ClipId): PlacementSummary | undefined =>
@@ -50,11 +63,15 @@ export const placementIn = ({ song }: Track, id: ClipId): PlacementSummary | und
 /** クリップ `id` (要約) と、いまあるトラック。スロットのものも、曲に置いたものも。もう無ければ null。 */
 export function clipIn(project: Project, id: ClipId): { track: Track; clip: ClipSummary | PlacedClipSummary } | null {
   for (const track of project.tracks) {
-    const clip = clipsOf(track).find((one) => one?.id === id) ?? placementIn(track, id)?.clip;
+    const clip = knownClips(track).find((one) => one?.id === id) ?? placementIn(track, id)?.clip;
     if (clip) return { track, clip };
   }
   return null;
 }
+
+/** クリップ `id` があるか、まだ読んでいない並びにあるかもしれない。「もう無い」と言えるのは、これが偽のときだけ。 */
+export const mayBeThere = (project: Project, id: ClipId): boolean =>
+  clipIn(project, id) !== null || lacksLists(project);
 
 /** クリップ `id` の中身。`project` が持っている中身が、このクリップのものでなければ null (src/logic/openClip.ts)。 */
 export const contentOf = ({ open }: Project, id: ClipId): Clip | null => (open?.id === id ? open : null);

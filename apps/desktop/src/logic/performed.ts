@@ -49,7 +49,8 @@ export function clipsSoFar(performed: Performed | null, counted: boolean): numbe
 export function performedName({ tracks }: Project, track: TrackId, clip: ClipId | null): string {
   if (clip === null) return "";
   const own = tracks.find(({ id }) => id === track);
-  return (own && clipsOf(own))?.find((one) => one?.id === clip)?.name ?? "消したクリップ";
+  const clips = own ? clipsOf(own) : [];
+  return clips === null ? "読んでいるクリップ" : (clips.find((one) => one?.id === clip)?.name ?? "消したクリップ");
 }
 
 /** 終わった区間 1 つの絵。`clip` が無ければ、空くところ。 */

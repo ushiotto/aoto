@@ -112,3 +112,32 @@ test("an open clip that changed unseen is not edited from what was drawn: the ap
   await deliver();
   expect(requests()).toMatchObject([{ expected_revision: 0, command: { type: "note_move", note: { id: 101 } } }]);
 });
+
+const sceneRow = () => document.querySelector<HTMLElement>("[data-scene] .scene-number") ?? document.body;
+const question = () => screen.getByRole("alertdialog");
+
+test("a scene is not removed while it is not known which clips go with it, and is asked about again after", async () => {
+  const deliver = await loseSlots();
+  sceneRow().focus();
+  fireEvent.keyDown(sceneRow(), { key: "Delete" });
+  expect(question().textContent).toContain("読んでいます");
+  fireEvent.click(screen.getByRole("button", { name: "Yes" }));
+  await settled();
+  expect(requests()).toEqual([]);
+  await deliver();
+  expect(requests()).toEqual([]);
+  expect(question().textContent).toContain("(2)?");
+  fireEvent.click(screen.getByRole("button", { name: "Yes" }));
+  await settled();
+  expect(sent()).toMatchObject({ type: "scene_remove", scene: { id: 1 } });
+});
+
+test("a question about a scene that was open before is not answered by what was known then", async () => {
+  sceneRow().focus();
+  fireEvent.keyDown(sceneRow(), { key: "Delete" });
+  expect(question().textContent).toContain("Remove (2)?");
+  await loseSlots();
+  fireEvent.click(screen.getByRole("button", { name: "Yes" }));
+  await settled();
+  expect(requests()).toEqual([]);
+});

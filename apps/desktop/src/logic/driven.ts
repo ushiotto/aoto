@@ -1,6 +1,6 @@
 // いま、エンベロープ (クリップのものと、曲の時間の線) が動かしている値と、手で上書きした値。つまみは、鳴っている値 (src/logic/moving.ts) を見せ、
 // 印を付けて、なぜかを言う。手で動かすと、その値が鳴り、線に戻すまで (か、次の起動まで) 上書きの印になる。決まりは Rust の `aoto_core::driven_values` と `Playhead::sounding` (driven.test.ts が突き合わせる)。
-import { clipsOf } from "./clips";
+import { knownClips } from "./clips";
 import type {
   ClipId,
   EnvelopeTarget,
@@ -141,7 +141,7 @@ function songLinesOf({ project, playhead }: Seen): readonly Moving[] {
 function clipLinesOf({ project, playhead }: Seen): readonly Moving[] {
   return soundingIn(playhead).flatMap(({ track: id, clip }) => {
     const track = project.tracks.find((one) => one.id === id);
-    const playing = (track && clipsOf(track))?.find((one) => one?.id === clip);
+    const playing = (track && knownClips(track))?.find((one) => one?.id === clip);
     return track && playing ? [{ host: id, racks: track.racks, lines: playing.envelopes ?? [] }] : [];
   });
 }

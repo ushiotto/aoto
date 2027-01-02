@@ -17,7 +17,7 @@ import type {
   View,
 } from "../types";
 import type { Intent, ScreenCommand } from "./action";
-import { clipsOf, contentOf, hasClips, knowsSlots, placementIn, takesNotes } from "./clips";
+import { clipsOf, contentOf, hasClips, knownClips, placementIn, takesNotes } from "./clips";
 
 /** デバイスのチェーンの持ち主の名前: トラック (リターン・グループも) の ID か、マスター。 */
 export type HostId = Host<TrackId>;
@@ -75,8 +75,8 @@ export const ROLE_NAMES: Readonly<Record<TrackRole, string>> = {
  * 見分けられず、押すと、そこにあるクリップを知らずに変えてしまう。スロットが「まだあるか」は {@link isSlotThere}。
  */
 export function slotsOf(track: Track, scenes: readonly Scene[]): SlotView[] {
-  if (!hasClips(track) || !knowsSlots(track)) return [];
   const clips = clipsOf(track);
+  if (!hasClips(track) || clips === null) return [];
   return scenes.map((scene, index) => ({ scene, clip: clips[index] ?? null, number: index + 1 }));
 }
 
@@ -96,10 +96,10 @@ export function slotAt(project: Project, at: Slot): { track: Track; slot: SlotVi
 export const isSlotThere = ({ tracks, scenes }: Project, at: Slot): boolean =>
   tracks.some((track) => track.id === at.track && hasClips(track)) && scenes.some(({ id }) => id === at.scene);
 
-/** クリップ `clip` のあるスロット。もう無ければ null。 */
+/** クリップ `clip` のあるスロット。もう無いか、分からなければ null。 */
 export function slotOf(project: Project, clip: ClipId): Slot | null {
   for (const track of project.tracks) {
-    const scene = project.scenes[clipsOf(track).findIndex((one) => one?.id === clip)];
+    const scene = project.scenes[knownClips(track).findIndex((one) => one?.id === clip)];
     if (scene) return { track: track.id, scene: scene.id };
   }
   return null;
@@ -137,7 +137,7 @@ export function openClip(
 export function isUnknown({ tracks }: Project, selected: Chosen | null): boolean {
   const track = selected && tracks.find(({ id }) => id === selected.track);
   if (!track) return false;
-  return isPlaced(selected) ? track.song?.list === null : !knowsSlots(track);
+  return isPlaced(selected) ? track.song?.list === null : clipsOf(track) === null;
 }
 
 /** {@link openClip} の、中身の全部。まだ中身を読んでいなければ null。 */

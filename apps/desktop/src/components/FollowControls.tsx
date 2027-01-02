@@ -60,8 +60,8 @@ interface PanelProps extends Omit<Props, "children"> {
 function FollowPanel({ id, track, clip, target, run, close }: PanelProps) {
   // 「やめる」(Escape) で、欄を閉じる。
   const keys = useKeyTarget({ cancel: close });
-  const { options, labels } = deedChoices(track);
   const { follow } = clip.launch;
+  const { options, labels } = deedChoices(track, follow);
   return (
     <section id={id} className="follow-panel launch" aria-label="フォローアクションの設定" {...keys}>
       <FollowFields

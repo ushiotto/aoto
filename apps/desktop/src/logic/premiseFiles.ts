@@ -3,7 +3,7 @@
 // 何を当てにしているかを書き、確かめたもの ({@link Stated}) しか送れないようにする。
 import type { Request, View } from "../types";
 import { sameAsset } from "./premiseParts";
-import { blankThere, emptyThere, intoObjection, recordObjection, SLOT_TAKEN, spreadObjection } from "./premiseInto";
+import { blankThere, emptyThere, intoObjection, recordObjection, slotTaken, spreadObjection } from "./premiseInto";
 import type { DocumentRequest } from "./request";
 
 /** ファイルを扱う依頼のうち、押したときに決まっているところ (選ぶファイルと、添える前提を除いたもの)。 */
@@ -39,7 +39,7 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "record_start":
       return recordObjection(aim.slot, seen, now);
     case "take_recover":
-      return emptyThere(aim.slot, now) ? null : SLOT_TAKEN;
+      return emptyThere(aim.slot, now) ? null : slotTaken(aim.slot, now);
     case "recover":
     case "recovery_discard":
       return journalThere(aim.journal, seen, now) ? null : NO_JOURNAL;
@@ -66,7 +66,7 @@ export function objection(aim: Aim, seen: View, now: View): string | null {
     case "clip_slice":
       return null;
     case "midi_import":
-      return blankThere(aim.order, now) ? null : SLOT_TAKEN;
+      return blankThere(aim.order, now) ? null : slotTaken(aim.order, now);
     default:
       return aim satisfies never;
   }

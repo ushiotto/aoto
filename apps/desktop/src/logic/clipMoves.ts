@@ -1,11 +1,10 @@
 // クリップを別のスロットへ移す・写す・下へ複製する操作: ドラッグの途中、切り取り・コピーで持っているもの、置けるかどうか、送る Command。
 // DOM に依存しない。「どれか」は ID で決める。置けるかどうかの決まりは、Rust の `Project::vacant` と同じ
 // (答え合わせ: src/test/clipPlaces.test.ts)。
-import { lacksLists } from "./toldLists";
 import type { ClipId, ClipSummary, PlacedClipSummary, Project, Request, Scene, Track, TrackId, View } from "../types";
 import type { Intent, ScreenCommand } from "./action";
 import type { PadPlace } from "./foundPads";
-import { clipIn, clipsOf, isNoteClip, knowsSlots } from "./clips";
+import { clipIn, clipsOf, isNoteClip, mayBeThere } from "./clips";
 import { isSelected, isSlotThere, type Slot, slotAt, slotOf } from "./slots";
 
 /** 置き方: 移す (元は空になる) か、写す (元も残る)。 */
@@ -82,7 +81,7 @@ export function dragOver(hold: Hold, seen: Pointing): Hold {
 /** 掴んだスロットに、まだあるか。スロットの中身が分からないあいだは、まだあるとみなす: 分かったときに、また確かめる。 */
 function isAt(project: Project, { clip, from }: Held): boolean {
   const track = project.tracks.find(({ id }) => id === from.track);
-  if (track && !knowsSlots(track)) return isSlotThere(project, from);
+  if (track && clipsOf(track) === null) return isSlotThere(project, from);
   return slotAt(project, from)?.slot.clip?.id === clip;
 }
 
@@ -99,8 +98,7 @@ export function liveHold(hold: Hold | null, project: Project): Hold | null {
 /** 持っているクリップのうち、`project` でもまだ使えるもの。切り取ったものは、同じスロットにあるあいだだけ (貼ったら、終わる)。 */
 export function stillLifted(lifted: Lifted | null, project: Project): Lifted | null {
   if (lifted === null) return null;
-  const there =
-    lifted.way === "move" ? isAt(project, lifted) : clipIn(project, lifted.clip) !== null || lacksLists(project);
+  const there = lifted.way === "move" ? isAt(project, lifted) : mayBeThere(project, lifted.clip);
   return there ? lifted : null;
 }
 
@@ -242,7 +240,10 @@ export function landedAt(request: Request | undefined, { project }: View): Slot 
   if (command.type !== "clip_duplicate") return null;
   let newest: { clip: ClipId; at: Slot } | null = null;
   for (const track of project.tracks) {
-    for (const [index, clip] of clipsOf(track).entries()) {
+    const clips = clipsOf(track);
+    // 分からないスロットがあれば、いちばん新しいとは言えない: 選択は、動かさない。
+    if (clips === null) return null;
+    for (const [index, clip] of clips.entries()) {
       const scene = project.scenes[index];
       if (clip && scene && clip.id > (newest?.clip ?? 0))
         newest = { clip: clip.id, at: { track: track.id, scene: scene.id } };

@@ -3,9 +3,8 @@
 import type { View } from "../types";
 import { contentIn, lacks, withContent, type Content } from "./clipContent";
 import { filled, type Courier } from "./courier";
-import { clipIn, contentOf } from "./clips";
+import { clipIn, contentOf, mayBeThere } from "./clips";
 import { SHOW } from "./request";
-import { lacksLists } from "./toldLists";
 import { lacksLine, lineIn, placeOf, withLine, type LineContent } from "./lineContent";
 
 /** 見ていた中身 1 つ。 */
@@ -18,7 +17,7 @@ export interface SeenPart {
 
 /** クリップ `seen` のあるところの並びが、`base` では分からない。「もう無い」とは違う。 */
 const isListless = (base: View, seen: Content) =>
-  base.kept === "lists" || (lacksLists(base.project) && clipIn(base.project, seen.clip.id) === null);
+  base.kept === "lists" || (clipIn(base.project, seen.clip.id) === null && mayBeThere(base.project, seen.clip.id));
 /**
  * いまの状態を読む。クリップの中身が見ていたものと同じなら、いまの状態を元にする。変わっていれば、見ていた `base` のまま: アプリが、前提が
  * 違うと断る。

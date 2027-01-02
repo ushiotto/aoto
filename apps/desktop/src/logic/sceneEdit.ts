@@ -1,16 +1,16 @@
 // シーンの行での操作 (名前・並べ替え・複製・挿す・消す)。DOM に依存しない。
-import { clipsOf } from "./clips";
+import { clipsInRow } from "./clips";
 import type { Project, Scene, SceneId } from "../types";
 import type { Confirmed, Ends, Intent, ScreenCommand } from "./action";
 
-/** シーン `id` の行にあるクリップの ID (トラックの順)。 */
-const clipsIn = ({ scenes, tracks }: Project, id: SceneId): number[] => {
-  const at = scenes.findIndex((scene) => scene.id === id);
-  return tracks.flatMap((track) => clipsOf(track)[at]?.id ?? []);
-};
-
-/** シーンと一緒に消えるもの。確認が、何について尋ねているか (src/logic/trackEdit.ts の `askingNow`)。 */
-export const rowOf = (project: Project, id: SceneId): string => clipsIn(project, id).join(" ");
+/**
+ * シーンと一緒に消えるもの。確認が、何について尋ねているか (src/logic/trackEdit.ts の `askingNow`)。分からないトラックがあるあいだは、どの
+ * クリップとも違う言葉: 分かったら、尋ね直す。
+ */
+export const rowOf = (project: Project, id: SceneId): string =>
+  clipsInRow(project, id)
+    ?.map((clip) => clip.id)
+    .join(" ") ?? "unread";
 
 /** 入力された名前に変える Command。前後の空白は落とす。空の名前と、いまと同じ名前は送らない (null)。 */
 export function renameScene(scene: Scene, typed: string): ScreenCommand | null {
@@ -54,13 +54,18 @@ export const sceneBelow = ({ scenes }: Project, id: SceneId): SceneId | null => 
 export const sceneAbove = ({ scenes }: Project, id: SceneId): SceneId | null =>
   scenes[scenes.findIndex((scene) => scene.id === id) - 1]?.id ?? null;
 
-/** 消す前の確認の言葉。クリップの数も言う (行は狭いので、括弧に数だけ。くわしくは label と title)。`again` なら、クリップが変わったので尋ね直している。 */
+/** 消す前の確認の言葉。一緒に消えるクリップが分からないあいだは、そう言う (「Yes」でも消えない: src/logic/premiseScenes.ts)。クリップの数も言う (行は狭いので、括弧に数だけ。くわしくは label と title)。`again` なら、クリップが変わったので尋ね直している。 */
 export function removeSceneAsk(
   project: Project,
   { id, name }: Scene,
   again: boolean,
 ): { text: string; label: string; title: string } {
-  const count = clipsIn(project, id).length;
+  const clips = clipsInRow(project, id);
+  if (clips === null) {
+    const label = `シーン ${name} を消しますか。一緒に消えるクリップを、まだ読んでいます`;
+    return { text: "読んでいます…", label, title: "一緒に消えるクリップが分かるまで、消せません" };
+  }
+  const count = clips.length;
   const changed = again ? "クリップが変わりました。" : "";
   return {
     text: count === 0 && !again ? "Remove?" : `${again ? "Now" : "Remove"} (${count})?`,

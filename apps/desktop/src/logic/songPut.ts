@@ -1,8 +1,8 @@
 // シーンとクリップを、曲の終わりに置く。「終わり」はいつも曲全体のもの (どのトラックの配置よりもうしろの、小節の頭) なので、
 // もう置いてあるものは切られない。DOM に依存しない。
-import type { ClipSummary, Project, Scene } from "../types";
+import type { Project, Scene } from "../types";
 import type { Intent } from "./action";
-import { clipIn, clipsOf } from "./clips";
+import { clipIn, clipsInRow } from "./clips";
 import { refs, type ClipTarget } from "./rollDrag";
 import { lacksSongs } from "./toldLists";
 import { endOfSong } from "./songSight";
@@ -12,7 +12,7 @@ export const sceneToSong =
   (scene: Pick<Scene, "id">): Intent =>
   (project) => {
     const start = endOfSong(project);
-    if (start === null || rowOf(project, scene).length === 0) return null;
+    if (start === null || (clipsInRow(project, scene.id) ?? []).length === 0) return null;
     return { type: "arrange_scene", scene: { id: scene.id }, start, length: null, rests: false };
   };
 
@@ -25,16 +25,12 @@ export const clipToSong =
     return { type: "arrange_add", ...refs(target), start, length: null };
   };
 
-/** シーンの行にあるクリップ。 */
-function rowOf({ scenes, tracks }: Project, { id }: Pick<Scene, "id">): ClipSummary[] {
-  const row = scenes.findIndex((scene) => scene.id === id);
-  return tracks.flatMap((track) => clipsOf(track)[row] ?? []);
-}
-
 const UNREAD = "曲を読んでいるので、まだ終わりが分かりません";
 
 /** 曲の終わりに置けない理由。`scene` を渡せば、その行のことも見る。置けるなら null。 */
 export function whyNotPut(project: Project, scene?: Pick<Scene, "id">): string | null {
-  if (scene !== undefined && rowOf(project, scene).length === 0) return "このシーンには、クリップがありません";
+  const clips = scene && clipsInRow(project, scene.id);
+  if (clips === null) return "このシーンのクリップを、まだ読んでいます";
+  if (clips?.length === 0) return "このシーンには、クリップがありません";
   return lacksSongs(project) ? UNREAD : null;
 }

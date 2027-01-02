@@ -1,7 +1,7 @@
 import type { Carrying } from "../hooks/useCarrying";
 import { useSlotHand } from "../hooks/useSlotHand";
 import type { Action } from "../logic/action";
-import { hasClips, knowsSlots } from "../logic/clips";
+import { hasClips, clipsOf } from "../logic/clips";
 import type { Feed } from "../logic/routing";
 import { slotLook } from "../logic/slotLook";
 import { slotsOf, type Slot } from "../logic/slots";
@@ -33,7 +33,7 @@ export function Slots({ view, track, scenes, feeds, active, moving, selected, ca
   return (
     <div className="slots">
       {!hasClips(track) && <Feeds bus={track} feeds={feeds} />}
-      {hasClips(track) && !knowsSlots(track) && <span className="dim">読んでいます</span>}
+      {hasClips(track) && clipsOf(track) === null && <span className="dim">読んでいます</span>}
       {slots.map((slot) => (
         <SlotButton key={slot.scene.id} look={slotLook(around, slot)} hand={hand} hold={carrying.handlers} />
       ))}
