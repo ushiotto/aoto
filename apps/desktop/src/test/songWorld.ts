@@ -61,10 +61,11 @@ const listsIn = (shown: View) => ({ songs: startsIn(shown), slots: idsIn(shown) 
 
 /** `sent` の番号のまま、並びは付けずに、`as` の文書の表示にしたもの。 */
 export function withoutLists(sent: SentView, { document, sequence }: SentView): SentView {
-  const tracks = sent.project.tracks.map(({ clips, song, ...bare }) => ({
+  const tracks = sent.project.tracks.map(({ clips, song, pads, ...bare }) => ({
     ...bare,
     clips: { at: clips.at },
     ...(song && { song: { at: song.at } }),
+    ...(pads && { pads: { at: pads.at } }),
   }));
   return { ...sent, document, sequence, project: { ...sent.project, tracks } };
 }

@@ -12,8 +12,8 @@ import {
   type Arrow,
   type PadChoice,
 } from "../logic/padGrid";
-import { playPad, removePad } from "../logic/pads";
-import type { Track, View } from "../types";
+import { playPad, removePad, type Kit } from "../logic/pads";
+import type { View } from "../types";
 import { useBound } from "./useBound";
 import { useKeyTarget } from "./useKeyTarget";
 import type { SendAside } from "./useMidi";
@@ -25,7 +25,7 @@ export type PadHearing = SendAside;
  * ドラムのトラック `track` の、パッドのマス目: 見えている 16 個、選んでいるマス、キー。選ぶだけでは、何も送らず、何も鳴らさない。
  * マス目はフォーカスを 1 つだけ持つ: 選んだパッドを消しても、フォーカスは同じマスに残る。
  */
-export function usePads(view: View, track: Track, send: PadHearing, run: (action: Action) => void) {
+export function usePads(view: View, track: Kit, send: PadHearing, run: (action: Action) => void) {
   const [chosen, setChosen] = useBound<PadChoice>((held) => liveChoice(held, track));
   const [lowest, setLowest] = useState(FIRST_NOTE);
   const choice = chosen ?? { track: track.id, note: lowest, pad: null };

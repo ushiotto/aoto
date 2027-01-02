@@ -9,6 +9,7 @@ import type {
   Filter,
   Instrument,
   Note,
+  Pad,
   ParamId,
   Project,
   Recoverable,
@@ -17,6 +18,7 @@ import type {
   View,
 } from "../types";
 import { SAMPLER, SYNTHS } from "./samplerFixture";
+import { padsSent } from "./sentPads";
 import { slots, summarize, type Clips } from "./summary";
 import { playhead, runtime, transport } from "./transportFixtures";
 
@@ -60,7 +62,10 @@ const STRIP: Strip = { volume_db: 0, pan: 0, muted: false, soloed: false, armed:
  * デバイスの ID はトラックの ID の続き。音作りの値は、名前で上書きできる (`track({ gain_db: 3 })`)。
  * チェーンそのものを変えるときは `devices` を渡す。
  */
-type TrackParts = Partial<Omit<Track, "clips"> & Sound> & { clips?: Clips | Track["clips"] };
+type TrackParts = Partial<Omit<Track, "clips" | "pads"> & Sound> & {
+  clips?: Clips | Track["clips"];
+  pads?: Pad[] | Track["pads"];
+};
 export function track(overrides: TrackParts = {}): Track {
   const { id = 10, name = "Bass", clips = [null, null], devices, strip, ...rest } = overrides;
   const { role = "track", output = null, sends = [], racks, pads, ...values } = rest;
@@ -113,7 +118,7 @@ export function track(overrides: TrackParts = {}): Track {
     strip: strip ?? STRIP,
     clips: slots(clips),
     ...(racks === undefined ? {} : { racks }),
-    ...(pads === undefined ? {} : { pads }),
+    ...padsSent(pads),
   };
 }
 

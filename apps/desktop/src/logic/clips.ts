@@ -16,7 +16,7 @@ import type {
 import type { Intent } from "./action";
 import { assetOf, formatText } from "./sampler";
 import { meterOf, signatureAt } from "./timed";
-import { lacksLists } from "./toldLists";
+import { lacksClips } from "./toldLists";
 
 /** ノートのクリップ。 */
 export type NoteClip = Extract<Clip, { notes: Note[] }>;
@@ -71,7 +71,7 @@ export function clipIn(project: Project, id: ClipId): { track: Track; clip: Clip
 
 /** クリップ `id` があるか、まだ読んでいない並びにあるかもしれない。「もう無い」と言えるのは、これが偽のときだけ。 */
 export const mayBeThere = (project: Project, id: ClipId): boolean =>
-  clipIn(project, id) !== null || lacksLists(project);
+  clipIn(project, id) !== null || lacksClips(project);
 
 /** クリップ `id` の中身。`project` が持っている中身が、このクリップのものでなければ null (src/logic/openClip.ts)。 */
 export const contentOf = ({ open }: Project, id: ClipId): Clip | null => (open?.id === id ? open : null);

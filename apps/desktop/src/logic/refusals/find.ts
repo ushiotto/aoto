@@ -4,6 +4,7 @@ import { nameOf } from "../devices";
 import { hostsOf, type ChainHost } from "../host";
 import { macroViews } from "../macros";
 import { padLabel } from "../padGrid";
+import { knownPads } from "../pads";
 import { plain } from "../plainText";
 import { laneRow, linesOf, rackName, racksOf } from "../racks";
 
@@ -73,7 +74,7 @@ export function finderIn(project: Project) {
       first(hosts, (host) => macroLabel(host, id)),
     );
   const padNamed = (id: PadId): Named => {
-    const own = tracks.flatMap(({ pads = [] }) => pads).find((pad) => pad.id === id);
+    const own = tracks.flatMap((track) => knownPads(track)).find((pad) => pad.id === id);
     return byId("パッド", id, own && padLabel(project, own));
   };
   /** 曲の配置。名前は、中のクリップのもの。 */

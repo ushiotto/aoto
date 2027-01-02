@@ -14,6 +14,7 @@ import type {
   ClipSummary,
   Envelope,
   LineSummary,
+  Pad,
   PlacedClipSummary,
   Placement,
   PlacementSummary,
@@ -24,6 +25,7 @@ import type {
   View,
 } from "../types";
 import { lineOf } from "./linesSent";
+import { padsSent } from "./sentPads";
 import { sentChanges, sentTime } from "./sentTime";
 
 const CONTENT: unique symbol = Symbol("content");
@@ -94,8 +96,9 @@ function placedOf(own: Placement | PlacementSummary): PlacementSummary {
 }
 
 /** 要約にする前のトラック。クリップも、曲も、線も、もう要約でもよい。 */
-type GivenTrack = Omit<Track, "clips" | "song" | "lines"> & {
+type GivenTrack = Omit<Track, "clips" | "song" | "lines" | "pads"> & {
   clips: Clips | Slots;
+  pads?: Pad[] | NonNullable<Track["pads"]>;
   song?: Placement[] | NonNullable<Track["song"]>;
   lines?: (Envelope | LineSummary)[];
 };
@@ -106,10 +109,11 @@ type Given = Omit<Project, "tracks" | "master"> & {
   master: Omit<Project["master"], "lines"> & { lines?: (Envelope | LineSummary)[] };
 };
 export function summarize(whole: Given, open?: ClipId | null): Project {
-  const tracks = whole.tracks.map(({ song, lines, ...track }): Track => ({
+  const tracks = whole.tracks.map(({ song, lines, pads, ...track }): Track => ({
     ...track,
     ...(lines && { lines: lines.map((line) => lineOf(line)) }),
     clips: slots(track.clips),
+    ...padsSent(pads),
     ...(song && {
       song: {
         at: Array.isArray(song) ? 0 : song.at,
@@ -211,10 +215,11 @@ export function createSentLists() {
       return list !== null && (all || !same) ? { at, list } : { at };
     };
     of = view.document;
-    const tracks = view.project.tracks.map(({ clips, song, ...track }) => ({
+    const tracks = view.project.tracks.map(({ clips, song, pads, ...track }) => ({
       ...track,
       clips: told(`${track.id} clips`, clips),
       ...(song && { song: told(`${track.id} song`, song) }),
+      ...(pads && { pads: told(`${track.id} pads`, pads) }),
     }));
     given = now;
     const { project, ...rest } = withSentDisk(view);

@@ -4,7 +4,7 @@
 //! その番号と一緒に持ち、番号が同じあいだは、どの表示が届いても出し続ける。だから、ここの覚えが画面と食い違っても
 //! (届かなかった、別のクリップを開いた)、起きるのは余分な読みか余分な中身だけで、違う中身が出ることはない。
 //!
-//! トラックの並び ([`crate::TrackList`]: スロットと、曲の配置) も同じ決まり: 何千にもなり、線の先も持つので、番号が変わったときにだけ付ける。
+//! トラックの並び ([`crate::TrackList`]: スロット、曲の配置、ドラムのパッド) も同じ決まり: 何千にもなるので、番号が変わったときにだけ付ける。
 //! 画面が持っていない番号なら、画面は [`crate::Request::Show`] で読み直す (その答えには、いつもすべての並びが付く: [`Opened::read_all`])。
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -155,13 +155,14 @@ fn lists(project: &Project) -> impl Iterator<Item = (&Track, List)> {
 }
 
 impl List {
-    const ALL: [Self; 2] = [Self::Slots, Self::Song];
+    const ALL: [Self; 3] = [Self::Slots, Self::Song, Self::Pads];
 
     /// 画面には同じ並びか。`changed` は、中身の変わったクリップ。
     fn is_same(self, one: &Track, other: &Track, changed: &BTreeSet<ClipId>) -> bool {
         match self {
             Self::Slots => is_same_slots(&one.clips, &other.clips, changed),
             Self::Song => is_same_song(&one.song, &other.song, changed),
+            Self::Pads => one.pads == other.pads,
         }
     }
 }

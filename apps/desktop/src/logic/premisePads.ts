@@ -1,8 +1,8 @@
 // ドラムのパッドの依頼と、音作りの値が当てにしていること (src/logic/premise.ts)。
 import type { Pad, Project } from "../types";
 import type { SentCommand } from "./action";
-import { findPad, padSound, padsOf } from "./pads";
-import { deviceThere, sameAsset, sameInstrument, samePad, sameSound, trackIn, type Between } from "./premiseParts";
+import { findPad, knownPads, padSound, padsOf } from "./pads";
+import { deviceThere, sameAsset, sameInstrument, sameSound, trackIn, type Between } from "./premiseParts";
 import { isPlace } from "./sampler";
 
 export type PadCommand = Extract<SentCommand, { type: `pad_${string}` | "pads_clear" }>;
@@ -22,8 +22,25 @@ export function holdsParam(
   return findPad(now, id) !== null && (!isPlace(param) || padSound(now, id) === padSound(seen, id));
 }
 
-const idsOf = (pads: readonly Pad[]): string => pads.map(({ id }) => id).join();
-const padsIn = (project: Project, track: { id: number }) => padsOf(trackIn(project, track) ?? {});
+type Id = { id: number };
+const padsIn = (project: Project, track: Id) => knownPads(trackIn(project, track) ?? {});
+/** そのドラムのパッドがまだあり、音源も、選んである音も、見ていたまま。 */
+export function samePad({ track, pad }: { track: Id; pad: Id }, between: Between): boolean {
+  const own = (project: Project) => padsIn(project, track).find(({ id }) => id === pad.id);
+  const found = own(between.now);
+  return found !== undefined && found.sample === own(between.seen)?.sample && sameInstrument({ track }, between);
+}
+
+/** `track` のパッドのうち `isMeant` のものが、見ていたまま。どちらかで分からなければ、そうとは言えない。 */
+function samePads({ seen, now }: Between, track: Id, isMeant: (pad: Pad) => boolean): boolean {
+  const idsIn = (project: Project) => {
+    const own = trackIn(project, track);
+    const pads = own === undefined ? null : padsOf(own);
+    return pads?.flatMap((pad) => (isMeant(pad) ? [pad.id] : [])).join();
+  };
+  const before = idsIn(seen);
+  return before !== undefined && idsIn(now) === before;
+}
 
 /** 指しているパッドと、いっしょに決めた音が、見ていたまま。 */
 export function holdsPad(command: PadCommand, between: Between): boolean {
@@ -31,12 +48,11 @@ export function holdsPad(command: PadCommand, between: Between): boolean {
   const { track } = command;
   switch (command.type) {
     case "pad_add": {
+      const { asset, note } = command;
       // 同じノートのパッドが、見ていたまま: だれかが足した・重なったところに、もう 1 枚は足さない。
-      const on = (project: Project) => idsOf(padsIn(project, track).filter(({ note }) => note === command.note));
-      const { asset } = command;
       return (
         sameInstrument(command, between) &&
-        on(now) === on(seen) &&
+        samePads(between, track, (pad) => pad.note === note) &&
         (asset === undefined || sameAsset({ asset }, between))
       );
     }
@@ -62,7 +78,7 @@ export function holdsPad(command: PadCommand, between: Between): boolean {
     }
     case "pads_clear":
       // 確かめたパッドだけ。あとから足されたものは、消さない。
-      return trackIn(now, track) !== undefined && idsOf(padsIn(now, track)) === idsOf(padsIn(seen, track));
+      return samePads(between, track, () => true);
     default:
       return command satisfies never;
   }

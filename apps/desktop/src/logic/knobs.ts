@@ -7,7 +7,7 @@ import { clipValue, mendsPlace, setClipValue, withClipValue } from "./clipKnobs"
 import { isNoteClip, knownClips, mayBeThere, soundClipIn } from "./clips";
 import { macroKnobs, withPositions, withTargets } from "./macroKnobs";
 import { chainKey, clipKey, clipOwner, macroKey, padKey, sendKey, type Owner } from "./owner";
-import { paramKnobs } from "./paramKnobs";
+import { isPadThere, paramKnobs, withPads } from "./paramKnobs";
 import { assetOf } from "./sampler";
 
 /** 持ち主 1 つの、いまの値と、値を決める Command。 */
@@ -50,7 +50,7 @@ export function findKnobs(project: Project, owner: Owner): Knobs | null {
 /** 持ち主が、まだあるか。クリップは、中身を持っていなくても (別のクリップを開いた)、あればある。分からない並びがあるあいだは、無いとは言わない。 */
 export function isThere(project: Project, owner: Owner): boolean {
   const clip = clipOwner(owner);
-  return clip === null ? findKnobs(project, owner) !== null : mayBeThere(project, clip);
+  return clip === null ? (isPadThere(project, owner) ?? findKnobs(project, owner) !== null) : mayBeThere(project, clip);
 }
 
 /** 1 つの持ち主の、数の値の書き換え。 */
@@ -133,12 +133,12 @@ export function withValues(project: Project, set: readonly Values[]): Project {
     const sends = track.sends.some((send) => touched(ownerOf(send)));
     const clips = knownClips(track).some((clip) => clip !== null && touched(clipKey(clip.id)));
     const racks = overRacks(track.racks);
-    const pads = track.pads?.some(({ id }) => touched(padKey(id))) === true ? track.pads : null;
+    const pads = withPads(track, touched, over);
     if (!devices && !sends && !clips && !racks && !pads) return track;
     return {
       ...track,
       ...(racks && { racks }),
-      ...(pads && { pads: pads.map((pad) => over(padKey(pad.id), pad)) }),
+      ...(pads && { pads }),
       clips: clips ? { ...track.clips, list: knownClips(track).map((clip) => overClip(clip)) } : track.clips,
       devices: devices ? track.devices.map((device) => over(device.id, device)) : track.devices,
       sends: sends ? track.sends.map((send) => over(ownerOf(send), send)) : track.sends,

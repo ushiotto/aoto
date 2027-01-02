@@ -3,12 +3,12 @@ import type { Pads } from "../hooks/usePads";
 import { usePadUnder } from "../hooks/usePadUnder";
 import { landingOn, padAttribute, type PadPlace } from "../logic/foundPads";
 import { CELLS, padsOutside, type PadCell } from "../logic/padGrid";
+import type { Kit } from "../logic/pads";
 import { noteName } from "../logic/rollMath";
-import type { Track } from "../types";
 import { OpButton } from "./OpButton";
 
 interface Props {
-  track: Track;
+  track: Kit;
   pads: Pads;
   /** 読み上げの名前の頭 (どのトラックの、何か)。 */
   prefix: string;

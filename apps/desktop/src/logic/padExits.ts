@@ -5,7 +5,7 @@
 import type { Pad, Rack, RackChainId, Track } from "../types";
 import type { ScreenCommand } from "./action";
 import type { ChainHost } from "./host";
-import { isDrums, padsOf } from "./pads";
+import { isDrums, knownPads } from "./pads";
 import { membersOf, racksOf } from "./racks";
 
 type Kit = Pick<ChainHost, "devices" | "racks" | "pads">;
@@ -71,7 +71,8 @@ function toldOf(chosen: Exit | null, passing: boolean): string {
 
 /** チェーンに、どのパッドが入るか。パッドの話をしなくてよいチェーンなら null。 */
 export function chainHears(host: ChainHost, rack: Rack, chain: RackChainId): string | null {
-  const pads = padsOf({ pads: [...(host.pads ?? [])] });
+  // まだ分からなければ、何枚とも言わない。
+  const pads = knownPads(host);
   if (!isDrums(host) || pads.length === 0) return null;
   const named = pads.filter((pad) => pad.chain === chain).length;
   if (rackBehind(host) !== rack) return named === 0 ? null : `休み: ${named} 枚の名指しは効かず、すべてのパッドが入る`;

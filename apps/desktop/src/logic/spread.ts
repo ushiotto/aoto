@@ -2,7 +2,7 @@
 // (crates/aoto-app/tests/fixtures/spread.json) で、両方を確かめる (spread.test.ts)。DOM に依存しない。
 import type { Project, SceneId, Spread, Track, TrackId } from "../types";
 import { clipsOf } from "./clips";
-import { drumsOf, type PadPlace } from "./foundPads";
+import { drumsOf, PADS_UNREAD, type PadPlace } from "./foundPads";
 import { freeNotes, freeScenes } from "./freeSpots";
 import { plain } from "./plainText";
 import { noteName } from "./rollMath";
@@ -42,6 +42,7 @@ function downFrom(project: Project, track: Track, scene: SceneId, count: number)
 function upFrom(track: Track, note: number, count: number): Spots | string {
   const from = `${plain(track.name)} › ${noteName(note)} から上`;
   const free = freeNotes(track, note);
+  if (free === null) return PADS_UNREAD;
   if (free.length < count)
     return `${String(count)} 個は入りません: ${from}に足せるパッドは ${String(free.length)} 枚です`;
   const notes = free.slice(0, count);

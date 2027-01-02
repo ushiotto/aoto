@@ -1,5 +1,6 @@
 // ドラムのトラックとパッドの、テスト用の中身。
-import type { AssetId, Instrument, Pad, Track } from "../types";
+import type { AssetId, Instrument, Pad } from "../types";
+import type { Kit } from "../logic/pads";
 import { track } from "./fixtures";
 import { SAMPLER, samplerDevice } from "./samplerFixture";
 
@@ -19,5 +20,11 @@ export const padOn = (id: number, note: number, sample: AssetId | null, override
 });
 
 /** `pads` を持つトラック (ID 10)。音源は、書かなければドラム。 */
-export const drumTrack = (pads: Pad[], instrument: Instrument = "drums"): Track =>
-  track({ id: 10, name: "Drums", devices: [{ ...samplerDevice(null), instrument }], pads });
+export const drumTrack = (pads: Pad[], instrument: Instrument = "drums"): Kit => {
+  const { pads: _, ...bare } = track({
+    id: 10,
+    name: "Drums",
+    devices: [{ ...samplerDevice(null), instrument }],
+  });
+  return { ...bare, ...(pads.length > 0 && { pads: { at: 0, list: pads } }) };
+};
