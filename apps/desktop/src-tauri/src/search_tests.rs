@@ -141,7 +141,7 @@ fn searches_and_other_jobs_go_on_beside_each_other_over_the_live_connection() {
         let path = bench.dir.join("s");
         let server = aoto_ipc::serve(&path, {
             let state = Arc::clone(&state);
-            move |request: Request| reply_to_cli(&state, &request, |_| {}).0
+            move |request: Request| reply_to_cli(&state, &request, drop, |_| {})
         })
         .expect("serve");
         let door = |request: &Request| match aoto_ipc::call(&path, request).expect("an answer") {

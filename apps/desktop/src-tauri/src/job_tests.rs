@@ -127,8 +127,8 @@ fn edits_stops_shows_and_the_tick_go_on_while_a_job_is_being_prepared() {
 #[test]
 fn the_result_of_a_job_goes_to_the_side_that_started_it() {
     let bench = Bench::new("sides");
-    let (_, view) = reply_to_cli(&bench.state, &bench.import(), |_| {});
-    assert!(view.expect("begin").started.is_some());
+    let none = |view| panic!("{view:?}");
+    drop(reply_to_cli(&bench.state, &bench.import(), none, |_| {}));
     match bench.state.work_through(bench.work()) {
         Told::External(view, request) => {
             assert_eq!(request, bench.import());
@@ -138,12 +138,12 @@ fn the_result_of_a_job_goes_to_the_side_that_started_it() {
     }
 
     let cancel = Request::JobCancel { job: None };
-    reply_to_cli(&bench.state, &bench.import(), |_| {});
+    drop(reply_to_cli(&bench.state, &bench.import(), none, |_| {}));
     answer(&bench.state, &cancel, None).expect("cancel");
     assert_eq!(bench.state.work_through(bench.work()), Told::Nothing);
 
     answer(&bench.state, &bench.import(), None).expect("begin");
-    reply_to_cli(&bench.state, &cancel, |_| {});
+    drop(reply_to_cli(&bench.state, &cancel, drop, |_| {}));
     match bench.state.work_through(bench.work()) {
         Told::Ended(end) => {
             assert_eq!(end.view, None);

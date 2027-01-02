@@ -181,6 +181,26 @@ fn tempo_in(path: &Path) -> f64 {
     session.project().tempo_at_start()
 }
 
+/// CLI の保存は、書き終えてから画面に届く: 始まったことではなく、済んだことが、1 度だけ。
+#[test]
+fn the_window_hears_of_a_save_from_the_command_line_once_it_is_done() {
+    let bench = Bench::new("saving-told");
+    bench.ask(&tempo(91.0)).expect("an edit");
+    let told = std::cell::RefCell::new(Vec::new());
+    let tell = |view| told.borrow_mut().push(view);
+    let request = save(Some(bench.here()));
+    drop(super::answers::reply_to_cli(
+        &bench.state,
+        &request,
+        tell,
+        |_| {},
+    ));
+    let told = told.into_inner();
+    assert_eq!(told.len(), 1);
+    assert!(!told[0].dirty && told[0].started.is_none() && told[0].saving.is_none());
+    assert_eq!(told[0].path, bench.ask(&Request::Show).expect("shown").path);
+}
+
 /// ふつうのディスクへの保存は、済んでから答える: 始まっただけの仕事には見えない。断られたら、その理由で断る。
 #[test]
 fn a_save_on_a_disk_that_answers_is_answered_when_it_is_done() {
