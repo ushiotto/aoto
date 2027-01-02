@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use aoto_core::{Generation, Grid, Runtime, Session};
 use aoto_engine::exchange::{exchange, Capacity, Sender};
-use aoto_engine::meters::Reading;
+use aoto_engine::meters::{Follower, Reading};
 use aoto_engine::plan::RenderPlan;
 use aoto_engine::preview::{Dial, Level, Phase};
 use aoto_ipc::ChannelPair;
@@ -96,7 +96,9 @@ impl Deck {
     }
 
     fn meters(&self) -> Reading {
-        self.link.meters.read().expect("published")
+        let mut follower = Follower::default();
+        let read = follower.read(&self.link.meters, Generation::FIRST);
+        read.expect("no writer").expect("published").clone()
     }
 }
 

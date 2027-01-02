@@ -110,7 +110,8 @@ pub trait Sound: Send {
         None
     }
 
-    /// `document` のコンプレッサーとリミッターが、いま下げている量。音声の流れを持たなければ空。数を読むだけ (待たない)。
+    /// `document` のコンプレッサーとリミッターが、いま下げている量。音声の流れを持たないか、読めなければ空 (0 は、下げていないこと)。
+    /// 数を読むだけ (待たない)。
     fn reductions(&self, document: &Document) -> Vec<Reduction> {
         let _ = document;
         Vec::new()

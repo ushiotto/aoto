@@ -332,7 +332,8 @@ pub struct Shown {
     /// 再生位置: 拍、小節:拍:tick、動いているか。起動中のアプリでは、音声スレッドが書いた位置と、読んだ時刻 (`at_ms`)。
     /// プロジェクトファイルでは、いつも曲の頭で、止まっている (ファイルは再生の状態を持たない)。
     pub playhead: Playhead,
-    /// (--live) コンプレッサーとリミッターが、いま下げている量 (`meters` の `reductions` と同じ)。なければ、項目ごと出ない。
+    /// (--live) コンプレッサーとリミッターが、いま下げている量 (`meters` の `reductions` と同じ)。なければ、項目ごと出ない
+    /// (書き込みと重なって、まだ 1 度も読めていないときも)。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub reductions: Vec<Reduction>,
     /// (--live) 鳴らしながら少しずつ読む音の、うまくいっていないこと: ドライブが答えるか (`drive`) と、音ごとの、鳴らなかった長さ (`late_ms`) と

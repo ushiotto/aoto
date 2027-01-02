@@ -37,6 +37,9 @@ mod pairs;
 /// 鳴らしながら測るマスターの大きさ (#340)。
 mod loudness;
 
+/// メーターを読めないとき。
+mod busy_meters;
+
 /// 設定とデバイスから、開く流れを決める関数 (デバイスなし)。
 mod choosing;
 
